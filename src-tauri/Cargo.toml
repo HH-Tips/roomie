@@ -1,0 +1,74 @@
+[package]
+name = "roomie"
+version = "0.1.0"
+description = "Assistente AI residente su desktop esposto come drawer a scomparsa sul bordo superiore"
+edition = "2021"
+rust-version = "1.77"
+default-run = "roomie"
+autotests = false
+
+[lib]
+name = "roomie_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "roomie"
+path = "src/main.rs"
+
+[[bin]]
+name = "mock_acp_server"
+path = "tests/mock_acp_server/main.rs"
+
+[[test]]
+name = "acp_invariants"
+path = "tests/acp_invariants.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+thiserror = "2"
+toml = "0.8"
+ureq = { version = "2.12", default-features = false, features = ["json", "tls"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+# Dipendenze opzionali abilitabili per backend nativi completi:
+keyring = { version = "3", optional = true }
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+tokio = { version = "1", features = ["full"], optional = true }
+
+[features]
+default = ["sqlite"]
+# Abilitare quando la libreria di sistema gtk-layer-shell-0 è installata (Linux Wayland).
+layer-shell = []
+# Persistenza SQLite reale per roomie.db (senza dipendere da sqlite3 di sistema).
+sqlite = ["dep:rusqlite"]
+# Keyring OS nativo (Secret Service su Linux, Windows Credential Manager su Windows).
+native-keyring = ["dep:keyring"]
+# Runtime asincrono Tokio per supervisione subprocess ACP v1 e STT.
+acp-runtime = ["dep:tokio"]
+# Set completo consigliato per build desktop di produzione.
+full = ["sqlite", "native-keyring", "acp-runtime"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+libc = "0.2"
+keyring = { version = "3", optional = true, features = ["sync-secret-service"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", optional = true, features = ["windows-native"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

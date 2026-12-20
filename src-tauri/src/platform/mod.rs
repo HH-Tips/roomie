@@ -1,0 +1,724 @@
+//! Unico modulo autorizzato a chiamare API specifiche OS.
+//! Tutti i moduli di dominio devono passare esclusivamente dai trait qui definiti.
+
+use std::path::{Path, PathBuf};
+
+use crate::error::AppResult;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "windows")]
+mod windows;
+
+/// Nome canonico del servizio nel keyring del sistema operativo.
+pub const KEYRING_SERVICE: &str = "roomie";
+
+/// Larghezza massima del drawer rispetto al monitor (e larghezza della finestra OS trasparente).
+pub const MAX_WINDOW_WIDTH_PERCENT: f64 = 70.0;
+
+/// Larghezza minima logica del drawer in pixel.
+pub const MIN_WINDOW_WIDTH_PX: f64 = 640.0;
+
+/// Dimensione logica della striscia interattiva dell'handle collassato (allineata a `.hover-zone` in CSS).
+pub(crate) const COLLAPSED_HANDLE_WIDTH_PX: i32 = 224;
+pub(crate) const COLLAPSED_HANDLE_HEIGHT_PX: i32 = 14;
+
+/// Calcola il rettangolo `(x, y, width, height)` della striscia interattiva dell'handle collassato.
+pub(crate) fn compute_collapsed_handle_rect(win_width_px: i32, scale: f64) -> (i32, i32, i32, i32) {
+    let s = safe_scale_factor(scale);
+    let handle_w = (f64::from(COLLAPSED_HANDLE_WIDTH_PX) * s).round().max(1.0) as i32;
+    let handle_h = (f64::from(COLLAPSED_HANDLE_HEIGHT_PX) * s).round().max(1.0) as i32;
+    let clamped_w = handle_w.min(win_width_px.max(1));
+    let x = ((win_width_px - clamped_w) / 2).max(0);
+    (x, 0, clamped_w, handle_h)
+}
+
+/// Ritorna `true` per gli stati `QUERY_USER_NOTIFICATION_STATE` di Windows associati a fullscreen/presentazione.
+#[allow(dead_code)]
+pub(crate) fn is_quns_fullscreen_state(state: i32) -> bool {
+    matches!(state, 2..=4)
+}
+
+/// Verifica se il rettangolo finestra `(left, top, right, bottom)` copre interamente il monitor.
+#[allow(dead_code)]
+pub(crate) fn is_rect_covering_monitor(
+    win: (i32, i32, i32, i32),
+    mon: (i32, i32, i32, i32),
+) -> bool {
+    mon.2 > mon.0
+        && mon.3 > mon.1
+        && win.0 <= mon.0
+        && win.1 <= mon.1
+        && win.2 >= mon.2
+        && win.3 >= mon.3
+}
+
+/// Calcola l'altezza massima logica utilizzabile per la finestra top-edge su un dato monitor.
+pub(crate) fn compute_max_window_height(mon_logical_h: f64) -> f64 {
+    (mon_logical_h - 24.0).max(400.0).round()
+}
+
+/// Calcola la dimensione logica `(width, height)` della finestra top-edge per un dato monitor.
+pub(crate) fn compute_top_drawer_size(
+    mon_logical_w: f64,
+    mon_logical_h: f64,
+    height_px: u16,
+) -> (f64, f64) {
+    let min_w = MIN_WINDOW_WIDTH_PX.min(mon_logical_w);
+    let target_w = (mon_logical_w * (MAX_WINDOW_WIDTH_PERCENT / 100.0))
+        .round()
+        .clamp(min_w, mon_logical_w);
+    let desired_h = (f64::from(height_px) + 32.0).max(600.0);
+    let max_h = compute_max_window_height(mon_logical_h);
+    let target_h = desired_h.min(max_h).round();
+    (target_w, target_h)
+}
+
+/// Risolve il monitor target con fallback a `available_monitors()` prima della prima `show()`.
+pub(crate) fn resolve_target_monitor(window: &tauri::WebviewWindow) -> Option<tauri::Monitor> {
+    window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())
+        .or_else(|| {
+            window
+                .available_monitors()
+                .ok()
+                .and_then(|list| list.into_iter().next())
+        })
+}
+
+/// Restituisce un `scale_factor` finito e positivo (fallback `1.0`).
+pub(crate) fn safe_scale_factor(raw: f64) -> f64 {
+    if raw.is_finite() && raw > 0.0 {
+        raw
+    } else {
+        1.0
+    }
+}
+
+/// Rimuove caratteri di controllo (`\0`, `\r`, `\n`) da token destinati a comandi shell.
+pub(crate) fn sanitize_shell_token(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !matches!(c, '\0' | '\r' | '\n'))
+        .collect()
+}
+
+fn is_bare_shell_safe(token: &str) -> bool {
+    !token.is_empty()
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/' | b'@'))
+}
+
+/// Quota in modo sicuro un argomento shell per la piattaforma corrente,
+/// lasciando invariati i token semplici alfanumerici (es. `sess-42`).
+pub fn quote_shell_arg(raw: &str) -> String {
+    let clean = sanitize_shell_token(raw);
+    if is_bare_shell_safe(&clean) {
+        return clean;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        format!("'{}'", clean.replace('\'', "''"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        format!("'{}'", clean.replace('\'', "'\\''"))
+    }
+}
+
+/// Formatta il comando di resume di OpenCode includendo `OPENCODE_DB` quotato in modo sicuro.
+pub fn format_opencode_resume_command(db_path: &str, session_id: &str) -> String {
+    let clean_db = sanitize_shell_token(db_path);
+    let quoted_session = quote_shell_arg(session_id);
+    #[cfg(target_os = "windows")]
+    {
+        let escaped_db = clean_db.replace('\'', "''");
+        format!("$env:OPENCODE_DB='{escaped_db}'; opencode --session {quoted_session}")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let escaped_db = clean_db
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('$', "\\$")
+            .replace('`', "\\`");
+        format!("OPENCODE_DB=\"{escaped_db}\" opencode --session {quoted_session}")
+    }
+}
+
+/// Posiziona la finestra al centro del bordo superiore del monitor corrente (o primario).
+pub(crate) fn position_top_center_with_width(
+    window: &tauri::WebviewWindow,
+    expected_logical_w: Option<f64>,
+) -> AppResult<()> {
+    if let Some(monitor) = resolve_target_monitor(window) {
+        let mon_pos = monitor.position();
+        let mon_size = monitor.size();
+        let scale = safe_scale_factor(monitor.scale_factor());
+        let win_w_phys = match expected_logical_w {
+            Some(w) => (w * scale).round() as i32,
+            None => window
+                .outer_size()
+                .map_err(|e| crate::error::AppError::Platform(e.to_string()))?
+                .width as i32,
+        };
+
+        let x = mon_pos.x + ((mon_size.width as i32 - win_w_phys) / 2).max(0);
+        let y = mon_pos.y;
+        window
+            .set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)))
+            .map_err(|e| crate::error::AppError::Platform(e.to_string()))?;
+    }
+    Ok(())
+}
+
+/// Ridimensiona la finestra al 70% della larghezza logica del monitor e la centra sul bordo superiore.
+pub(crate) fn resize_and_center_top_edge(
+    window: &tauri::WebviewWindow,
+    height_px: u16,
+) -> AppResult<Option<(f64, f64)>> {
+    let Some(monitor) = resolve_target_monitor(window) else {
+        return Ok(None);
+    };
+    let scale = safe_scale_factor(monitor.scale_factor());
+    let mon_size = monitor.size();
+    let mon_logical_w = mon_size.width as f64 / scale;
+    let mon_logical_h = mon_size.height as f64 / scale;
+    let (win_w, win_h) = compute_top_drawer_size(mon_logical_w, mon_logical_h, height_px);
+
+    let _ = window.set_resizable(true);
+    window
+        .set_size(tauri::Size::Logical(tauri::LogicalSize::new(win_w, win_h)))
+        .map_err(|e| crate::error::AppError::Platform(e.to_string()))?;
+    let _ = window.set_resizable(false);
+    let _ = position_top_center_with_width(window, Some(win_w));
+
+    Ok(Some((win_w, win_h)))
+}
+
+/// Valida un URL esterno prima di passarlo al browser/handler di sistema.
+/// Accetta solo schemi `http`, `https` e `mailto`.
+pub fn validate_external_url(raw: &str) -> AppResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(crate::error::AppError::Validation(
+            "URL vuoto".into(),
+        ));
+    }
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|e| crate::error::AppError::Validation(format!("URL non valido: {e}")))?;
+    match parsed.scheme() {
+        "http" | "https" | "mailto" => Ok(parsed.into()),
+        other => Err(crate::error::AppError::Validation(format!(
+            "Schema URL non consentito: {other}"
+        ))),
+    }
+}
+
+/// Apre un URL esterno (`http`, `https`, `mailto`) con l'applicazione predefinita del sistema.
+pub fn open_external_url(raw: &str) -> AppResult<()> {
+    let safe_url = validate_external_url(raw)?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::open_external_url(&safe_url)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::open_external_url(&safe_url)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = safe_url;
+        Err(crate::error::AppError::Platform(
+            "apertura URL esterni non supportata su questa piattaforma".into(),
+        ))
+    }
+}
+
+/// Directory aggiuntive comuni dove possono risiedere CLI agentiche installate dall'utente.
+pub fn extra_binary_search_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(local).join("Programs"));
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            dirs.push(PathBuf::from(profile).join(".opencode").join("bin"));
+        }
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            dirs.push(PathBuf::from(appdata).join("npm"));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let home_dir = PathBuf::from(home);
+            dirs.push(home_dir.join(".opencode").join("bin"));
+            dirs.push(home_dir.join(".local").join("bin"));
+            dirs.push(home_dir.join(".bun").join("bin"));
+            dirs.push(home_dir.join(".npm-global").join("bin"));
+        }
+        dirs.push(PathBuf::from("/usr/local/bin"));
+    }
+    dirs
+}
+
+/// Varianti del nome eseguibile per piattaforma corrente.
+pub fn executable_candidates(command: &str) -> Vec<String> {
+    #[cfg(target_os = "windows")]
+    {
+        let lower = command.to_ascii_lowercase();
+        if lower.ends_with(".exe") || lower.ends_with(".cmd") || lower.ends_with(".bat") {
+            vec![command.to_string()]
+        } else {
+            vec![
+                command.to_string(),
+                format!("{command}.exe"),
+                format!("{command}.cmd"),
+                format!("{command}.bat"),
+            ]
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        vec![command.to_string()]
+    }
+}
+
+/// Restituisce la variabile d'ambiente della home directory per la piattaforma corrente.
+pub fn home_env_var() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "USERPROFILE"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "HOME"
+    }
+}
+
+/// Informazioni di integrazione della finestra overlay con il desktop OS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayBackend {
+    /// Linux Wayland con `gtk-layer-shell` (ancoraggio bordo superiore, no tiling).
+    LayerShell,
+    /// Linux fallback standard (finestra borderless always-on-top).
+    LinuxFallback,
+    /// Windows topmost + tool window.
+    WindowsTopmost,
+    /// Piattaforma generica non ancora implementata.
+    Unsupported,
+}
+
+/// Astratto cross-platform per la shell overlay sul bordo superiore.
+pub trait PlatformOverlay: Send + Sync {
+    fn backend(&self) -> OverlayBackend;
+
+    /// Applica il comportamento overlay prima della prima `show()`.
+    fn configure_top_edge_window(
+        &self,
+        window: &tauri::WebviewWindow,
+        initial_height_px: u16,
+    ) -> AppResult<()>;
+
+    /// Sincronizza la geometria della finestra OS quando cambia l'altezza desiderata del drawer.
+    fn sync_window_geometry(&self, window: &tauri::WebviewWindow, height_px: u16) -> AppResult<()>;
+
+    /// Aggiorna la regione interattiva (click-through) della finestra in base allo stato
+    /// aperto/collassato del drawer, così quando è nascosto non intercetta i click sottostanti.
+    fn set_drawer_input_region(
+        &self,
+        _window: &tauri::WebviewWindow,
+        _is_open: bool,
+    ) -> AppResult<()> {
+        Ok(())
+    }
+
+    /// Espande temporaneamente la finestra OS durante il drag verticale e la ripristina al rilascio.
+    /// Ritorna l'altezza massima logica consentita per il drawer (se disponibile).
+    fn set_vertical_resize_active(
+        &self,
+        window: &tauri::WebviewWindow,
+        active: bool,
+        height_px: u16,
+    ) -> AppResult<Option<u16>> {
+        if active {
+            if let Some(monitor) = resolve_target_monitor(window) {
+                let scale = safe_scale_factor(monitor.scale_factor());
+                let mon_size = monitor.size();
+                let max_h = compute_max_window_height(mon_size.height as f64 / scale);
+                let clamped_h = (max_h - 16.0)
+                    .max(360.0)
+                    .min(f64::from(crate::drawer::MAX_DRAWER_HEIGHT_PX)) as u16;
+                let _ = self.sync_window_geometry(window, clamped_h);
+                return Ok(Some(clamped_h));
+            }
+            return Ok(None);
+        }
+        self.sync_window_geometry(window, height_px)?;
+        Ok(None)
+    }
+
+    /// Rilascia eventuali risorse OS (es. script KWin temporanei) allo shutdown.
+    fn cleanup(&self) {}
+
+    /// Ritorna `true` se è rilevata un'applicazione o un gioco a schermo intero.
+    fn is_fullscreen_active(&self) -> bool;
+
+    /// Mostra la finestra del drawer (senza rubare focus se non richiesto).
+    fn show_drawer(&self, window: &tauri::WebviewWindow) -> AppResult<()> {
+        window
+            .show()
+            .map_err(|e| crate::error::AppError::Platform(e.to_string()))
+    }
+
+    /// Nasconde / collassa il drawer.
+    fn hide_drawer(&self, window: &tauri::WebviewWindow) -> AppResult<()> {
+        window
+            .hide()
+            .map_err(|e| crate::error::AppError::Platform(e.to_string()))
+    }
+}
+
+/// Lettura opt-in della clipboard (mai invocata automaticamente all'apertura).
+pub trait ClipboardBackend: Send + Sync {
+    fn read_text(&self) -> AppResult<String>;
+    fn write_text(&self, text: &str) -> AppResult<()>;
+}
+
+/// Lettura opt-in del titolo della finestra attiva.
+pub trait ActiveWindowBackend: Send + Sync {
+    fn active_window_title(&self) -> AppResult<String>;
+}
+
+/// Cattura screenshot (regione o schermo intero, es. `spectacle`/`grim` su Linux, .NET su Windows).
+pub trait ScreenshotBackend: Send + Sync {
+    /// Restituisce l'immagine PNG codificata in base64 di una regione selezionata.
+    fn capture_region_png_base64(&self) -> AppResult<String>;
+    /// Restituisce l'immagine PNG codificata in base64 dello schermo intero.
+    fn capture_screen_png_base64(&self) -> AppResult<String>;
+}
+
+/// Notifiche native OS (inviate solo se drawer collassato o non focalizzato).
+pub trait NotificationBackend: Send + Sync {
+    fn notify(&self, title: &str, body: &str, session_id: Option<&str>) -> AppResult<()>;
+}
+
+/// Accesso al keyring OS (`roomie`). Nessun segreto viene mai salvato in chiaro.
+pub trait KeyringBackend: Send + Sync {
+    fn get_secret(&self, account: &str) -> AppResult<Option<String>>;
+    fn set_secret(&self, account: &str, secret: &str) -> AppResult<()>;
+    fn delete_secret(&self, account: &str) -> AppResult<()>;
+    fn has_secret(&self, account: &str) -> AppResult<bool> {
+        Ok(self.get_secret(account)?.is_some())
+    }
+}
+
+/// Avvio di terminale o IDE esterno per handoff pulito post-`session/close`.
+pub trait TerminalLauncher: Send + Sync {
+    fn open_terminal_with_command(
+        &self,
+        terminal_cmd: Option<&str>,
+        cwd: &Path,
+        command: &str,
+    ) -> AppResult<()>;
+
+    fn open_ide_at_path(
+        &self,
+        ide_cmd: Option<&str>,
+        cwd: &Path,
+        file: Option<&Path>,
+        line: Option<u32>,
+    ) -> AppResult<()>;
+}
+
+/// Bundle factory per tutti i servizi OS astratti.
+pub fn current_overlay() -> Box<dyn PlatformOverlay> {
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxOverlay::default())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsOverlay::default())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Box::new(UnsupportedPlatform)
+    }
+}
+
+pub fn current_clipboard() -> Box<dyn ClipboardBackend> {
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxClipboard)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsClipboard)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Box::new(UnsupportedPlatform)
+    }
+}
+
+pub fn current_active_window() -> Box<dyn ActiveWindowBackend> {
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxActiveWindow)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsActiveWindow)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Box::new(UnsupportedPlatform)
+    }
+}
+
+pub fn current_notifications() -> Box<dyn NotificationBackend> {
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxNotifications)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsNotifications)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Box::new(UnsupportedPlatform)
+    }
+}
+
+pub fn current_keyring() -> Box<dyn KeyringBackend> {
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxKeyring)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsKeyring)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Box::new(UnsupportedPlatform)
+    }
+}
+
+pub fn current_screenshot() -> Box<dyn ScreenshotBackend> {
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxScreenshot)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsScreenshot)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Box::new(UnsupportedPlatform)
+    }
+}
+
+pub fn current_launcher() -> Box<dyn TerminalLauncher> {
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxLauncher)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsLauncher)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Box::new(UnsupportedPlatform)
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+struct UnsupportedPlatform;
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+impl PlatformOverlay for UnsupportedPlatform {
+    fn backend(&self) -> OverlayBackend {
+        OverlayBackend::Unsupported
+    }
+
+    fn configure_top_edge_window(
+        &self,
+        _window: &tauri::WebviewWindow,
+        _initial_height_px: u16,
+    ) -> AppResult<()> {
+        Ok(())
+    }
+
+    fn sync_window_geometry(
+        &self,
+        _window: &tauri::WebviewWindow,
+        _height_px: u16,
+    ) -> AppResult<()> {
+        Ok(())
+    }
+
+    fn is_fullscreen_active(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+impl ClipboardBackend for UnsupportedPlatform {
+    fn read_text(&self) -> AppResult<String> {
+        Err(crate::error::AppError::Platform(
+            "clipboard non supportata su questa piattaforma".into(),
+        ))
+    }
+
+    fn write_text(&self, _text: &str) -> AppResult<()> {
+        Err(crate::error::AppError::Platform(
+            "clipboard non supportata su questa piattaforma".into(),
+        ))
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+impl ActiveWindowBackend for UnsupportedPlatform {
+    fn active_window_title(&self) -> AppResult<String> {
+        Err(crate::error::AppError::Platform(
+            "rilevamento finestra attiva non supportato".into(),
+        ))
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+impl NotificationBackend for UnsupportedPlatform {
+    fn notify(&self, _title: &str, _body: &str, _session_id: Option<&str>) -> AppResult<()> {
+        Ok(())
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+impl KeyringBackend for UnsupportedPlatform {
+    fn get_secret(&self, _account: &str) -> AppResult<Option<String>> {
+        Err(crate::error::AppError::Keyring(
+            "keyring OS non supportato su questa piattaforma".into(),
+        ))
+    }
+
+    fn set_secret(&self, _account: &str, _secret: &str) -> AppResult<()> {
+        Err(crate::error::AppError::Keyring(
+            "keyring OS non supportato su questa piattaforma".into(),
+        ))
+    }
+
+    fn delete_secret(&self, _account: &str) -> AppResult<()> {
+        Err(crate::error::AppError::Keyring(
+            "keyring OS non supportato su questa piattaforma".into(),
+        ))
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+impl ScreenshotBackend for UnsupportedPlatform {
+    fn capture_region_png_base64(&self) -> AppResult<String> {
+        Err(crate::error::AppError::Platform(
+            "cattura screenshot non supportata su questa piattaforma".into(),
+        ))
+    }
+
+    fn capture_screen_png_base64(&self) -> AppResult<String> {
+        Err(crate::error::AppError::Platform(
+            "cattura screenshot non supportata su questa piattaforma".into(),
+        ))
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+impl TerminalLauncher for UnsupportedPlatform {
+    fn open_terminal_with_command(
+        &self,
+        _terminal_cmd: Option<&str>,
+        _cwd: &Path,
+        _command: &str,
+    ) -> AppResult<()> {
+        Err(crate::error::AppError::Handoff(
+            "launcher terminale non supportato su questa piattaforma".into(),
+        ))
+    }
+
+    fn open_ide_at_path(
+        &self,
+        _ide_cmd: Option<&str>,
+        _cwd: &Path,
+        _file: Option<&Path>,
+        _line: Option<u32>,
+    ) -> AppResult<()> {
+        Err(crate::error::AppError::Handoff(
+            "launcher IDE non supportato su questa piattaforma".into(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_top_drawer_size_uses_70_percent_and_clamps() {
+        assert_eq!(compute_top_drawer_size(1920.0, 1080.0, 540), (1344.0, 600.0));
+        assert_eq!(compute_top_drawer_size(2560.0, 1440.0, 540), (1792.0, 600.0));
+        assert_eq!(compute_top_drawer_size(1024.0, 768.0, 540), (717.0, 600.0));
+        assert_eq!(compute_top_drawer_size(800.0, 600.0, 540), (640.0, 576.0));
+        assert_eq!(compute_top_drawer_size(1920.0, 1080.0, 1400), (1344.0, 1056.0));
+    }
+
+    #[test]
+    fn validate_external_url_allows_only_safe_schemes() {
+        assert!(validate_external_url("https://example.com/path?a=1").is_ok());
+        assert!(validate_external_url("http://localhost:3000").is_ok());
+        assert!(validate_external_url("mailto:user@example.com").is_ok());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("file:///etc/passwd").is_err());
+        assert!(validate_external_url("data:text/html,hi").is_err());
+        assert!(validate_external_url("--flag").is_err());
+        assert!(validate_external_url("").is_err());
+    }
+
+    #[test]
+    fn compute_collapsed_handle_rect_scales_and_clamps() {
+        assert_eq!(compute_collapsed_handle_rect(1344, 1.0), (560, 0, 224, 14));
+        assert_eq!(compute_collapsed_handle_rect(1500, 1.5), (582, 0, 336, 21));
+        assert_eq!(compute_collapsed_handle_rect(120, 1.0), (0, 0, 120, 14));
+    }
+
+    #[test]
+    fn quns_fullscreen_state_matches_expected_values() {
+        assert!(!is_quns_fullscreen_state(1)); // QUNS_NOT_PRESENT
+        assert!(is_quns_fullscreen_state(2)); // QUNS_BUSY
+        assert!(is_quns_fullscreen_state(3)); // QUNS_RUNNING_D3D_FULL_SCREEN
+        assert!(is_quns_fullscreen_state(4)); // QUNS_PRESENTATION_MODE
+        assert!(!is_quns_fullscreen_state(5)); // QUNS_ACCEPTS_NOTIFICATIONS
+        assert!(!is_quns_fullscreen_state(6)); // QUNS_QUIET_TIME
+        assert!(!is_quns_fullscreen_state(7)); // QUNS_APP
+    }
+
+    #[test]
+    fn rect_covering_monitor_handles_exact_offsets_and_bounds() {
+        assert!(is_rect_covering_monitor((0, 0, 1920, 1080), (0, 0, 1920, 1080)));
+        assert!(is_rect_covering_monitor(
+            (-1920, 0, 0, 1080),
+            (-1920, 0, 0, 1080)
+        ));
+        assert!(!is_rect_covering_monitor(
+            (10, 0, 1920, 1080),
+            (0, 0, 1920, 1080)
+        ));
+        assert!(!is_rect_covering_monitor((0, 0, 1920, 1080), (0, 0, 0, 0)));
+    }
+}

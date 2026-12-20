@@ -1,0 +1,591 @@
+# roomie
+
+**Language:** **English** · [Italiano](#italiano)
+
+---
+
+<a id="english"></a>
+
+## English
+
+Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, where multiple agentic harnesses and custom API models operate on your system via **ACP v1** (Agent Client Protocol).
+
+![roomie main interface in dark theme](docs/screenshots/en/01-chat-overview.png)
+
+> **Project status:**
+> - **Rust / Tauri v2 backend (`src-tauri/`):** compilation and automated test suite verified on Linux. Full-duplex ACP v1 client over stdio with real-time event streaming (`roomie://acp-stream`), cross-harness session persistence and resume, `session/request_permission`, `fs/read_text_file`, `fs/write_text_file`, `configOptions` normalization, `OPENCODE_DB` + `OPENCODE_CONFIG_CONTENT` injection with `{env:VAR_NAME}`, atomic persistence of `config.toml` and SQLite FTS5 history in `roomie.db` (auto-migrating legacy `history.json`), native fullscreen suppression (KWin 6 D-Bus + Hyprland/Sway/X11; Win32 `SHQueryUserNotificationState` implemented for Windows), OS keyring, basic local TCP discovery, and built-in MCP servers (`roomie-screen`, `roomie-skills`).
+> - **React / TypeScript frontend (`src/`):** UI connected exclusively to the real Tauri backend, with **English (default) and Italian** localization, pixel-art mascot `Bit`, GFM Markdown and sanitized HTML rendering, in-app context menu, Wayland-compatible in-page tooltips, full **MCP** and **Skills** management, and handoff modal.
+> - **Features not yet wired end-to-end:** push-to-talk voice transcription (STT), system-wide global hotkey, autostart at login, and full verification on a Windows build.
+> - **Top-center anchoring on Linux Wayland:** the OS window is sized up to 70% of the monitor's logical width and centered at the top edge. On Wayland it dynamically loads `libgtk-layer-shell.so.0` if installed; otherwise on KDE Plasma 6 it activates an automatic fallback via a KWin 6 script (`qdbus6`, removed on shutdown).
+
+### Table of contents
+
+- [Overview](#overview)
+- [Feature screenshots](#feature-screenshots)
+- [Installation](#installation)
+- [Usage](#usage)
+- [v1 Harnesses (priority order)](#v1-harnesses-priority-order)
+- [Repository structure](#repository-structure)
+- [Development, checks, and tests](#development-checks-and-tests)
+- [Security and privacy](#security-and-privacy)
+- [Runtime paths](#runtime-paths)
+- [Documentation](#documentation)
+
+### Overview
+
+`roomie` provides instant, non-intrusive access to coding agents and LLM models without leaving your current workflow:
+
+- **Top-edge drawer:** collapses to a thin bar (4–6 px) with status indicators and a high-visibility badge in `Full-Auto` mode; opens on hover or by clicking the handle, auto-collapses with hysteresis (paused while `Pin` is active or during drag-and-drop, modals, dropdowns, context menu, or open history), resizable from **35% to 70%** of screen width (min `640 px`) and in height.
+- **Multilingual UI:** supports **English (default)** and **Italian**, switchable at runtime under **Settings → General → Appearance → Language** and persisted in `config.toml` (also applied to OS notifications).
+- **Two separate runtime paths on ACP v1:**
+  - **Native external harnesses:** keep their own agentic loop, authentication, tools, and selectors (`opencode`, `agy`, `codex`, `claude_code`, `custom`).
+  - **Remote Providers (via OpenCode):** OpenAI-compatible and Anthropic-compatible (`/v1` without `/messages`), persisted in `config.toml` with no plaintext secrets. On save, `/models` is queried automatically, available models are imported with search/toggles in Settings, and `opencode acp` is re-synced immediately. Basic TCP probing for local servers is also included. *(Dedicated local inference engine management is maintained on the `test/local-inference-engines` branch.)*
+- **Built-in MCP & Agent Skills:** local loopback MCP bridges protected by an ephemeral token (`roomie-screen` for opt-in per-chat screen capture excluding `roomie`, and `roomie-skills` to list/read/create/update/delete `SKILL.md`), plus user-defined `stdio` and `http` MCP servers.
+- **Rich chat & handoff:** pixel-art mascot `Bit` reacting to agent states and emotions, streaming text/reasoning/tool calls/unified diffs, GFM Markdown and sanitized HTML (tables, task lists, GitHub callouts, safe inline colors, code blocks with copy button), interactive `session/request_permission` banner, quote-reply from the context menu, attachments (`+`, drag-and-drop, `Ctrl+V` images, automatic `cwd` references), `@path` autocomplete, dynamic slash commands (`/`), and clean handoff to terminal/IDE.
+
+### Feature screenshots
+
+#### Main chat, light theme, and permission banner
+
+| Dark theme — Overview | Light theme — `Auto-Edit` profile |
+| --- | --- |
+| ![Main chat dark theme](docs/screenshots/en/01-chat-overview.png) | ![Main chat light theme](docs/screenshots/en/02-chat-light-theme.png) |
+| Open drawer with `Bit` mascot, `[!TIP]` callout, GFM table, task list, code block with copy button, `capture_screen` toggle, and harness selectors. | Same flow in light theme with the `Auto-Edit` profile and model/reasoning selectors in the composer. |
+
+| Permission request banner & quote reply | Chat history |
+| --- | --- |
+| ![Permission request banner](docs/screenshots/en/03-permission-banner.png) | ![Chat history](docs/screenshots/en/04-history-drawer.png) |
+| Interactive `session/request_permission` prompt (*Allow*, *Always allow*, *Deny*, *Always deny*), quoted reply to an earlier message, and `Needs approval` state on the `Bit` mascot. | Overlay side panel with search, `Today`/`Yesterday` grouping, active chat indicator, inline rename, and delete. |
+
+#### Handoff & collapsed handle
+
+| Handoff modal (`Open in…`) | Collapsed handle (`Full-Auto`) |
+| --- | --- |
+| ![Handoff modal](docs/screenshots/en/05-handoff-modal.png) | ![Collapsed handle Full-Auto](docs/screenshots/en/06-collapsed-handle.png) |
+| Session summary to open the project in your IDE or cleanly close ACP (`session/close`) and resume in a terminal with the dedicated `OPENCODE_DB`. | Thin bar anchored to the top edge while the drawer is closed, with a high-visibility color/glow matching the `Full-Auto` profile. |
+
+#### Settings
+
+| General | Agents (ACP v1 Harnesses) |
+| --- | --- |
+| ![Settings General](docs/screenshots/en/07-settings-general.png) | ![Settings Agents](docs/screenshots/en/08-settings-harnesses.png) |
+| Theme (`Dark` / `Light` / `System`), language (`English` / `Italiano`), open on hover, auto-collapse, collapse delay, width, system notifications, default `cwd`, and terminal/IDE commands. | Connection state, isolated `OPENCODE_DB` path, per-harness enable/disable toggle, and **Test connection** button. |
+
+| API Models — Remote Providers | MCP (Roomie MCP & User MCP) |
+| --- | --- |
+| ![Settings Remote Providers](docs/screenshots/en/09-settings-providers.png) | ![Settings MCP](docs/screenshots/en/10-settings-mcp.png) |
+| OpenAI/Anthropic-compatible provider list with `Key saved` badge, expandable model list with search, context/vision badges, enable/disable toggles, and `/models` refresh. | Built-in servers (`roomie-screen`, `roomie-skills`) and user MCP server configuration (`stdio` and `http`) persisted in `config.toml`. |
+
+| Skills (`SKILL.md`) |
+| --- |
+| ![Settings Skills](docs/screenshots/en/11-settings-skills.png) |
+| Agent Skills list with `Default` badges for the built-in `mcp-manager` and `skill-creator` skills, enable/disable toggles, confirmed deletion, and extra folder management. |
+
+### Installation
+
+#### 1. Common prerequisites
+
+- **Node.js** (≥ 18) and `npm`
+- **Rust** (`rustup`, `cargo`, `rustc` ≥ 1.77)
+- **At least one ACP v1 harness** installed on your system (recommended: [OpenCode](https://opencode.ai/), also used as the automatic runtime for custom API models)
+
+#### 2. System dependencies
+
+##### Linux (Wayland / X11)
+
+Libraries required by Tauri v2, WebKitGTK, and Secret Service keyring:
+
+**Debian / Ubuntu:**
+
+```bash
+sudo apt update
+sudo apt install -y build-essential curl pkg-config libssl-dev \
+  libwebkit2gtk-4.1-dev libgtk-3-dev libsecret-1-dev libayatana-appindicator3-dev
+```
+
+**Fedora:**
+
+```bash
+sudo dnf install -y gcc pkg-config openssl-devel \
+  webkit2gtk4.1-devel gtk3-devel libsecret-devel libayatana-appindicator-gtk3-devel
+```
+
+**Arch Linux:**
+
+```bash
+sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayatana-appindicator
+```
+
+> **Optional (Linux Wayland):** install `libgtk-layer-shell` (`libgtk-layer-shell0` / `gtk-layer-shell`) for native `zwlr_layer_shell_v1` top-edge anchoring without recompiling. On **KDE Plasma 6**, if the library is missing, `roomie` automatically falls back to a KWin 6 script (`qdbus6`).
+
+##### Windows 10/11
+
+- [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (preinstalled on Windows 11)
+- Visual Studio Build Tools with the **"Desktop development with C++"** workload
+- Note: compilation and overlay/capture behavior on Windows have not yet been verified end-to-end.
+
+#### 3. Clone and install dependencies
+
+```bash
+git clone https://github.com/HH-Tips/roomie.git
+cd roomie
+npm install
+```
+
+#### 4. Install one or more ACP v1 harnesses
+
+`roomie` automatically detects binaries in `PATH` and common user directories (e.g. `~/.opencode/bin`, `~/.local/bin`):
+
+- **OpenCode (recommended):** install `opencode` and verify `opencode acp` runs.
+- **Antigravity CLI:** `agy acp --stdio` (sign in with `agy acp --login`).
+- **Codex:** `codex-acp` (configurable).
+- **Claude Code:** `claude-agent-acp` (`@agentclientprotocol/claude-agent-acp`).
+
+#### 5. Run in development or build desktop bundle
+
+```bash
+# Start in development mode with real Tauri backend
+npm run tauri dev
+
+# Build production bundle (Tauri)
+npm run tauri build
+
+# Optional: build Rust backend with bundled SQLite, native keyring, and Tokio runtime
+cargo build --manifest-path src-tauri/Cargo.toml --release --features full
+```
+
+> **Note:** running only `npm run dev` opens the Vite frontend in a browser without the Tauri backend (required for ACP sessions, persistence, keyring, and MCP). Always use `npm run tauri dev` or the compiled binary.
+
+### Usage
+
+#### Drawer and main controls
+
+- **Open and close:** hover the center of the top edge (or click the thin handle) to drop down the drawer. Press **Pinned open** (`Pin`) to temporarily disable auto-collapse; press `Esc` or the up-arrow button to collapse it.
+- **Resize:** drag the left/right edges to adjust width between **35%** and **70%** of the screen (or use the slider in **Settings → General**), and the bottom edge to adjust height.
+- **Permission profiles:** click the header badge to cycle between:
+  - **`Ask`** — asks for explicit confirmation on sensitive operations via the *Allow / Always allow / Deny / Always deny* banner.
+  - **`Auto-Edit`** — automatically approves file edits while prompting for shell commands.
+  - **`Full-Auto`** — automatically approves requests; always shows a high-visibility indicator in the open drawer header and on the mascot visor, and on the collapsed handle during active states or on hover.
+  - *Notice:* ACP v1 is a cooperative protocol and not an OS sandbox; agents run with your user privileges.
+
+#### Chat, attachments, and quick commands
+
+- **Multiline composer:** `Enter` sends the prompt, `Shift+Enter` inserts a newline. Supports bulleted (`- `) and numbered (`1. `) lists with `Tab` / `Shift+Tab` indentation.
+- **`@path` references and `/` commands:** type `@` to search and attach files from the active `cwd`, or `/` to browse dynamic commands exposed by the harness (`available_commands_update`).
+- **Attachments and images:** use the `+` button, drag files onto the drawer, or paste images with `Ctrl+V`. Non-image files inside `cwd` are sent as `resource_link` (`file://...`) without the 512 KB limit.
+- **In-app context menu:** right-click a message to **Reply quoting**, **Copy selection**, **Copy message**, **Paste into prompt**, or **Select all in message**.
+- **Stop and history:** cancel an in-flight turn (`session/cancel`). Open **Chat history** from the top-right panel icon for full-text search (SQLite FTS5), inline-rename, or delete conversations. Chats are saved automatically in `roomie.db` (migrating any legacy `history.json`) and reattached to their original ACP session on restart.
+- **Opt-in screen capture (`roomie-screen`):** the monitor toggle in the composer toolbar is off by default for each chat. When enabled, the agent can call `capture_screen` (temporarily hiding `roomie` during capture, with no image saved permanently).
+
+#### Remote Providers (OpenAI / Anthropic compatible)
+
+1. Go to **Settings → API Models → Add Remote Provider**.
+2. Enter `id`, display name, protocol, `baseUrl`, and API key (stored only in the OS keyring).
+   - For **Anthropic-compatible** (`@ai-sdk/anthropic`), `baseUrl` must end with `/v1` (without `/messages`).
+3. On save, `roomie` queries `<baseUrl>/models`, imports available models, and refreshes `opencode acp`. Expand the provider card to search, enable/disable individual models, or refresh the list.
+
+#### MCP servers and Agent Skills
+
+- **MCP (`Settings → MCP`):**
+  - **Roomie MCP:** `roomie-screen` (`capture_screen`, scoped with per-chat ephemeral tokens revoked on session close) and `roomie-skills` (`list_skills`, `read_skill`, `create_skill`, `update_skill`, `delete_skill`, `list_mcp_servers`, `save_mcp_server`, `set_mcp_server_enabled`, `delete_mcp_server`, with confirmation modals for agent `save_mcp_server` and `delete_mcp_server`), running locally on loopback.
+  - **User MCP:** add `stdio` or `http` servers saved in `config.toml`; use `{env:VAR_NAME}` placeholders for tokens in headers or `env`.
+- **Skills (`Settings → Skills`):**
+  - Manage Agent Skills (`SKILL.md`) stored in the default folder (`~/.config/roomie/skills/` on Linux, `%APPDATA%\roomie\skills\` on Windows) and extra folders.
+  - The built-in **`skill-creator`**, **`mcp-manager`**, and **`mascot-designer`** skills are read-only (`Default`): `skill-creator` guides agents when creating, updating, or deleting user skills (always with a confirmation modal), `mcp-manager` guides agents when adding, updating, enabling/disabling, or deleting user MCP servers live without restarting (with a confirmation modal for deletes, excluding built-in `roomie-screen` and `roomie-skills`), and `mascot-designer` guides agents when listing, inspecting, creating variants or brand-new custom pixel-art mascots, updating, activating, or deleting them (with a confirmation modal for deletes; the default `Bit` mascot is read-only).
+- **Mascots (`Settings → Mascot`):**
+  - Preview and select the active mascot (`default` **Bit** plus any custom mascot stored in `~/.config/roomie/mascots/<id>.json` / `%APPDATA%\roomie\mascots\<id>.json`).
+  - Custom mascots use a safe declarative pixel-art JSON schema (`PixelRect[]` with hex colors or `$accent` / `$accentDark` harness tokens), can be edited live (metadata + JSON with preview and validation), and deleted with a confirmation modal (automatically falling back to `default` if active). The `Full-Auto` visor indicator always remains visible on custom mascots.
+
+#### Handoff to terminal or IDE
+
+Click **Open in…** in the chat header to open the working directory in your IDE or safely close the ACP session (`session/close`) and resume it in a terminal. For OpenCode, the resume command automatically includes `OPENCODE_DB="<absolute_path>"`.
+
+### v1 Harnesses (priority order)
+
+1. **OpenCode** (`opencode acp`) — primary harness and automatic runtime for custom API models (isolated `OPENCODE_DB`)
+2. **Antigravity CLI** (`agy acp --stdio`)
+3. **Codex** (`codex-acp` / configurable)
+4. **Claude Code** (`claude-agent-acp`)
+5. **Custom** (generic configurable ACP v1 adapter)
+
+Out of scope for v1: `dsh` (DeepSeek Harness) and migration to ACP v2 until the spec is stable.
+
+### Repository structure
+
+```text
+roomie/
+├── docs/
+│   └── screenshots/            # Italian screenshots used in the Italian README section
+│       └── en/                 # English screenshots used in the English README section
+├── src/                        # React + TypeScript + Vite frontend
+│   ├── components/             # BitMascot, CollapsedHandle, ContextMenu,
+│   │                           # CustomSelect, HandoffModal, HistoryDrawer,
+│   │                           # MessageItem, RichMessageContent,
+│   │                           # SettingsPanel, SkillDeleteModal, TooltipOverlay
+│   ├── lib/                    # i18n.tsx (en/it), ipc.ts (single Tauri wrapper),
+│   │                           # composerList.ts, mascotEmotion.ts, security.ts
+│   ├── types/                  # TS types mirrored with Rust (drawer, acp, providers, context)
+│   ├── App.tsx                 # Drawer shell + real-time ACP v1 streaming
+│   └── styles.css              # Dark/light semantic tokens derived from Stitch
+├── src-tauri/                  # Rust / Tauri v2 backend
+│   ├── icons/                  # icon.png used by tauri::generate_context!()
+│   ├── src/
+│   │   ├── platform/           # Only place with OS-specific APIs (linux.rs, windows.rs)
+│   │   ├── acp/                # Full-duplex ACP v1 client, AcpManager, adapters/,
+│   │   │                       # screen_mcp.rs, and skills_mcp.rs
+│   │   ├── providers/          # Remote provider registry, local TCP discovery, OpenCode injection
+│   │   ├── context/            # cwd validation, @path indexer, secret filter
+│   │   ├── stt/                # STT config validation (audio capture upcoming)
+│   │   ├── handoff/            # External terminal/IDE launch after session/close
+│   │   ├── storage/            # Atomic config.toml, history.json, and roomie.db persistence
+│   │   ├── drawer/             # Drawer state, settings validation, language, skills, and MCP
+│   │   ├── commands/           # Thin #[tauri::command] handlers
+│   │   ├── notifications.rs    # Localized OS notification dispatch when collapsed/unfocused
+│   │   └── error.rs            # Unified IPC-serializable errors
+│   ├── tests/
+│   │   ├── mock_acp_server/    # Mock ACP v1 JSON-RPC server over stdio for automated tests
+│   │   └── acp_invariants.rs   # Streaming, permission, OpenCode DB, bootstrap, and secret tests
+│   ├── Cargo.toml
+│   └── tauri.conf.json
+├── AGENTS.md                   # Architecture, invariants, and agent guidelines
+├── SPECS.md                    # Technical and functional specifications v1.0
+└── CHANGELOG.md                # Change log (Keep a Changelog)
+```
+
+### Development, checks, and tests
+
+```bash
+# Frontend typecheck and build
+npx tsc --noEmit
+npm run build
+
+# Rust backend check, clippy, and automated tests
+cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml
+
+# Check with full feature set (bundled SQLite, native keyring, Tokio)
+cargo check --manifest-path src-tauri/Cargo.toml --features full
+```
+
+### Security and privacy
+
+- **No plaintext secrets:** API keys live only in the OS keyring (Secret Service on Linux, Windows Credential Manager on Windows; service `roomie`) and are never written to `config.toml`, `roomie.db`, logs, or returned to the React frontend.
+- **OpenCode DB isolation:** `opencode acp` is launched with a dedicated absolute `OPENCODE_DB` (`opencode-roomie.db`), while sharing global config and `auth.json`.
+- **Privacy:** clipboard and active window title are never read or sent automatically; `roomie-screen` capture is strictly opt-in per chat and disabled by default.
+- **Protected MCP bridges:** `roomie-screen` and `roomie-skills` listen only on loopback with an ephemeral token, anti-traversal checks (`canonicalize` + `starts_with`), and a 512 KB cap on skill files read/written via MCP.
+- **ACP v1 trust model:** ACP v1 is a cooperative protocol, not an OS sandbox. `Full-Auto` mode always displays a high-visibility indicator in the open drawer header and on the mascot visor, and on the collapsed handle during active states or on hover.
+
+### Runtime paths
+
+| Resource | Linux | Windows |
+| --- | --- | --- |
+| `roomie` config | `~/.config/roomie/config.toml` | `%APPDATA%\roomie\config.toml` |
+| User skills | `~/.config/roomie/skills/` | `%APPDATA%\roomie\skills\` |
+| Custom mascots | `~/.config/roomie/mascots/` | `%APPDATA%\roomie\mascots\` |
+| `roomie` metadata & history DB (SQLite FTS5) | `~/.local/share/roomie/roomie.db` | `%LOCALAPPDATA%\roomie\roomie.db` |
+| Legacy history (auto-migrated to `.migrated.bak`) | `~/.local/share/roomie/history.json` | `%LOCALAPPDATA%\roomie\history.json` |
+| Isolated OpenCode DB | `~/.local/share/roomie/opencode-roomie.db` | `%LOCALAPPDATA%\roomie\opencode-roomie.db` |
+| Shared OpenCode config/auth | `~/.config/opencode/` + `~/.local/share/opencode/auth.json` | `%USERPROFILE%\.config\opencode\` |
+| OS keyring (`service`) | `roomie` (Secret Service) | `roomie` (Windows Credential Manager) |
+| Internal env vars | `ROOMIE_*` prefix | `ROOMIE_*` prefix |
+
+### Documentation
+
+- [SPECS.md](SPECS.md) — technical and functional specifications v1.0
+- [AGENTS.md](AGENTS.md) — architecture, invariants, and development agent instructions
+- [CHANGELOG.md](CHANGELOG.md) — project changelog
+
+---
+
+<a id="italiano"></a>
+
+## Italiano
+
+Assistente AI residente su desktop esposto come **drawer a scomparsa sul bordo superiore**, dove diversi harness agentici e modelli API custom operano sul sistema tramite **ACP v1** (Agent Client Protocol).
+
+![Interfaccia principale di roomie in tema scuro](docs/screenshots/01-chat-overview.png)
+
+> **Stato del progetto:**
+> - **Backend Rust / Tauri v2 (`src-tauri/`):** compilazione e suite di test automatici verificate su Linux. Client ACP v1 full-duplex su stdio con streaming eventi in tempo reale (`roomie://acp-stream`), persistenza e ripresa sessioni cross-harness, gestione `session/request_permission`, `fs/read_text_file`, `fs/write_text_file`, normalizzazione `configOptions`, iniezione `OPENCODE_DB` + `OPENCODE_CONFIG_CONTENT` con `{env:VAR_NAME}`, persistenza atomica di `config.toml` e storico SQLite FTS5 in `roomie.db` (con migrazione automatica di `history.json` legacy), soppressione fullscreen nativa (KWin 6 D-Bus + Hyprland/Sway/X11; Win32 `SHQueryUserNotificationState` implementato per Windows), keyring OS, discovery TCP locale base e server MCP built-in (`roomie-screen`, `roomie-skills`).
+> - **Frontend React / TypeScript (`src/`):** UI collegata esclusivamente al backend Tauri reale, con localizzazione **Inglese (predefinito) e Italiano**, mascotte pixel art `Bit`, rendering Markdown GFM e HTML sanitizzato, menu contestuale in-app, tooltip in-page compatibili con Wayland, gestione completa di **MCP** e **Skills** e modale di handoff.
+> - **Funzionalità non ancora collegate end-to-end:** trascrizione vocale PTT (STT), shortcut globale di sistema, autostart al login e verifica completa su build Windows.
+> - **Ancoraggio top-center su Linux Wayland:** la finestra OS viene dimensionata fino al 70% della larghezza logica del monitor e centrata in alto. Su Wayland carica dinamicamente `libgtk-layer-shell.so.0` se installata; altrimenti su KDE Plasma 6 attiva un fallback automatico via script KWin 6 (`qdbus6`, rimosso allo shutdown).
+
+### Indice
+
+- [Panoramica](#panoramica)
+- [Screenshot delle funzionalità](#screenshot-delle-funzionalità)
+- [Installazione](#installazione)
+- [Utilizzo](#utilizzo)
+- [Harness v1 (ordine di priorità)](#harness-v1-ordine-di-priorità)
+- [Struttura del repository](#struttura-del-repository)
+- [Sviluppo, check e test](#sviluppo-check-e-test)
+- [Sicurezza e privacy](#sicurezza-e-privacy)
+- [Percorsi runtime](#percorsi-runtime)
+- [Documentazione](#documentazione)
+
+### Panoramica
+
+`roomie` offre accesso immediato e non invasivo ad agenti di coding e modelli LLM senza uscire dal flusso di lavoro corrente:
+
+- **Drawer sul bordo superiore:** collassato in una barra sottile (4–6 px) con indicatori di stato e badge ad alta visibilità in modalità `Full-Auto`; apertura tramite hover o click sull'handle, auto-collasso con isteresi (sospeso con `Pin`, drag-and-drop, modali, dropdown, menu contestuale o cronologia aperti), ridimensionabile dal **35% al 70%** della larghezza dello schermo (min `640 px`) e in altezza.
+- **UI multilingua:** supporta **Inglese (predefinito)** e **Italiano**, selezionabili a runtime in **Impostazioni → Generale → Aspetto → Lingua** e salvati in `config.toml` (applicati anche alle notifiche di sistema).
+- **Due rami runtime separati su ACP v1:**
+  - **Harness esterni nativi:** mantengono il proprio loop agentico, autenticazione, tool e selettori (`opencode`, `agy`, `codex`, `claude_code`, `custom`).
+  - **Provider Remoti (via OpenCode):** OpenAI-compatibili e Anthropic-compatibili (`/v1` senza `/messages`), persistiti in `config.toml` senza segreti in chiaro. Al salvataggio interrogano automaticamente `/models`, importano i modelli disponibili con filtri/toggle nelle Impostazioni e ri-sincronizzano subito `opencode acp`. È inoltre presente il probe TCP base per server locali. *(La gestione dedicata degli inference engine locali è mantenuta sul branch `test/local-inference-engines`.)*
+- **MCP e Agent Skills integrati:** bridge MCP locali protetti da token effimero (`roomie-screen` per cattura schermo opt-in per singola chat escludendo `roomie` e `roomie-skills` per leggere/creare/aggiornare/eliminare `SKILL.md`), più supporto a server MCP utente `stdio` e `http`.
+- **Chat avanzata e handoff:** mascotte pixel art `Bit` reattiva agli stati e alle emozioni dell'agente, streaming di testo/ragionamento/tool call/diff unificati, Markdown GFM e HTML sanitizzato (tabelle, task list, callout GitHub, colori inline sicuri, blocchi codice con copia), banner interattivo `session/request_permission`, risposta citata dal menu contestuale, allegati (`+`, drag-and-drop, `Ctrl+V` immagini, riferimenti automatici in `cwd`), autocomplete `@path`, comandi slash dinamici (`/`) e handoff pulito verso terminale/IDE.
+
+### Screenshot delle funzionalità
+
+#### Chat principale, tema chiaro e stato permessi
+
+| Tema scuro — Panoramica | Tema chiaro — Profilo `Auto-Edit` |
+| --- | --- |
+| ![Chat principale tema scuro](docs/screenshots/01-chat-overview.png) | ![Chat principale tema chiaro](docs/screenshots/02-chat-light-theme.png) |
+| Drawer aperto con mascotte `Bit`, callout `[!TIP]`, tabella GFM, task list, blocco codice con copia, toggle `capture_screen` e selettori harness. | Stesso flusso in tema chiaro con profilo `Auto-Edit` e selettori modello/reasoning nel composer. |
+
+| Banner richiesta permessi e risposta citata | Cronologia chat |
+| --- | --- |
+| ![Banner richiesta permessi](docs/screenshots/03-permission-banner.png) | ![Cronologia chat](docs/screenshots/04-history-drawer.png) |
+| Richiesta interattiva `session/request_permission` (*Consenti*, *Consenti sempre*, *Nega*, *Nega sempre*), citazione di un messaggio precedente e stato `Chiede permesso` sulla mascotte `Bit`. | Pannello laterale in sovraimpressione con ricerca, raggruppamento `Oggi`/`Ieri`, indicatore chat attiva, rinomina inline ed eliminazione. |
+
+#### Handoff e handle collassato
+
+| Modale handoff (`Apri in…`) | Handle collassato (`Full-Auto`) |
+| --- | --- |
+| ![Modale handoff](docs/screenshots/05-handoff-modal.png) | ![Handle collassato Full-Auto](docs/screenshots/06-collapsed-handle.png) |
+| Riepilogo della sessione per aprire il progetto nell'IDE o chiudere pulitamente ACP (`session/close`) e riprendere nel terminale con `OPENCODE_DB` dedicato. | Barra sottile ancorata al bordo superiore quando il drawer è chiuso, con colore/bagliore ad alta visibilità coerente con il profilo `Full-Auto`. |
+
+#### Impostazioni
+
+| Generale | Agenti (Harness ACP v1) |
+| --- | --- |
+| ![Impostazioni Generale](docs/screenshots/07-settings-general.png) | ![Impostazioni Agenti](docs/screenshots/08-settings-harnesses.png) |
+| Tema (`Scuro` / `Chiaro` / `Sistema`), lingua (`English` / `Italiano`), apertura hover, auto-collasso, ritardo di collasso, larghezza orizzontale, notifiche di sistema, `cwd` di default e comandi terminale/IDE. | Stato connessione, percorso `OPENCODE_DB` isolato, abilitazione/disabilitazione per singolo harness e pulsante **Verifica connessione**. |
+
+| Modelli API — Provider Remoti | MCP (Roomie MCP & User MCP) |
+| --- | --- |
+| ![Impostazioni Provider Remoti](docs/screenshots/09-settings-providers.png) | ![Impostazioni MCP](docs/screenshots/10-settings-mcp.png) |
+| Elenco provider OpenAI/Anthropic-compatibili con badge `Key salvata`, lista modelli espandibile con ricerca, limiti contesto/vision, toggle abilita/disabilita e aggiornamento da `/models`. | Server built-in (`roomie-screen`, `roomie-skills`) e configurazione dei server MCP utente (`stdio` e `http`) persistiti in `config.toml`. |
+
+| Skills (`SKILL.md`) |
+| --- |
+| ![Impostazioni Skills](docs/screenshots/11-settings-skills.png) |
+| Elenco delle Agent Skills con badge `Predefinita` per le skill built-in `mcp-manager` e `skill-creator`, attivazione/disattivazione, eliminazione confermata e gestione cartelle extra. |
+
+### Installazione
+
+#### 1. Prerequisiti comuni
+
+- **Node.js** (≥ 18) e `npm`
+- **Rust** (`rustup`, `cargo`, `rustc` ≥ 1.77)
+- **Almeno un harness ACP v1** installato sul sistema (consigliato: [OpenCode](https://opencode.ai/), usato anche come runtime automatico per i modelli API custom)
+
+#### 2. Dipendenze di sistema
+
+##### Linux (Wayland / X11)
+
+Librerie richieste da Tauri v2, WebKitGTK e keyring Secret Service:
+
+**Debian / Ubuntu:**
+
+```bash
+sudo apt update
+sudo apt install -y build-essential curl pkg-config libssl-dev \
+  libwebkit2gtk-4.1-dev libgtk-3-dev libsecret-1-dev libayatana-appindicator3-dev
+```
+
+**Fedora:**
+
+```bash
+sudo dnf install -y gcc pkg-config openssl-devel \
+  webkit2gtk4.1-devel gtk3-devel libsecret-devel libayatana-appindicator-gtk3-devel
+```
+
+**Arch Linux:**
+
+```bash
+sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayatana-appindicator
+```
+
+> **Opzionale (Linux Wayland):** installa `libgtk-layer-shell` (`libgtk-layer-shell0` / `gtk-layer-shell`) per ottenere l'ancoraggio nativo `zwlr_layer_shell_v1` sul bordo superiore senza ricompilare. Su **KDE Plasma 6**, se la libreria non è presente, `roomie` usa automaticamente il fallback via script KWin 6 (`qdbus6`).
+
+##### Windows 10/11
+
+- [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (preinstallato su Windows 11)
+- Visual Studio Build Tools con il carico di lavoro **"Desktop development with C++"**
+- Nota: la compilazione e il comportamento overlay/capture su Windows non sono ancora stati verificati end-to-end.
+
+#### 3. Clonazione e installazione dipendenze
+
+```bash
+git clone https://github.com/HH-Tips/roomie.git
+cd roomie
+npm install
+```
+
+#### 4. Installazione di uno o più harness ACP v1
+
+`roomie` rileva automaticamente i binari nel `PATH` e nelle directory utente più comuni (es. `~/.opencode/bin`, `~/.local/bin`):
+
+- **OpenCode (consigliato):** installa `opencode` e verifica che `opencode acp` sia eseguibile.
+- **Antigravity CLI:** `agy acp --stdio` (login con `agy acp --login`).
+- **Codex:** `codex-acp` (configurabile).
+- **Claude Code:** `claude-agent-acp` (`@agentclientprotocol/claude-agent-acp`).
+
+#### 5. Avvio in sviluppo o build desktop
+
+```bash
+# Avvio in modalità sviluppo con backend Tauri reale
+npm run tauri dev
+
+# Build bundle di produzione (Tauri)
+npm run tauri build
+
+# Opzionale: build backend Rust con SQLite bundled, keyring nativo e runtime Tokio
+cargo build --manifest-path src-tauri/Cargo.toml --release --features full
+```
+
+> **Nota:** avviare solo `npm run dev` apre il frontend Vite nel browser senza il backend Tauri (necessario per sessioni ACP, persistenza, keyring e MCP). Usa sempre `npm run tauri dev` o il binario compilato.
+
+### Utilizzo
+
+#### Drawer e controlli principali
+
+- **Aprire e chiudere:** passa il mouse al centro del bordo superiore (oppure clicca l'handle sottile) per far scendere il drawer. Premi il pulsante **Bloccato aperto** (`Pin`) per disabilitare temporaneamente l'auto-collasso; premi `Esc` o la freccia verso l'alto per collassarlo.
+- **Ridimensionare:** trascina i bordi laterali (sinistro/destro) per regolare la larghezza tra il **35%** e il **70%** dello schermo (o usa lo slider in **Impostazioni → Generale**), e il bordo inferiore per modificare l'altezza.
+- **Profili permessi:** clicca il badge nell'header per passare tra:
+  - **`Ask`** — chiede conferma esplicita per ogni operazione sensibile tramite il banner *Consenti / Consenti sempre / Nega / Nega sempre*.
+  - **`Auto-Edit`** — approva automaticamente le modifiche ai file mantenendo la richiesta sui comandi shell.
+  - **`Full-Auto`** — approva automaticamente le richieste; mostra sempre un indicatore ad alta visibilità nell'header del drawer aperto e sulla visiera della mascotte, e sull'handle collassato durante gli stati attivi o al passaggio del mouse.
+  - *Avviso:* ACP v1 è un protocollo cooperativo e non una sandbox OS; gli agenti eseguono con i privilegi dell'utente.
+
+#### Chat, allegati e comandi rapidi
+
+- **Composer multiriga:** `Invio` invia il prompt, `Shift+Invio` va a capo. Supporta elenchi puntati (`- `) e numerati (`1. `) con indentazione `Tab` / `Shift+Tab`.
+- **Riferimenti `@path` e comandi `/`:** digita `@` per cercare e allegare file della `cwd` attiva, oppure `/` per aprire i comandi esposti dinamicamente dall'harness (`available_commands_update`).
+- **Allegati e immagini:** usa il pulsante `+`, trascina file nel drawer o incolla immagini con `Ctrl+V`. I file non-immagine presenti nella `cwd` vengono inviati come `resource_link` (`file://...`) senza limite di 512 KB.
+- **Menu contestuale in-app:** fai click destro su un messaggio per **Rispondi citando**, **Copia selezione**, **Copia messaggio**, **Incolla nel prompt** o **Seleziona tutto nel messaggio**.
+- **Stop e cronologia:** durante uno streaming puoi interrompere il turno (`session/cancel`). Apri la **Cronologia chat** dall'icona pannello in alto a destra per cercare full-text (SQLite FTS5), rinominare inline o eliminare conversazioni. Le chat vengono salvate automaticamente in `roomie.db` (migrando eventuale `history.json` legacy) e riagganciate alla sessione ACP originale al riavvio.
+- **Cattura schermo opt-in (`roomie-screen`):** nella barra del composer il toggle monitor è disattivato di default per ogni chat. Quando lo attivi, l'agente può chiamare `capture_screen` (con `roomie` nascosto temporaneamente durante lo scatto e nessuna immagine salvata in modo permanente).
+
+#### Provider Remoti (OpenAI / Anthropic compatibili)
+
+1. Vai in **Impostazioni → Modelli API → Aggiungi Provider Remoti**.
+2. Inserisci `id`, nome visualizzato, protocollo, `baseUrl` e API key (salvata solo nel keyring OS).
+   - Per **Anthropic-compatibili** (`@ai-sdk/anthropic`), il `baseUrl` deve terminare con `/v1` (senza `/messages`).
+3. Al salvataggio, `roomie` interroga automaticamente `<baseUrl>/models`, importa i modelli disponibili e aggiorna `opencode acp`. Espandi la card del provider per cercare, abilitare/disabilitare singoli modelli o aggiornare la lista.
+
+#### Server MCP e Agent Skills
+
+- **MCP (`Impostazioni → MCP`):**
+  - **Roomie MCP:** `roomie-screen` (`capture_screen`, protetto da token effimeri per singola chat revocati alla chiusura della sessione) e `roomie-skills` (`list_skills`, `read_skill`, `create_skill`, `update_skill`, `delete_skill`, `list_mcp_servers`, `save_mcp_server`, `set_mcp_server_enabled`, `delete_mcp_server`, con modali di conferma per `save_mcp_server` e `delete_mcp_server` richiesti dall'agente), attivi localmente su loopback.
+  - **User MCP:** aggiungi server `stdio` o `http` salvati in `config.toml`; per eventuali token negli header o `env`, usa placeholder `{env:VAR_NAME}`.
+- **Skills (`Impostazioni → Skills`):**
+  - Gestisci le Agent Skills (`SKILL.md`) salvate nella cartella predefinita (`~/.config/roomie/skills/` su Linux, `%APPDATA%\roomie\skills\` su Windows) e nelle cartelle extra.
+  - Le skill **`skill-creator`**, **`mcp-manager`** e **`mascot-designer`** sono incluse in sola lettura (`Predefinita`): `skill-creator` guida l'agente nella creazione, aggiornamento ed eliminazione (sempre con modale di conferma) delle skill utente, `mcp-manager` lo istruisce su come aggiungere, modificare, abilitare/disabilitare ed eliminare (con modale di conferma) i server MCP utente a caldo senza riavvio (eccetto i built-in `roomie-screen` e `roomie-skills`), e `mascot-designer` consente di elencare, ispezionare, creare varianti o nuove mascotte pixel-art da zero, modificarle, attivarle o eliminarle (con modale di conferma; la mascotte `default` **Bit** è in sola lettura).
+- **Mascotte (`Impostazioni → Mascotte`):**
+  - Visualizza in anteprima e seleziona la mascotte attiva (`default` **Bit** più eventuali mascotte custom salvate in `~/.config/roomie/mascots/<id>.json` / `%APPDATA%\roomie\mascots\<id>.json`).
+  - Le mascotte custom usano uno schema JSON dichiarativo sicuro (`PixelRect[]` con colori hex o token `$accent` / `$accentDark` dell'harness), possono essere modificate live (metadati + JSON con anteprima e validazione) ed eliminate con modale di conferma (ripristinando automaticamente `default` se era attiva). La visiera `Full-Auto` resta sempre visibile anche sulle mascotte custom.
+
+#### Handoff verso terminale o IDE
+
+Clicca **Apri in…** nell'intestazione della chat per aprire la cartella di lavoro nel tuo IDE o chiudere in sicurezza la sessione ACP (`session/close`) e continuarla nel terminale. Per OpenCode il comando di resume include automaticamente `OPENCODE_DB="<percorso_assoluto>"`.
+
+### Harness v1 (ordine di priorità)
+
+1. **OpenCode** (`opencode acp`) — harness primario e runtime sottostante per i modelli API custom (`OPENCODE_DB` isolato)
+2. **Antigravity CLI** (`agy acp --stdio`)
+3. **Codex** (`codex-acp` / configurabile)
+4. **Claude Code** (`claude-agent-acp`)
+5. **Custom** (adapter ACP v1 generico configurabile)
+
+Fuori scope v1: `dsh` (DeepSeek Harness) e migrazione ad ACP v2 finché la specifica non è stabile.
+
+### Struttura del repository
+
+```text
+roomie/
+├── docs/
+│   └── screenshots/            # Screenshot italiani usati nella sezione italiana del README
+│       └── en/                 # Screenshot inglesi usati nella sezione inglese del README
+├── src/                        # Frontend React + TypeScript + Vite
+│   ├── components/             # BitMascot, CollapsedHandle, ContextMenu,
+│   │                           # CustomSelect, HandoffModal, HistoryDrawer,
+│   │                           # MessageItem, RichMessageContent,
+│   │                           # SettingsPanel, SkillDeleteModal, TooltipOverlay
+│   ├── lib/                    # i18n.tsx (en/it), ipc.ts (unico wrapper Tauri),
+│   │                           # composerList.ts, mascotEmotion.ts, security.ts
+│   ├── types/                  # Tipi TS specchiati con Rust (drawer, acp, providers, context)
+│   ├── App.tsx                 # Shell drawer + streaming ACP v1 in tempo reale
+│   └── styles.css              # Token semantici dark/light derivati da Stitch
+├── src-tauri/                  # Backend Rust / Tauri v2
+│   ├── icons/                  # icon.png usata da tauri::generate_context!()
+│   ├── src/
+│   │   ├── platform/           # Unico punto con API specifiche OS (linux.rs, windows.rs)
+│   │   ├── acp/                # Client ACP v1 full-duplex, AcpManager, adapters/,
+│   │   │                       # screen_mcp.rs e skills_mcp.rs
+│   │   ├── providers/          # Registry provider remoti, discovery TCP locale, iniezione OpenCode
+│   │   ├── context/            # Validazione cwd, indexer @path, filtro anti-segreti
+│   │   ├── stt/                # Validazione configurazione STT (cattura audio in arrivo)
+│   │   ├── handoff/            # Piano e avvio terminale/IDE esterno post session/close
+│   │   ├── storage/            # Persistenza atomica config.toml, history.json e roomie.db
+│   │   ├── drawer/             # Stato drawer, validazione impostazioni, lingua, skills e MCP
+│   │   ├── commands/           # Handler #[tauri::command] sottili
+│   │   ├── notifications.rs    # Dispatch notifiche OS localizzate quando collassato/unfocused
+│   │   └── error.rs            # Errori unificati serializzabili via IPC
+│   ├── tests/
+│   │   ├── mock_acp_server/    # Binario mock ACP v1 JSON-RPC su stdio per test automatici
+│   │   └── acp_invariants.rs   # Test streaming, permessi, OpenCode DB, bootstrap e segreti
+│   ├── Cargo.toml
+│   └── tauri.conf.json
+├── AGENTS.md                   # Architettura, vincoli e istruzioni operative
+├── SPECS.md                    # Specifiche tecniche e funzionali v1.0
+└── CHANGELOG.md                # Cronologia modifiche (Keep a Changelog)
+```
+
+### Sviluppo, check e test
+
+```bash
+# Typecheck e build frontend
+npx tsc --noEmit
+npm run build
+
+# Verifica backend Rust, clippy e suite test automatici
+cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml
+
+# Check con feature complete (SQLite bundled, keyring nativo, Tokio)
+cargo check --manifest-path src-tauri/Cargo.toml --features full
+```
+
+### Sicurezza e privacy
+
+- **Nessun segreto in chiaro:** le API key vivono solo nel keyring OS (Secret Service su Linux, Windows Credential Manager su Windows; service `roomie`) e non vengono mai salvate in `config.toml`, `roomie.db`, log o restituite al frontend React.
+- **Isolamento DB OpenCode:** `opencode acp` viene avviato con `OPENCODE_DB` assoluto dedicato (`opencode-roomie.db`), mantenendo condivisi configurazione globale e `auth.json`.
+- **Privacy:** clipboard e titolo finestra attiva non vengono mai letti né inviati automaticamente; la cattura schermo `roomie-screen` è strettamente opt-in per singola chat e disattivata di default.
+- **Bridge MCP protetti:** `roomie-screen` e `roomie-skills` ascoltano solo su loopback con token effimero, validazione anti-traversal (`canonicalize` + `starts_with`) e limite di 512 KB sui file letti/scritti dalle skill.
+- **Modello di fiducia ACP v1:** ACP v1 è un protocollo cooperativo, non una sandbox OS. La modalità `Full-Auto` mostra sempre un indicatore ad alta visibilità nell'header del drawer aperto e sulla visiera della mascotte, e sull'handle collassato durante gli stati attivi o al passaggio del mouse.
+
+### Percorsi runtime
+
+| Risorsa | Linux | Windows |
+| --- | --- | --- |
+| Config `roomie` | `~/.config/roomie/config.toml` | `%APPDATA%\roomie\config.toml` |
+| Skills utente | `~/.config/roomie/skills/` | `%APPDATA%\roomie\skills\` |
+| Mascotte custom | `~/.config/roomie/mascots/` | `%APPDATA%\roomie\mascots\` |
+| DB metadati e storico `roomie` (SQLite FTS5) | `~/.local/share/roomie/roomie.db` | `%LOCALAPPDATA%\roomie\roomie.db` |
+| Storico legacy (migrato in `.migrated.bak`) | `~/.local/share/roomie/history.json` | `%LOCALAPPDATA%\roomie\history.json` |
+| DB isolato OpenCode | `~/.local/share/roomie/opencode-roomie.db` | `%LOCALAPPDATA%\roomie\opencode-roomie.db` |
+| Config/auth OpenCode condivisi | `~/.config/opencode/` + `~/.local/share/opencode/auth.json` | `%USERPROFILE%\.config\opencode\` |
+| Keyring OS (`service`) | `roomie` (Secret Service) | `roomie` (Windows Credential Manager) |
+| Variabili ambiente interne | Prefisso `ROOMIE_*` | Prefisso `ROOMIE_*` |
+
+### Documentazione
+
+- [SPECS.md](SPECS.md) — specifiche tecniche e funzionali v1.0
+- [AGENTS.md](AGENTS.md) — architettura, vincoli e istruzioni operative per gli agenti di sviluppo
+- [CHANGELOG.md](CHANGELOG.md) — registro modifiche del progetto

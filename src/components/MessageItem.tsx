@@ -1,0 +1,477 @@
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  Bot,
+  Brain,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  FileDiff,
+  Reply,
+  ShieldAlert,
+  Terminal,
+  X,
+} from "lucide-react";
+import { RichMessageContent } from "@/components/RichMessageContent";
+import { formatMessage, useI18n } from "@/lib/i18n";
+import type {
+  ChatMessage,
+  DiffBlock,
+  PermissionDecision,
+  ToolCallRecord,
+} from "@/types";
+
+const MAX_INITIAL_DIFF_LINES = 120;
+const DIFF_EXPAND_STEP = 200;
+const MAX_INITIAL_OUTPUT_CHARS = 8000;
+
+interface MessageItemProps {
+  message: ChatMessage;
+  showMeta?: boolean;
+  onResolvePermission?: (
+    messageId: string,
+    requestId: string,
+    decision: PermissionDecision,
+  ) => void;
+  onJumpToMessage?: (messageId: string) => void;
+}
+
+const UnifiedDiffView = memo(function UnifiedDiffView({
+  diff,
+}: {
+  diff: DiffBlock;
+}) {
+  const { t } = useI18n();
+  const lines = useMemo(() => diff.unified.split("\n"), [diff.unified]);
+  const [visibleCount, setVisibleCount] = useState(MAX_INITIAL_DIFF_LINES);
+
+  useEffect(() => {
+    setVisibleCount((prev) =>
+      lines.length <= MAX_INITIAL_DIFF_LINES
+        ? MAX_INITIAL_DIFF_LINES
+        : Math.min(prev, lines.length),
+    );
+  }, [diff.path, lines.length]);
+
+  const renderedLines =
+    lines.length > visibleCount ? lines.slice(0, visibleCount) : lines;
+  const remaining = Math.max(0, lines.length - renderedLines.length);
+
+  return (
+    <div className="diff-card">
+      <div className="diff-header">
+        <FileDiff size={13} aria-hidden="true" />
+        <span className="diff-path">{diff.path}</span>
+      </div>
+      <div
+        className="diff-lines"
+        role="region"
+        aria-label={formatMessage(t.message.diffAriaLabel, { path: diff.path })}
+      >
+        {renderedLines.map((line, i) => {
+          const kind =
+            line.startsWith("+++") ||
+            line.startsWith("---") ||
+            line.startsWith("@@")
+              ? "hunk"
+              : line.startsWith("+")
+                ? "add"
+                : line.startsWith("-")
+                  ? "del"
+                  : "ctx";
+          return (
+            <div key={i} className={`diff-line ${kind}`}>
+              {line || " "}
+            </div>
+          );
+        })}
+      </div>
+      {remaining > 0 && (
+        <div className="diff-expand-bar">
+          <button
+            type="button"
+            className="diff-expand-btn"
+            onClick={() =>
+              setVisibleCount((prev) => prev + Math.min(DIFF_EXPAND_STEP, remaining))
+            }
+          >
+            {formatMessage(t.message.showMoreDiffLines, {
+              count: Math.min(DIFF_EXPAND_STEP, remaining),
+              remaining,
+            })}
+          </button>
+          <button
+            type="button"
+            className="diff-expand-btn"
+            onClick={() => setVisibleCount(lines.length)}
+          >
+            {t.message.showAllDiffLines}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+});
+
+function ToolCallCard({ tool }: { tool: ToolCallRecord }) {
+  const { t } = useI18n();
+  const shouldAutoExpand = Boolean(tool.diff) || tool.status === "failed";
+  const [expanded, setExpanded] = useState(shouldAutoExpand);
+  const [showFullOutput, setShowFullOutput] = useState(false);
+  const manualToggleRef = useRef(false);
+
+  useEffect(() => {
+    if (shouldAutoExpand && !manualToggleRef.current) {
+      setExpanded(true);
+    }
+  }, [shouldAutoExpand]);
+
+  const outputTruncated =
+    Boolean(tool.output) &&
+    !showFullOutput &&
+    (tool.output?.length ?? 0) > MAX_INITIAL_OUTPUT_CHARS;
+  const displayedOutput =
+    outputTruncated && tool.output
+      ? `${tool.output.slice(0, MAX_INITIAL_OUTPUT_CHARS)}…`
+      : tool.output;
+  const hiddenOutputChars =
+    outputTruncated && tool.output
+      ? tool.output.length - MAX_INITIAL_OUTPUT_CHARS
+      : 0;
+
+  return (
+    <div className="tool-card">
+      <button
+        type="button"
+        className="tool-card-header"
+        aria-expanded={expanded}
+        onClick={() => {
+          manualToggleRef.current = true;
+          setExpanded((prev) => !prev);
+        }}
+      >
+        <span className="tool-card-left">
+          {expanded ? (
+            <ChevronDown size={13} aria-hidden="true" />
+          ) : (
+            <ChevronRight size={13} aria-hidden="true" />
+          )}
+          <Terminal size={13} aria-hidden="true" />
+          <span className="tool-title">{tool.title}</span>
+        </span>
+        <span className={`tool-status ${tool.status}`}>
+          {tool.status === "completed"
+            ? t.message.toolStatusCompleted
+            : tool.status === "failed"
+              ? t.message.toolStatusFailed
+              : tool.status === "in_progress"
+                ? t.message.toolStatusInProgress
+                : t.message.toolStatusPending}
+        </span>
+      </button>
+
+      {expanded && (
+        <div className="tool-card-body">
+          {tool.command && (
+            <div className="tool-command">
+              <code>$ {tool.command}</code>
+            </div>
+          )}
+          {displayedOutput && (
+            <>
+              <pre className="tool-output">{displayedOutput}</pre>
+              {outputTruncated && (
+                <button
+                  type="button"
+                  className="diff-expand-btn"
+                  onClick={() => setShowFullOutput(true)}
+                >
+                  {formatMessage(t.message.showFullOutput, {
+                    count: hiddenOutputChars,
+                  })}
+                </button>
+              )}
+            </>
+          )}
+          {tool.diff && <UnifiedDiffView diff={tool.diff} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export const MessageItem = memo(function MessageItem({
+  message,
+  showMeta = true,
+  onResolvePermission,
+  onJumpToMessage,
+}: MessageItemProps) {
+  const { t } = useI18n();
+  const [thoughtOpen, setThoughtOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const highlightTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const toolCalls = message.toolCalls ?? [];
+  const runningToolsCount = toolCalls.filter((t) => t.status === "in_progress").length;
+  const failedToolsCount = toolCalls.filter((t) => t.status === "failed").length;
+  const perm = message.permissionRequest;
+  const isWaitingFirstChunk =
+    Boolean(message.streaming) &&
+    !message.content &&
+    !message.error &&
+    !message.thought &&
+    toolCalls.length === 0 &&
+    !perm;
+
+  const toolCallsBlock =
+    toolCalls.length > 0 ? (
+      <div className="thought-block">
+        <button
+          type="button"
+          className="thought-toggle"
+          aria-expanded={toolsOpen}
+          onClick={() => setToolsOpen((prev) => !prev)}
+        >
+          <Terminal size={12} aria-hidden="true" />
+          <span>
+            {formatMessage(t.message.toolCallsSummary, { count: toolCalls.length })}
+            {runningToolsCount > 0
+              ? formatMessage(t.message.toolCallsRunningSuffix, {
+                  count: runningToolsCount,
+                })
+              : ""}
+            {failedToolsCount > 0
+              ? formatMessage(t.message.toolCallsErrorsSuffix, {
+                  count: failedToolsCount,
+                })
+              : ""}
+          </span>
+          {toolsOpen ? (
+            <ChevronDown size={12} aria-hidden="true" />
+          ) : (
+            <ChevronRight size={12} aria-hidden="true" />
+          )}
+        </button>
+        {toolsOpen && (
+          <div className="tool-group-body">
+            <div className="tool-list">
+              {toolCalls.map((tool) => (
+                <ToolCallCard key={tool.toolCallId} tool={tool} />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    ) : null;
+
+  return (
+    <div className={`msg-row ${message.role}`} data-message-id={message.id}>
+      {message.role === "assistant" && (
+        <div className="msg-avatar" aria-hidden="true">
+          <Bot size={15} />
+        </div>
+      )}
+      <div className="msg-col">
+        {message.thought && (
+          <div className="thought-block">
+            <button
+              type="button"
+              className="thought-toggle"
+              aria-expanded={thoughtOpen}
+              onClick={() => setThoughtOpen((prev) => !prev)}
+            >
+              <Brain size={12} aria-hidden="true" />
+              <span>{t.message.reasoning}</span>
+              {thoughtOpen ? (
+                <ChevronDown size={12} aria-hidden="true" />
+              ) : (
+                <ChevronRight size={12} aria-hidden="true" />
+              )}
+            </button>
+            {thoughtOpen && (
+              <div className="thought-body">{message.thought}</div>
+            )}
+          </div>
+        )}
+
+        {!message.toolCallsAfterText && toolCallsBlock}
+
+        {message.replyTo && (
+          <button
+            type="button"
+            className="msg-reply-quote"
+            title={t.message.jumpToQuotedTitle}
+            onClick={() => {
+              const targetId = message.replyTo?.messageId;
+              if (!targetId) return;
+              if (onJumpToMessage) {
+                onJumpToMessage(targetId);
+                return;
+              }
+              const escaped =
+                typeof CSS !== "undefined" && typeof CSS.escape === "function"
+                  ? CSS.escape(targetId)
+                  : targetId.replace(/["\\]/g, "\\$&");
+              const target = document.querySelector<HTMLElement>(
+                `[data-message-id="${escaped}"]`,
+              );
+              if (!target) return;
+              target.scrollIntoView({ behavior: "smooth", block: "center" });
+              target.classList.add("is-highlighted");
+              if (highlightTimerRef.current !== null) {
+                window.clearTimeout(highlightTimerRef.current);
+              }
+              highlightTimerRef.current = window.setTimeout(() => {
+                target.classList.remove("is-highlighted");
+                highlightTimerRef.current = null;
+              }, 1400);
+            }}
+          >
+            <span className="msg-reply-head">
+              <Reply size={12} aria-hidden="true" />
+              <span>
+                {message.replyTo.role === "assistant" ? t.common.agent : t.common.you}
+              </span>
+            </span>
+            <span className="msg-reply-excerpt">{message.replyTo.excerpt}</span>
+          </button>
+        )}
+
+        {(isWaitingFirstChunk || message.content || message.error || message.compacted) && (
+          <div className={`msg-bubble${message.error ? " is-error" : ""}`}>
+            {message.compacted && (
+              <div className="compacted-badge">{t.message.contextCompacted}</div>
+            )}
+            {isWaitingFirstChunk ? (
+              <div
+                className="typing-indicator"
+                role="status"
+                aria-label={message.loadingLabel ?? t.message.processingAriaLabel}
+              >
+                <span className="typing-dots" aria-hidden="true">
+                  <span className="typing-dot" />
+                  <span className="typing-dot" />
+                  <span className="typing-dot" />
+                </span>
+                {message.loadingLabel && (
+                  <span className="typing-label">{message.loadingLabel}</span>
+                )}
+              </div>
+            ) : message.error ? (
+              <div className="msg-error-row">
+                <AlertCircle size={15} aria-hidden="true" />
+                <span>{message.error}</span>
+              </div>
+            ) : (
+              <RichMessageContent
+                content={message.content}
+                isStreaming={message.streaming}
+              />
+            )}
+          </div>
+        )}
+
+        {message.toolCallsAfterText && toolCallsBlock}
+
+        {perm && (
+          <div
+            className={`perm-banner${perm.resolved ? " is-resolved" : ""}`}
+            role="region"
+            aria-label={formatMessage(t.message.permissionRequestAriaLabel, {
+              title: perm.title,
+            })}
+          >
+            <div className="perm-banner-head">
+              <ShieldAlert size={14} aria-hidden="true" />
+              <strong>{perm.title}</strong>
+              <span className="mono-muted">{perm.kind}</span>
+            </div>
+            <p className="perm-banner-desc">{perm.description}</p>
+            {perm.command && (
+              <code className="perm-banner-cmd">{perm.command}</code>
+            )}
+
+            {perm.resolved ? (
+              <div className="perm-resolved-note">
+                {t.message.decisionApplied}{" "}
+                <span className="mono-muted">{perm.resolved}</span>
+              </div>
+            ) : (
+              <div className="perm-banner-actions">
+                <button
+                  type="button"
+                  className="perm-action allow"
+                  onClick={() =>
+                    onResolvePermission?.(
+                      message.id,
+                      perm.requestId,
+                      "allow_once",
+                    )
+                  }
+                >
+                  <Check size={12} aria-hidden="true" />
+                  <span>{t.message.allowOnce}</span>
+                </button>
+                <button
+                  type="button"
+                  className="perm-action"
+                  onClick={() =>
+                    onResolvePermission?.(
+                      message.id,
+                      perm.requestId,
+                      "allow_always",
+                    )
+                  }
+                >
+                  {t.message.allowAlways}
+                </button>
+                <button
+                  type="button"
+                  className="perm-action deny"
+                  onClick={() =>
+                    onResolvePermission?.(
+                      message.id,
+                      perm.requestId,
+                      "reject_once",
+                    )
+                  }
+                >
+                  <X size={12} aria-hidden="true" />
+                  <span>{t.message.denyOnce}</span>
+                </button>
+                <button
+                  type="button"
+                  className="perm-action"
+                  onClick={() =>
+                    onResolvePermission?.(
+                      message.id,
+                      perm.requestId,
+                      "reject_always",
+                    )
+                  }
+                >
+                  {t.message.denyAlways}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {(showMeta || message.streaming) && (
+          <span className="mono-muted">
+            {message.timestamp}
+            {message.streaming ? t.message.streamingSuffix : ""}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+});

@@ -1,0 +1,209 @@
+use std::sync::Arc;
+
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::acp::skills_mcp::{SkillsMcpBridge, SkillsOverview};
+use crate::acp::types::McpServerConfig;
+use crate::acp::{AcpManager, RuntimeInfo};
+use crate::context::default_cwd;
+use crate::drawer::{AppState, DrawerSettings};
+use crate::error::AppResult;
+use crate::mascot::{MascotDefinition, MascotsOverview, MASCOTS_UPDATED_EVENT};
+use crate::platform::PlatformOverlay;
+
+#[tauri::command]
+pub fn settings_get(state: State<'_, Arc<AppState>>) -> AppResult<DrawerSettings> {
+    state.get_settings()
+}
+
+#[tauri::command]
+pub fn settings_update(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    overlay: State<'_, Arc<dyn PlatformOverlay>>,
+    settings: DrawerSettings,
+) -> AppResult<DrawerSettings> {
+    let updated = state.update_settings(settings)?;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = overlay.sync_window_geometry(&window, updated.height_px);
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn settings_runtime_info(state: State<'_, Arc<AppState>>) -> AppResult<RuntimeInfo> {
+    let settings = state.get_settings()?;
+    let resolved_cwd = if settings.default_cwd.trim().is_empty() {
+        default_cwd()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        settings.default_cwd
+    };
+    Ok(RuntimeInfo {
+        default_cwd: resolved_cwd,
+        opencode_db_path: state.opencode_db_path_string(),
+    })
+}
+
+#[tauri::command]
+pub fn mcp_list(state: State<'_, Arc<AppState>>) -> AppResult<Vec<McpServerConfig>> {
+    state.list_mcp_servers()
+}
+
+#[tauri::command]
+pub fn mcp_save(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    server: McpServerConfig,
+) -> AppResult<Vec<McpServerConfig>> {
+    let updated = state.upsert_mcp_server(server)?;
+    acp.set_user_mcp_servers(updated.clone());
+    acp.invalidate_adapter("opencode");
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn mcp_set_enabled(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    id: String,
+    enabled: bool,
+) -> AppResult<Vec<McpServerConfig>> {
+    let updated = state.set_mcp_server_enabled(&id, enabled)?;
+    acp.set_user_mcp_servers(updated.clone());
+    acp.invalidate_adapter("opencode");
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn mcp_delete(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    id: String,
+) -> AppResult<Vec<McpServerConfig>> {
+    let updated = state.delete_mcp_server(&id)?;
+    acp.set_user_mcp_servers(updated.clone());
+    acp.invalidate_adapter("opencode");
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn skills_list(state: State<'_, Arc<AppState>>) -> AppResult<SkillsOverview> {
+    state.skills_overview()
+}
+
+#[tauri::command]
+pub fn skills_set_enabled(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    enabled: bool,
+) -> AppResult<SkillsOverview> {
+    state.set_skill_enabled(&id, enabled)
+}
+
+#[tauri::command]
+pub fn skills_add_dir(
+    state: State<'_, Arc<AppState>>,
+    dir: String,
+) -> AppResult<SkillsOverview> {
+    state.add_extra_skill_dir(&dir)
+}
+
+#[tauri::command]
+pub fn skills_remove_dir(
+    state: State<'_, Arc<AppState>>,
+    dir: String,
+) -> AppResult<SkillsOverview> {
+    state.remove_extra_skill_dir(&dir)
+}
+
+#[tauri::command]
+pub fn skills_delete(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> AppResult<SkillsOverview> {
+    state.delete_skill(&id)
+}
+
+#[tauri::command]
+pub fn skills_resolve_delete_request(
+    bridge: State<'_, Arc<SkillsMcpBridge>>,
+    request_id: String,
+    confirmed: bool,
+) -> AppResult<bool> {
+    Ok(bridge.resolve_delete_request(&request_id, confirmed))
+}
+
+#[tauri::command]
+pub fn mcp_resolve_save_request(
+    bridge: State<'_, Arc<SkillsMcpBridge>>,
+    request_id: String,
+    confirmed: bool,
+) -> AppResult<bool> {
+    Ok(bridge.resolve_delete_request(&request_id, confirmed))
+}
+
+#[tauri::command]
+pub fn mcp_resolve_delete_request(
+    bridge: State<'_, Arc<SkillsMcpBridge>>,
+    request_id: String,
+    confirmed: bool,
+) -> AppResult<bool> {
+    Ok(bridge.resolve_delete_request(&request_id, confirmed))
+}
+
+#[tauri::command]
+pub fn mascots_list(state: State<'_, Arc<AppState>>) -> AppResult<MascotsOverview> {
+    state.mascots_overview()
+}
+
+#[tauri::command]
+pub fn mascots_get(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> AppResult<MascotDefinition> {
+    state.get_mascot(&id)
+}
+
+#[tauri::command]
+pub fn mascots_save(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    mascot: MascotDefinition,
+) -> AppResult<MascotsOverview> {
+    let updated = state.save_mascot(mascot, false)?;
+    let _ = app.emit(MASCOTS_UPDATED_EVENT, &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn mascots_set_active(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> AppResult<MascotsOverview> {
+    let updated = state.set_active_mascot(&id)?;
+    let _ = app.emit(MASCOTS_UPDATED_EVENT, &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn mascots_delete(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> AppResult<MascotsOverview> {
+    let updated = state.delete_mascot(&id)?;
+    let _ = app.emit(MASCOTS_UPDATED_EVENT, &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn mascots_resolve_delete_request(
+    bridge: State<'_, Arc<SkillsMcpBridge>>,
+    request_id: String,
+    confirmed: bool,
+) -> AppResult<bool> {
+    Ok(bridge.resolve_delete_request(&request_id, confirmed))
+}

@@ -1,0 +1,854 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+
+use crate::acp::skills_mcp::{delete_user_skill, discover_skills, SkillsOverview};
+use crate::acp::types::McpServerConfig;
+use crate::context::default_cwd;
+use crate::error::{AppError, AppResult};
+use crate::mascot::{
+    delete_mascot as delete_mascot_file, get_mascot as get_mascot_file,
+    list_mascots as list_mascot_files, save_mascot as save_mascot_file, MascotDefinition,
+    MascotsOverview, DEFAULT_MASCOT_ID,
+};
+use crate::providers::{validate_provider, CustomProviderConfig};
+use crate::storage::{RoomieConfig, StoragePaths};
+
+pub const DRAWER_STATE_EVENT: &str = "roomie://drawer-state";
+pub const MIN_DRAWER_WIDTH_PERCENT: u8 = 35;
+pub const MAX_DRAWER_WIDTH_PERCENT: u8 = 70;
+pub const MAX_DRAWER_HEIGHT_PX: u16 = 1600;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrawerActivityStatus {
+    Idle,
+    Running,
+    AwaitingApproval,
+    Completed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionProfile {
+    Ask,
+    AutoEdit,
+    FullAuto,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    Dark,
+    Light,
+    System,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    #[default]
+    En,
+    It,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawerSettings {
+    pub auto_hide: bool,
+    pub hover_delay_ms: u32,
+    pub collapse_hysteresis_ms: u32,
+    pub overlay_history: bool,
+    pub theme: ThemeMode,
+    #[serde(default)]
+    pub language: Language,
+    pub hotkey: String,
+    pub width_percent: u8,
+    pub height_px: u16,
+    pub pause_hover: bool,
+    pub permission_profile: PermissionProfile,
+    #[serde(default = "default_true")]
+    pub notifications_enabled: bool,
+    #[serde(default)]
+    pub autostart_enabled: bool,
+    /// Abilita (opt-in) il tool MCP `capture_screen` per gli agenti ACP,
+    /// che cattura lo schermo escludendo la finestra `roomie`.
+    #[serde(default)]
+    pub screen_capture_enabled: bool,
+    #[serde(default = "default_mono_font")]
+    pub monospace_font: String,
+    #[serde(default)]
+    pub default_cwd: String,
+    #[serde(default)]
+    pub terminal_command: String,
+    #[serde(default)]
+    pub ide_command: String,
+    #[serde(default)]
+    pub disabled_harnesses: Vec<String>,
+    #[serde(default)]
+    pub harness_order: Vec<String>,
+    #[serde(default)]
+    pub last_models: BTreeMap<String, String>,
+    #[serde(default)]
+    pub last_config_options: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default = "default_mascot_id")]
+    pub active_mascot: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_mono_font() -> String {
+    "JetBrains Mono".to_string()
+}
+
+fn default_mascot_id() -> String {
+    DEFAULT_MASCOT_ID.to_string()
+}
+
+impl Default for DrawerSettings {
+    fn default() -> Self {
+        Self {
+            auto_hide: true,
+            hover_delay_ms: 500,
+            collapse_hysteresis_ms: 350,
+            overlay_history: true,
+            theme: ThemeMode::Dark,
+            language: Language::default(),
+            hotkey: "Ctrl+Alt+Space".to_string(),
+            width_percent: 65,
+            height_px: 540,
+            pause_hover: false,
+            permission_profile: PermissionProfile::Ask,
+            notifications_enabled: true,
+            autostart_enabled: false,
+            screen_capture_enabled: false,
+            monospace_font: default_mono_font(),
+            default_cwd: String::new(),
+            terminal_command: String::new(),
+            ide_command: String::new(),
+            disabled_harnesses: Vec::new(),
+            harness_order: Vec::new(),
+            last_models: BTreeMap::new(),
+            last_config_options: BTreeMap::new(),
+            active_mascot: default_mascot_id(),
+        }
+    }
+}
+
+impl DrawerSettings {
+    pub fn validate(&self) -> AppResult<()> {
+        if !(MIN_DRAWER_WIDTH_PERCENT..=MAX_DRAWER_WIDTH_PERCENT).contains(&self.width_percent) {
+            return Err(AppError::Validation(format!(
+                "widthPercent deve essere compreso tra {MIN_DRAWER_WIDTH_PERCENT} e {MAX_DRAWER_WIDTH_PERCENT}"
+            )));
+        }
+        if !(150..=1000).contains(&self.collapse_hysteresis_ms) {
+            return Err(AppError::Validation(
+                "collapseHysteresisMs deve essere compreso tra 150 e 1000".into(),
+            ));
+        }
+        if !(360..=MAX_DRAWER_HEIGHT_PX).contains(&self.height_px) {
+            return Err(AppError::Validation(format!(
+                "heightPx deve essere compreso tra 360 e {MAX_DRAWER_HEIGHT_PX}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawerState {
+    pub is_open: bool,
+    pub is_pinned: bool,
+    pub is_fullscreen_suppressed: bool,
+    pub status: DrawerActivityStatus,
+    pub pending_approvals: u32,
+    pub permission_profile: PermissionProfile,
+}
+
+impl Default for DrawerState {
+    fn default() -> Self {
+        Self {
+            is_open: true,
+            is_pinned: false,
+            is_fullscreen_suppressed: false,
+            status: DrawerActivityStatus::Idle,
+            pending_approvals: 0,
+            permission_profile: PermissionProfile::Ask,
+        }
+    }
+}
+
+/// Stato condiviso gestito da Tauri per la shell del drawer.
+#[derive(Default)]
+pub struct AppState {
+    pub drawer: Mutex<DrawerState>,
+    pub settings: Mutex<DrawerSettings>,
+    pub custom_providers: Mutex<Vec<CustomProviderConfig>>,
+    pub mcp_servers: Mutex<Vec<McpServerConfig>>,
+    pub disabled_skills: Mutex<Vec<String>>,
+    pub extra_skill_dirs: Mutex<Vec<String>>,
+    config_io_lock: Mutex<()>,
+    history_io_lock: Mutex<()>,
+    config_file: Option<PathBuf>,
+    skills_dir: Option<PathBuf>,
+    mascots_dir: Option<PathBuf>,
+    history_file: Option<PathBuf>,
+    roomie_db: Option<PathBuf>,
+    pub opencode_db_path: Option<PathBuf>,
+}
+
+impl AppState {
+    /// Carica le preferenze da `config.toml` se accessibile; in caso contrario usa i default.
+    pub fn from_storage() -> Self {
+        let Ok(paths) = StoragePaths::resolve() else {
+            return Self::default();
+        };
+        let mut loaded = RoomieConfig::load(&paths.config_file).unwrap_or_default();
+        loaded.drawer.width_percent = loaded
+            .drawer
+            .width_percent
+            .clamp(MIN_DRAWER_WIDTH_PERCENT, MAX_DRAWER_WIDTH_PERCENT);
+        if loaded.drawer.default_cwd.trim().is_empty() {
+            if let Ok(cwd) = default_cwd() {
+                loaded.drawer.default_cwd = cwd.to_string_lossy().into_owned();
+            }
+        }
+        let drawer = DrawerState {
+            permission_profile: loaded.drawer.permission_profile,
+            ..DrawerState::default()
+        };
+        Self {
+            drawer: Mutex::new(drawer),
+            settings: Mutex::new(loaded.drawer),
+            custom_providers: Mutex::new(loaded.custom_providers),
+            mcp_servers: Mutex::new(loaded.mcp_servers),
+            disabled_skills: Mutex::new(loaded.disabled_skills),
+            extra_skill_dirs: Mutex::new(loaded.extra_skill_dirs),
+            config_io_lock: Mutex::new(()),
+            history_io_lock: Mutex::new(()),
+            config_file: Some(paths.config_file),
+            skills_dir: Some(paths.skills_dir),
+            mascots_dir: Some(paths.mascots_dir),
+            history_file: Some(paths.history_file),
+            roomie_db: Some(paths.roomie_db),
+            opencode_db_path: Some(paths.opencode_db),
+        }
+    }
+
+    pub fn get_permission_profile(&self) -> PermissionProfile {
+        self.drawer
+            .lock()
+            .map(|g| g.permission_profile)
+            .unwrap_or(PermissionProfile::Ask)
+    }
+
+    pub fn opencode_db_path_string(&self) -> String {
+        self.opencode_db_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    pub fn load_history(&self) -> AppResult<Vec<serde_json::Value>> {
+        let _io_guard = self
+            .history_io_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        if let Some(ref db_path) = self.roomie_db {
+            return crate::storage::db::load_history_sqlite(db_path, self.history_file.as_deref());
+        }
+        let Some(ref path) = self.history_file else {
+            return Ok(Vec::new());
+        };
+        crate::storage::load_history_json(path)
+    }
+
+    pub fn save_history(&self, items: &[serde_json::Value]) -> AppResult<()> {
+        let _io_guard = self
+            .history_io_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        #[cfg(feature = "sqlite")]
+        if let Some(ref db_path) = self.roomie_db {
+            return crate::storage::db::save_history_sqlite(db_path, items);
+        }
+        let Some(ref path) = self.history_file else {
+            return Ok(());
+        };
+        crate::storage::save_history_json(path, items)
+    }
+
+    pub fn search_history(
+        &self,
+        query: &str,
+    ) -> AppResult<Vec<crate::storage::db::HistorySearchHit>> {
+        let _io_guard = self
+            .history_io_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        let Some(ref db_path) = self.roomie_db else {
+            return Ok(Vec::new());
+        };
+        crate::storage::db::search_history_sqlite(db_path, query, 50)
+    }
+
+    pub fn list_custom_providers(&self) -> AppResult<Vec<CustomProviderConfig>> {
+        self.custom_providers
+            .lock()
+            .map(|guard| guard.clone())
+            .map_err(|_| AppError::State("mutex custom_providers corrotto".into()))
+    }
+
+    pub fn upsert_custom_provider(
+        &self,
+        provider: CustomProviderConfig,
+    ) -> AppResult<Vec<CustomProviderConfig>> {
+        validate_provider(&provider)?;
+        let updated = {
+            let mut guard = self
+                .custom_providers
+                .lock()
+                .map_err(|_| AppError::State("mutex custom_providers corrotto".into()))?;
+            if let Some(existing) = guard.iter_mut().find(|p| p.id == provider.id) {
+                *existing = provider;
+            } else {
+                guard.push(provider);
+            }
+            guard.clone()
+        };
+        self.persist_custom_providers(&updated)?;
+        Ok(updated)
+    }
+
+    pub fn set_custom_provider_models_enabled(
+        &self,
+        provider_id: &str,
+        model_ids: &[String],
+        enabled: bool,
+    ) -> AppResult<Vec<CustomProviderConfig>> {
+        let updated = {
+            let mut guard = self
+                .custom_providers
+                .lock()
+                .map_err(|_| AppError::State("mutex custom_providers corrotto".into()))?;
+            let provider = guard
+                .iter_mut()
+                .find(|p| p.id == provider_id)
+                .ok_or_else(|| {
+                    AppError::NotFound(format!("provider remoto non trovato: {provider_id}"))
+                })?;
+            for model in &mut provider.models {
+                if model_ids.iter().any(|id| id == &model.id) {
+                    model.enabled = enabled;
+                }
+            }
+            guard.clone()
+        };
+        self.persist_custom_providers(&updated)?;
+        Ok(updated)
+    }
+
+    pub fn delete_custom_provider(&self, provider_id: &str) -> AppResult<Vec<CustomProviderConfig>> {
+        let updated = {
+            let mut guard = self
+                .custom_providers
+                .lock()
+                .map_err(|_| AppError::State("mutex custom_providers corrotto".into()))?;
+            guard.retain(|p| p.id != provider_id);
+            guard.clone()
+        };
+        self.persist_custom_providers(&updated)?;
+        Ok(updated)
+    }
+
+    pub fn get_drawer_state(&self) -> AppResult<DrawerState> {
+        self.drawer
+            .lock()
+            .map(|guard| guard.clone())
+            .map_err(|_| AppError::State("mutex drawer corrotto".into()))
+    }
+
+    pub fn set_drawer_open(&self, open: bool) -> AppResult<DrawerState> {
+        let mut guard = self
+            .drawer
+            .lock()
+            .map_err(|_| AppError::State("mutex drawer corrotto".into()))?;
+        guard.is_open = open;
+        Ok(guard.clone())
+    }
+
+    pub fn set_fullscreen_suppressed(&self, suppressed: bool) -> AppResult<Option<DrawerState>> {
+        let mut guard = self
+            .drawer
+            .lock()
+            .map_err(|_| AppError::State("mutex drawer corrotto".into()))?;
+        if guard.is_fullscreen_suppressed == suppressed {
+            return Ok(None);
+        }
+        guard.is_fullscreen_suppressed = suppressed;
+        Ok(Some(guard.clone()))
+    }
+
+    pub fn set_drawer_pinned(&self, pinned: bool) -> AppResult<DrawerState> {
+        let mut guard = self
+            .drawer
+            .lock()
+            .map_err(|_| AppError::State("mutex drawer corrotto".into()))?;
+        guard.is_pinned = pinned;
+        Ok(guard.clone())
+    }
+
+    pub fn set_permission_profile(&self, profile: PermissionProfile) -> AppResult<DrawerState> {
+        let next_settings = {
+            let mut settings_guard = self
+                .settings
+                .lock()
+                .map_err(|_| AppError::State("mutex settings corrotto".into()))?;
+            settings_guard.permission_profile = profile;
+            settings_guard.clone()
+        };
+
+        let next_drawer = {
+            let mut guard = self
+                .drawer
+                .lock()
+                .map_err(|_| AppError::State("mutex drawer corrotto".into()))?;
+            guard.permission_profile = profile;
+            guard.clone()
+        };
+
+        self.persist_settings(&next_settings)?;
+
+        Ok(next_drawer)
+    }
+
+    pub fn get_settings(&self) -> AppResult<DrawerSettings> {
+        self.settings
+            .lock()
+            .map(|guard| guard.clone())
+            .map_err(|_| AppError::State("mutex settings corrotto".into()))
+    }
+
+    pub fn update_settings(&self, settings: DrawerSettings) -> AppResult<DrawerSettings> {
+        settings.validate()?;
+        {
+            let mut guard = self
+                .settings
+                .lock()
+                .map_err(|_| AppError::State("mutex settings corrotto".into()))?;
+            *guard = settings.clone();
+        }
+        {
+            let mut drawer_guard = self
+                .drawer
+                .lock()
+                .map_err(|_| AppError::State("mutex drawer corrotto".into()))?;
+            drawer_guard.permission_profile = settings.permission_profile;
+        }
+        self.persist_settings(&settings)?;
+        Ok(settings)
+    }
+
+    fn update_config_file<F>(&self, mutate: F) -> AppResult<()>
+    where
+        F: FnOnce(&mut RoomieConfig),
+    {
+        if let Some(ref path) = self.config_file {
+            let _io_guard = self
+                .config_io_lock
+                .lock()
+                .map_err(|_| AppError::State("mutex config_io_lock corrotto".into()))?;
+            let mut cfg = if path.exists() {
+                RoomieConfig::load(path)?
+            } else {
+                RoomieConfig::default()
+            };
+            mutate(&mut cfg);
+            cfg.save(path)?;
+        }
+        Ok(())
+    }
+
+    fn persist_settings(&self, settings: &DrawerSettings) -> AppResult<()> {
+        self.update_config_file(|cfg| {
+            cfg.drawer = settings.clone();
+        })
+    }
+
+    fn persist_custom_providers(&self, providers: &[CustomProviderConfig]) -> AppResult<()> {
+        self.update_config_file(|cfg| {
+            cfg.custom_providers = providers.to_vec();
+        })
+    }
+
+    pub fn list_mcp_servers(&self) -> AppResult<Vec<McpServerConfig>> {
+        self.mcp_servers
+            .lock()
+            .map(|guard| guard.clone())
+            .map_err(|_| AppError::State("mutex mcp_servers corrotto".into()))
+    }
+
+    pub fn upsert_mcp_server(&self, mut server: McpServerConfig) -> AppResult<Vec<McpServerConfig>> {
+        server.id = server.id.trim().to_string();
+        server.command = server
+            .command
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty());
+        server.url = server
+            .url
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty());
+        server.validate()?;
+
+        let updated = {
+            let mut guard = self
+                .mcp_servers
+                .lock()
+                .map_err(|_| AppError::State("mutex mcp_servers corrotto".into()))?;
+            if let Some(existing) = guard.iter_mut().find(|s| s.id == server.id) {
+                *existing = server;
+            } else {
+                guard.push(server);
+            }
+            guard.clone()
+        };
+        self.persist_mcp_servers(&updated)?;
+        Ok(updated)
+    }
+
+    pub fn set_mcp_server_enabled(
+        &self,
+        id: &str,
+        enabled: bool,
+    ) -> AppResult<Vec<McpServerConfig>> {
+        let trimmed = id.trim();
+        if trimmed.eq_ignore_ascii_case(crate::acp::types::BUILTIN_SCREEN_MCP_ID)
+            || trimmed.eq_ignore_ascii_case(crate::acp::skills_mcp::BUILTIN_SKILLS_MCP_ID)
+        {
+            return Err(AppError::Validation(format!(
+                "Il server MCP '{trimmed}' è built-in e non può essere modificato o disabilitato."
+            )));
+        }
+        let updated = {
+            let mut guard = self
+                .mcp_servers
+                .lock()
+                .map_err(|_| AppError::State("mutex mcp_servers corrotto".into()))?;
+            let Some(server) = guard.iter_mut().find(|s| s.id == trimmed) else {
+                return Err(AppError::NotFound(format!("server MCP non trovato: {trimmed}")));
+            };
+            server.enabled = enabled;
+            guard.clone()
+        };
+        self.persist_mcp_servers(&updated)?;
+        Ok(updated)
+    }
+
+    pub fn delete_mcp_server(&self, id: &str) -> AppResult<Vec<McpServerConfig>> {
+        let trimmed = id.trim();
+        if trimmed.eq_ignore_ascii_case(crate::acp::types::BUILTIN_SCREEN_MCP_ID)
+            || trimmed.eq_ignore_ascii_case(crate::acp::skills_mcp::BUILTIN_SKILLS_MCP_ID)
+        {
+            return Err(AppError::Validation(format!(
+                "Il server MCP '{trimmed}' è built-in e non può essere eliminato."
+            )));
+        }
+        let updated = {
+            let mut guard = self
+                .mcp_servers
+                .lock()
+                .map_err(|_| AppError::State("mutex mcp_servers corrotto".into()))?;
+            guard.retain(|s| s.id != trimmed);
+            guard.clone()
+        };
+        self.persist_mcp_servers(&updated)?;
+        Ok(updated)
+    }
+
+    pub fn skills_dir(&self) -> Option<PathBuf> {
+        self.skills_dir.clone()
+    }
+
+    pub fn mascots_dir(&self) -> Option<PathBuf> {
+        self.mascots_dir.clone()
+    }
+
+    pub fn mascots_overview(&self) -> AppResult<MascotsOverview> {
+        let dir = self.mascots_dir.clone().unwrap_or_default();
+        let active_id = self
+            .settings
+            .lock()
+            .map(|g| {
+                let id = g.active_mascot.trim();
+                if id.is_empty() {
+                    DEFAULT_MASCOT_ID.to_string()
+                } else {
+                    id.to_string()
+                }
+            })
+            .map_err(|_| AppError::State("mutex settings corrotto".into()))?;
+        Ok(list_mascot_files(&dir, &active_id))
+    }
+
+    pub fn get_mascot(&self, id: &str) -> AppResult<MascotDefinition> {
+        let dir = self.mascots_dir.clone().unwrap_or_default();
+        get_mascot_file(&dir, id).map_err(AppError::Validation)
+    }
+
+    pub fn save_mascot(
+        &self,
+        def: MascotDefinition,
+        must_not_exist: bool,
+    ) -> AppResult<MascotsOverview> {
+        let dir = self.mascots_dir.clone().unwrap_or_default();
+        save_mascot_file(&dir, def, must_not_exist).map_err(AppError::Validation)?;
+        self.mascots_overview()
+    }
+
+    pub fn set_active_mascot(&self, id: &str) -> AppResult<MascotsOverview> {
+        let target_id = id.trim();
+        let dir = self.mascots_dir.clone().unwrap_or_default();
+        let found = get_mascot_file(&dir, target_id).map_err(AppError::Validation)?;
+        let next_settings = {
+            let mut guard = self
+                .settings
+                .lock()
+                .map_err(|_| AppError::State("mutex settings corrotto".into()))?;
+            guard.active_mascot = found.id;
+            guard.clone()
+        };
+        self.persist_settings(&next_settings)?;
+        self.mascots_overview()
+    }
+
+    pub fn delete_mascot(&self, id: &str) -> AppResult<MascotsOverview> {
+        let dir = self.mascots_dir.clone().unwrap_or_default();
+        let deleted = delete_mascot_file(&dir, id).map_err(AppError::Validation)?;
+        let next_settings = {
+            let mut guard = self
+                .settings
+                .lock()
+                .map_err(|_| AppError::State("mutex settings corrotto".into()))?;
+            if guard.active_mascot.eq_ignore_ascii_case(&deleted.id) {
+                guard.active_mascot = DEFAULT_MASCOT_ID.to_string();
+                Some(guard.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(ref settings) = next_settings {
+            self.persist_settings(settings)?;
+        }
+        self.mascots_overview()
+    }
+
+    pub fn skills_overview(&self) -> AppResult<SkillsOverview> {
+        let dir = self.skills_dir.clone().unwrap_or_default();
+        let extra_dirs = self
+            .extra_skill_dirs
+            .lock()
+            .map(|g| g.clone())
+            .map_err(|_| AppError::State("mutex extra_skill_dirs corrotto".into()))?;
+        let disabled = self
+            .disabled_skills
+            .lock()
+            .map(|g| g.clone())
+            .map_err(|_| AppError::State("mutex disabled_skills corrotto".into()))?;
+        let skills = discover_skills(&dir, &extra_dirs, &disabled);
+        Ok(SkillsOverview {
+            skills_dir: dir.to_string_lossy().into_owned(),
+            extra_dirs,
+            skills,
+        })
+    }
+
+    pub fn set_skill_enabled(&self, id: &str, enabled: bool) -> AppResult<SkillsOverview> {
+        let key = id.trim().to_string();
+        if key.is_empty() {
+            return Err(AppError::Validation("ID skill non valido.".into()));
+        }
+        let updated = {
+            let mut guard = self
+                .disabled_skills
+                .lock()
+                .map_err(|_| AppError::State("mutex disabled_skills corrotto".into()))?;
+            if enabled {
+                guard.retain(|s| !s.eq_ignore_ascii_case(&key));
+            } else if !guard.iter().any(|s| s.eq_ignore_ascii_case(&key)) {
+                guard.push(key);
+            }
+            guard.clone()
+        };
+        self.persist_skills_prefs(Some(&updated), None)?;
+        self.skills_overview()
+    }
+
+    pub fn add_extra_skill_dir(&self, raw_dir: &str) -> AppResult<SkillsOverview> {
+        let trimmed = raw_dir.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::Validation("Inserisci il percorso di una cartella.".into()));
+        }
+        let path = PathBuf::from(trimmed);
+        if !path.is_absolute() {
+            return Err(AppError::Validation(
+                "Inserisci un percorso assoluto per la cartella skills.".into(),
+            ));
+        }
+        let normalized = normalize_dir_string(trimmed);
+        let updated = {
+            let mut guard = self
+                .extra_skill_dirs
+                .lock()
+                .map_err(|_| AppError::State("mutex extra_skill_dirs corrotto".into()))?;
+            if !guard.iter().any(|d| normalize_dir_string(d) == normalized) {
+                guard.push(normalized);
+            }
+            guard.clone()
+        };
+        self.persist_skills_prefs(None, Some(&updated))?;
+        self.skills_overview()
+    }
+
+    pub fn remove_extra_skill_dir(&self, raw_dir: &str) -> AppResult<SkillsOverview> {
+        let normalized = normalize_dir_string(raw_dir.trim());
+        let updated = {
+            let mut guard = self
+                .extra_skill_dirs
+                .lock()
+                .map_err(|_| AppError::State("mutex extra_skill_dirs corrotto".into()))?;
+            guard.retain(|d| normalize_dir_string(d) != normalized);
+            guard.clone()
+        };
+        self.persist_skills_prefs(None, Some(&updated))?;
+        self.skills_overview()
+    }
+
+    pub fn delete_skill(&self, id: &str) -> AppResult<SkillsOverview> {
+        let dir = self.skills_dir.clone().unwrap_or_default();
+        let extra_dirs = self
+            .extra_skill_dirs
+            .lock()
+            .map(|g| g.clone())
+            .map_err(|_| AppError::State("mutex extra_skill_dirs corrotto".into()))?;
+        let disabled = self
+            .disabled_skills
+            .lock()
+            .map(|g| g.clone())
+            .map_err(|_| AppError::State("mutex disabled_skills corrotto".into()))?;
+        let skills = discover_skills(&dir, &extra_dirs, &disabled);
+        let deleted =
+            delete_user_skill(&skills, &dir, &extra_dirs, id).map_err(AppError::Validation)?;
+        self.cleanup_disabled_skill(&deleted.id, &deleted.name)?;
+        self.skills_overview()
+    }
+
+    pub fn cleanup_disabled_skill(&self, id: &str, name: &str) -> AppResult<()> {
+        let updated_disabled = {
+            let mut guard = self
+                .disabled_skills
+                .lock()
+                .map_err(|_| AppError::State("mutex disabled_skills corrotto".into()))?;
+            let before = guard.len();
+            guard.retain(|s| !s.eq_ignore_ascii_case(id) && !s.eq_ignore_ascii_case(name));
+            if guard.len() != before {
+                Some(guard.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(ref updated) = updated_disabled {
+            self.persist_skills_prefs(Some(updated), None)?;
+        }
+        Ok(())
+    }
+
+    fn persist_skills_prefs(
+        &self,
+        disabled_skills: Option<&[String]>,
+        extra_skill_dirs: Option<&[String]>,
+    ) -> AppResult<()> {
+        self.update_config_file(|cfg| {
+            if let Some(disabled) = disabled_skills {
+                cfg.disabled_skills = disabled.to_vec();
+            }
+            if let Some(extra) = extra_skill_dirs {
+                cfg.extra_skill_dirs = extra.to_vec();
+            }
+        })
+    }
+
+    fn persist_mcp_servers(&self, servers: &[McpServerConfig]) -> AppResult<()> {
+        self.update_config_file(|cfg| {
+            cfg.mcp_servers = servers.to_vec();
+        })
+    }
+}
+
+fn normalize_dir_string(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() <= 1 {
+        return trimmed.to_string();
+    }
+    let stripped = trimmed.trim_end_matches(['/', '\\']);
+    if stripped.is_empty() {
+        trimmed.chars().next().map(|c| c.to_string()).unwrap_or_default()
+    } else if stripped.len() == 2 && stripped.ends_with(':') {
+        // Windows drive root (e.g. "C:\")
+        format!("{stripped}\\")
+    } else {
+        stripped.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn width_percent_validation_accepts_35_to_70() {
+        for valid in [MIN_DRAWER_WIDTH_PERCENT, 65, MAX_DRAWER_WIDTH_PERCENT] {
+            let settings = DrawerSettings {
+                width_percent: valid,
+                ..DrawerSettings::default()
+            };
+            assert!(
+                settings.validate().is_ok(),
+                "width_percent={valid} dovrebbe essere valido"
+            );
+        }
+
+        for invalid in [MIN_DRAWER_WIDTH_PERCENT - 1, MAX_DRAWER_WIDTH_PERCENT + 1] {
+            let settings = DrawerSettings {
+                width_percent: invalid,
+                ..DrawerSettings::default()
+            };
+            assert!(
+                settings.validate().is_err(),
+                "width_percent={invalid} dovrebbe essere rifiutato"
+            );
+        }
+    }
+
+    #[test]
+    fn set_fullscreen_suppressed_emits_only_on_change() {
+        let state = AppState::default();
+        assert!(state.set_fullscreen_suppressed(false).unwrap().is_none());
+        let entered = state
+            .set_fullscreen_suppressed(true)
+            .unwrap()
+            .expect("should emit on transition to true");
+        assert!(entered.is_fullscreen_suppressed);
+        assert!(state.set_fullscreen_suppressed(true).unwrap().is_none());
+        let exited = state
+            .set_fullscreen_suppressed(false)
+            .unwrap()
+            .expect("should emit on transition to false");
+        assert!(!exited.is_fullscreen_suppressed);
+    }
+}

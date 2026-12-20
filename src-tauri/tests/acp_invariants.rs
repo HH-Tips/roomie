@@ -1,0 +1,390 @@
+//! Suite di test di integrazione ACP v1 e invarianti `roomie`.
+//! Eseguibile con `cargo test --manifest-path src-tauri/Cargo.toml`
+//! senza toccare API reali, keyring reale o `~/.config/opencode/`.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+
+use roomie_lib::acp::adapters::opencode::OpenCodeAdapter;
+use roomie_lib::acp::adapters::{AdapterContext, HarnessAdapter, SpawnSpec};
+use roomie_lib::acp::client::{
+    evaluate_permission_policy, normalize_config_options, AcpSubprocessClient,
+};
+use roomie_lib::acp::types::{
+    AcpStreamEvent, ConfigOption, ConfigOptionChoice, ContentBlock, PermissionDecision,
+};
+use roomie_lib::context::scan_secrets;
+use roomie_lib::drawer::PermissionProfile;
+use roomie_lib::providers::{
+    validate_provider, verify_opencode_bootstrap, CustomProviderConfig, ProviderProtocol,
+};
+use serde_json::json;
+
+#[test]
+fn opencode_adapter_enforces_isolated_db_and_env_in_resume() {
+    let ctx = AdapterContext {
+        opencode_db_path: "/tmp/roomie-test/opencode-roomie.db".into(),
+        opencode_config_content: Some(r#"{"provider":{}}"#.into()),
+        ephemeral_secret_env: BTreeMap::from([(
+            "ROOMIE_PROVIDER_KEY_DEMO".into(),
+            "demo-val".into(),
+        )]),
+    };
+
+    let spec = OpenCodeAdapter
+        .spawn_spec(&ctx, Path::new("/tmp"))
+        .expect("spawn spec valido");
+    assert_eq!(spec.command, "opencode");
+    assert_eq!(spec.args, vec!["acp"]);
+    assert_eq!(
+        spec.env.get("OPENCODE_DB").map(String::as_str),
+        Some("/tmp/roomie-test/opencode-roomie.db")
+    );
+
+    let resume = OpenCodeAdapter.resume_command(&ctx, "sess-42");
+    assert!(resume.contains(r#"OPENCODE_DB="/tmp/roomie-test/opencode-roomie.db""#));
+    assert!(resume.contains("sess-42"));
+
+    let injected: serde_json::Value = serde_json::from_str(
+        spec.env
+            .get("OPENCODE_CONFIG_CONTENT")
+            .expect("OPENCODE_CONFIG_CONTENT presente"),
+    )
+    .expect("OPENCODE_CONFIG_CONTENT JSON valido");
+    assert!(injected.get("provider").is_some());
+    assert_eq!(injected["permission"]["edit"], "ask");
+    assert_eq!(injected["permission"]["bash"], "ask");
+    assert_eq!(injected["permission"]["webfetch"], "ask");
+    assert_eq!(injected["permission"]["external_directory"], "ask");
+    assert_eq!(injected["permission"]["doom_loop"], "ask");
+}
+
+#[test]
+fn opencode_adapter_injects_permission_delegation_when_config_is_none() {
+    let ctx = AdapterContext {
+        opencode_db_path: "/tmp/roomie-test/opencode-roomie.db".into(),
+        opencode_config_content: None,
+        ephemeral_secret_env: BTreeMap::new(),
+    };
+    let spec = OpenCodeAdapter
+        .spawn_spec(&ctx, Path::new("/tmp"))
+        .expect("spawn spec valido");
+    let injected: serde_json::Value = serde_json::from_str(
+        spec.env
+            .get("OPENCODE_CONFIG_CONTENT")
+            .expect("OPENCODE_CONFIG_CONTENT presente anche senza provider custom"),
+    )
+    .expect("OPENCODE_CONFIG_CONTENT JSON valido");
+    assert_eq!(injected["permission"]["edit"], "ask");
+    assert_eq!(injected["permission"]["bash"], "ask");
+    assert_eq!(injected["permission"]["webfetch"], "ask");
+    assert_eq!(injected["permission"]["external_directory"], "ask");
+    assert_eq!(injected["permission"]["doom_loop"], "ask");
+}
+
+#[test]
+fn opencode_bootstrap_detects_missing_injected_provider() {
+    let injected = vec![CustomProviderConfig {
+        id: "acme".into(),
+        display_name: "Acme".into(),
+        protocol: ProviderProtocol::AnthropicCompatible,
+        base_url: "https://api.acme.test/v1".into(),
+        models: vec![],
+        secret_ref: "provider:acme".into(),
+    }];
+    assert!(validate_provider(&injected[0]).is_ok());
+
+    let missing_result = verify_opencode_bootstrap(&injected, &[]);
+    assert!(!missing_result.ok);
+    assert!(missing_result.fallback_available);
+    assert_eq!(missing_result.missing_provider_ids, vec!["acme"]);
+
+    let ok_options = vec![ConfigOption {
+        id: "model".into(),
+        label: "Modello".into(),
+        category: "model".into(),
+        current_value: "acme/model-1".into(),
+        options: vec![ConfigOptionChoice {
+            value: "acme/model-1".into(),
+            label: "Acme Model 1".into(),
+            description: None,
+        }],
+    }];
+    let ok_result = verify_opencode_bootstrap(&injected, &ok_options);
+    assert!(ok_result.ok);
+    assert!(!ok_result.fallback_available);
+}
+
+#[test]
+fn permission_policy_matches_profiles() {
+    assert_eq!(evaluate_permission_policy(PermissionProfile::Ask, "edit"), None);
+    assert_eq!(
+        evaluate_permission_policy(PermissionProfile::AutoEdit, "edit"),
+        Some(PermissionDecision::AllowOnce)
+    );
+    assert_eq!(
+        evaluate_permission_policy(PermissionProfile::AutoEdit, "shell"),
+        None
+    );
+    assert_eq!(
+        evaluate_permission_policy(PermissionProfile::FullAuto, "shell"),
+        Some(PermissionDecision::AllowOnce)
+    );
+}
+
+#[test]
+fn secret_scanner_flags_common_tokens() {
+    let sample = "Authorization: Bearer sk-1234567890abcdef and ghp_1234567890abcdef";
+    let findings = scan_secrets(sample);
+    assert!(findings.len() >= 2);
+}
+
+#[test]
+fn config_options_normalizes_grouped_and_legacy_shapes() {
+    let grouped = json!({
+        "configOptions": [
+            {
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "currentValue": "g/neon",
+                "options": [
+                    {
+                        "name": "Google",
+                        "options": [
+                            { "value": "g/neon", "name": "Gemini Neon" }
+                        ]
+                    }
+                ]
+            }
+        ]
+    });
+    let (opts, legacy_m, legacy_mo) = normalize_config_options(&grouped);
+    assert!(!legacy_m);
+    assert!(!legacy_mo);
+    assert_eq!(opts.len(), 1);
+    assert_eq!(opts[0].label, "Model");
+    assert_eq!(opts[0].options[0].label, "Google · Gemini Neon");
+
+    let legacy = json!({
+        "models": {
+            "currentModelId": "m-1",
+            "availableModels": [{ "modelId": "m-1", "name": "Model 1" }]
+        },
+        "modes": {
+            "currentModeId": "agent",
+            "availableModes": [{ "id": "agent", "name": "Agent" }]
+        }
+    });
+    let (lopts, lm, lmo) = normalize_config_options(&legacy);
+    assert!(lm);
+    assert!(lmo);
+    assert_eq!(lopts.len(), 2);
+}
+
+#[test]
+fn streaming_prompt_emits_thoughts_tools_and_text_deltas() {
+    let mock_bin = env!("CARGO_BIN_EXE_mock_acp_server");
+    let events = Arc::new(Mutex::new(Vec::<AcpStreamEvent>::new()));
+    let events_ref = Arc::clone(&events);
+
+    let client = AcpSubprocessClient::with_hooks(
+        "mock",
+        Arc::new(move |ev| {
+            if let Ok(mut guard) = events_ref.lock() {
+                guard.push(ev);
+            }
+        }),
+        Arc::new(|| PermissionProfile::Ask),
+    );
+
+    let spec = SpawnSpec {
+        command: mock_bin.to_string(),
+        args: vec![],
+        env: BTreeMap::new(),
+        cwd: None,
+    };
+    let caps = client.spawn_and_initialize(&spec).expect("init ok");
+    assert_eq!(caps.agent_name.as_deref(), Some("mock-acp-server"));
+
+    let temp_cwd = std::env::temp_dir();
+    let temp_cwd_str = temp_cwd.to_string_lossy();
+    let created = client.new_session(&temp_cwd_str).expect("new_session ok");
+    let session_id = created["sessionId"].as_str().expect("sessionId");
+
+    let (text, stop_reason) = client
+        .send_prompt_blocks(
+            session_id,
+            vec![ContentBlock::Text {
+                text: "Ciao".into(),
+            }],
+        )
+        .expect("prompt ok");
+
+    assert_eq!(stop_reason, "end_turn");
+    assert_eq!(text, "Ciao da mock ACP!");
+
+    client.shutdown();
+
+    let captured = events.lock().expect("events lock");
+    assert!(captured
+        .iter()
+        .any(|e| matches!(e, AcpStreamEvent::SessionThoughtDelta { .. })));
+    assert!(captured.iter().any(|e| matches!(
+        e,
+        AcpStreamEvent::ToolCallUpdate { tool_call, .. } if tool_call.diff.is_some()
+    )));
+    let deltas: String = captured
+        .iter()
+        .filter_map(|e| match e {
+            AcpStreamEvent::SessionTextDelta { delta, .. } => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(deltas, "Ciao da mock ACP!");
+}
+
+#[test]
+fn permission_request_auto_approves_in_full_auto_and_resolves_concurrently_under_ask() {
+    let mock_bin = env!("CARGO_BIN_EXE_mock_acp_server");
+    let temp_cwd = std::env::temp_dir();
+    let temp_cwd_str = temp_cwd.to_string_lossy();
+    let spec = SpawnSpec {
+        command: mock_bin.to_string(),
+        args: vec![],
+        env: BTreeMap::new(),
+        cwd: None,
+    };
+
+    // 1) FullAuto: auto-approva senza emettere PermissionRequested.
+    let perm_count = Arc::new(Mutex::new(0usize));
+    let perm_count_ref = Arc::clone(&perm_count);
+    let full_client = AcpSubprocessClient::with_hooks(
+        "mock-full",
+        Arc::new(move |ev| {
+            if matches!(ev, AcpStreamEvent::PermissionRequested { .. }) {
+                *perm_count_ref.lock().unwrap() += 1;
+            }
+        }),
+        Arc::new(|| PermissionProfile::FullAuto),
+    );
+    full_client.spawn_and_initialize(&spec).expect("init ok");
+    let created = full_client.new_session(&temp_cwd_str).expect("session ok");
+    let sid = created["sessionId"].as_str().unwrap().to_string();
+    let (text, _) = full_client
+        .send_prompt_blocks(
+            &sid,
+            vec![ContentBlock::Text {
+                text: "NEED_PERMISSION".into(),
+            }],
+        )
+        .expect("prompt ok");
+    assert_eq!(text, "Ciao perm:allow_once");
+    assert_eq!(*perm_count.lock().unwrap(), 0);
+    full_client.shutdown();
+
+    // 2) Ask: emette PermissionRequested e riprende quando resolve_permission viene invocato.
+    let (req_tx, req_rx) = mpsc::channel();
+    let ask_client = Arc::new(AcpSubprocessClient::with_hooks(
+        "mock-ask",
+        Arc::new(move |ev| {
+            if let AcpStreamEvent::PermissionRequested { request } = ev {
+                let _ = req_tx.send(request);
+            }
+        }),
+        Arc::new(|| PermissionProfile::Ask),
+    ));
+    ask_client.spawn_and_initialize(&spec).expect("init ok");
+    let created_ask = ask_client.new_session(&temp_cwd_str).expect("session ok");
+    let sid_ask = created_ask["sessionId"].as_str().unwrap().to_string();
+
+    let client_for_thread = Arc::clone(&ask_client);
+    let handle = thread::spawn(move || {
+        client_for_thread.send_prompt_blocks(
+            &sid_ask,
+            vec![ContentBlock::Text {
+                text: "NEED_PERMISSION".into(),
+            }],
+        )
+    });
+
+    let req = req_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("permission event arrived");
+    ask_client
+        .resolve_permission(&req.request_id, PermissionDecision::AllowOnce)
+        .expect("resolve permission ok");
+
+    let (ask_text, _) = handle.join().expect("thread ok").expect("prompt ok");
+    assert_eq!(ask_text, "Ciao perm:allow_once");
+    ask_client.shutdown();
+}
+
+#[test]
+fn reject_permission_sends_cancelled_when_no_reject_option_is_offered() {
+    let mock_bin = env!("CARGO_BIN_EXE_mock_acp_server");
+    let temp_cwd = std::env::temp_dir();
+    let temp_cwd_str = temp_cwd.to_string_lossy();
+    let spec = SpawnSpec {
+        command: mock_bin.to_string(),
+        args: vec![],
+        env: BTreeMap::new(),
+        cwd: None,
+    };
+    let (req_tx, req_rx) = mpsc::channel();
+    let client = Arc::new(AcpSubprocessClient::with_hooks(
+        "mock-no-reject",
+        Arc::new(move |ev| {
+            if let AcpStreamEvent::PermissionRequested { request } = ev {
+                let _ = req_tx.send(request);
+            }
+        }),
+        Arc::new(|| PermissionProfile::Ask),
+    ));
+    client.spawn_and_initialize(&spec).expect("init ok");
+    let created = client.new_session(&temp_cwd_str).expect("session ok");
+    let sid = created["sessionId"].as_str().unwrap().to_string();
+
+    let client_thread = Arc::clone(&client);
+    let handle = thread::spawn(move || {
+        client_thread.send_prompt_blocks(
+            &sid,
+            vec![ContentBlock::Text {
+                text: "NEED_PERMISSION_NO_REJECT".into(),
+            }],
+        )
+    });
+
+    let req = req_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("permission event arrived");
+    client
+        .resolve_permission(&req.request_id, PermissionDecision::RejectOnce)
+        .expect("resolve reject ok");
+
+    let (text, _) = handle.join().expect("thread ok").expect("prompt ok");
+    assert_eq!(text, "Ciao perm:cancelled");
+    client.shutdown();
+}
+
+#[test]
+fn opencode_resume_command_escapes_shell_metacharacters() {
+    let ctx = AdapterContext {
+        opencode_db_path: "/tmp/my \"db\"/$HOME/`id`.db".into(),
+        opencode_config_content: None,
+        ephemeral_secret_env: BTreeMap::new(),
+    };
+    let cmd = OpenCodeAdapter.resume_command(&ctx, "sess;rm -rf /");
+    assert!(!cmd.contains(";rm -rf /") || cmd.contains("'sess;rm -rf /'"));
+    if cfg!(not(target_os = "windows")) {
+        assert!(cmd.contains(r#"\"db\""#));
+        assert!(cmd.contains(r#"\$HOME"#));
+        assert!(cmd.contains(r#"\`id\`"#));
+        assert!(cmd.contains("'sess;rm -rf /'"));
+    } else {
+        assert!(cmd.contains("$env:OPENCODE_DB='"));
+    }
+}
+

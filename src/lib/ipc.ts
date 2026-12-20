@@ -1,0 +1,621 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type {
+  AcpStreamEvent,
+  ContentBlock,
+  CreateSessionResponse,
+  CustomProviderConfig,
+  DrawerSettings,
+  DrawerState,
+  HandoffPlan,
+  HarnessDescriptor,
+  HistoryItem,
+  HistorySearchHit,
+  LocalDiscoveryCandidate,
+  MascotDefinition,
+  MascotDeleteRequest,
+  MascotsOverview,
+  McpDeleteRequest,
+  McpSaveRequest,
+  McpServerConfig,
+  PathMatch,
+  PermissionDecision,
+  PermissionProfile,
+  RuntimeInfo,
+  SaveProviderResponse,
+  SecretFinding,
+  SkillDeleteRequest,
+  SkillsOverview,
+} from "@/types";
+
+export const DEFAULT_DRAWER_SETTINGS: DrawerSettings = {
+  autoHide: true,
+  hoverDelayMs: 500,
+  collapseHysteresisMs: 350,
+  overlayHistory: true,
+  theme: "dark",
+  language: "en",
+  hotkey: "Ctrl+Alt+Space",
+  widthPercent: 65,
+  heightPx: 540,
+  pauseHover: false,
+  permissionProfile: "ask",
+  notificationsEnabled: true,
+  autostartEnabled: false,
+  screenCaptureEnabled: false,
+  monospaceFont: "JetBrains Mono",
+  defaultCwd: "",
+  terminalCommand: "",
+  ideCommand: "",
+  disabledHarnesses: [],
+  harnessOrder: [],
+  lastModels: {},
+  lastConfigOptions: {},
+  activeMascot: "default",
+};
+
+export const DEFAULT_DRAWER_STATE: DrawerState = {
+  isOpen: true,
+  isPinned: false,
+  isFullscreenSuppressed: false,
+  status: "idle",
+  pendingApprovals: 0,
+  permissionProfile: "ask",
+};
+
+/**
+ * Rileva se il frontend è in esecuzione dentro una webview Tauri.
+ */
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+function requireTauri(): void {
+  if (!isTauriRuntime()) {
+    throw new Error(
+      "Tauri desktop backend not connected: start roomie with `npm run tauri dev`.",
+    );
+  }
+}
+
+export function formatIpcError(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (
+    typeof err === "object" &&
+    err !== null &&
+    "message" in err &&
+    typeof (err as { message: unknown }).message === "string"
+  ) {
+    return (err as { message: string }).message;
+  }
+  return String(err);
+}
+
+/**
+ * Unico punto di passaggio tipizzato tra React e il backend Rust.
+ * Non chiamare API Tauri sparse direttamente nei componenti UI.
+ */
+export const ipc = {
+  async getDrawerState(): Promise<DrawerState> {
+    requireTauri();
+    return invoke<DrawerState>("drawer_get_state");
+  },
+
+  async setDrawerOpen(open: boolean): Promise<DrawerState> {
+    requireTauri();
+    return invoke<DrawerState>("drawer_set_open", { open });
+  },
+
+  async setDrawerPinned(pinned: boolean): Promise<DrawerState> {
+    requireTauri();
+    return invoke<DrawerState>("drawer_set_pinned", { pinned });
+  },
+
+  async setPermissionProfile(profile: PermissionProfile): Promise<DrawerState> {
+    requireTauri();
+    return invoke<DrawerState>("drawer_set_permission_profile", { profile });
+  },
+
+  async setVerticalResize(active: boolean, heightPx: number): Promise<number | null> {
+    requireTauri();
+    return invoke<number | null>("drawer_set_vertical_resize", { active, heightPx });
+  },
+
+  async openExternalUrl(url: string): Promise<void> {
+    if (!isTauriRuntime()) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    await invoke<void>("drawer_open_external_url", { url });
+  },
+
+  async loadHistory(): Promise<HistoryItem[]> {
+    requireTauri();
+    return invoke<HistoryItem[]>("drawer_load_history");
+  },
+
+  async saveHistory(items: HistoryItem[]): Promise<void> {
+    requireTauri();
+    await invoke<void>("drawer_save_history", { items });
+  },
+
+  async searchHistory(query: string): Promise<HistorySearchHit[]> {
+    if (!isTauriRuntime()) {
+      return [];
+    }
+    return invoke<HistorySearchHit[]>("drawer_search_history", { query });
+  },
+
+  async getSettings(): Promise<DrawerSettings> {
+    requireTauri();
+    return invoke<DrawerSettings>("settings_get");
+  },
+
+  async updateSettings(settings: DrawerSettings): Promise<DrawerSettings> {
+    requireTauri();
+    return invoke<DrawerSettings>("settings_update", { settings });
+  },
+
+  async getRuntimeInfo(): Promise<RuntimeInfo> {
+    requireTauri();
+    return invoke<RuntimeInfo>("settings_runtime_info");
+  },
+
+  async listMcpServers(): Promise<McpServerConfig[]> {
+    requireTauri();
+    return invoke<McpServerConfig[]>("mcp_list");
+  },
+
+  async saveMcpServer(server: McpServerConfig): Promise<McpServerConfig[]> {
+    requireTauri();
+    return invoke<McpServerConfig[]>("mcp_save", { server });
+  },
+
+  async setMcpServerEnabled(
+    id: string,
+    enabled: boolean,
+  ): Promise<McpServerConfig[]> {
+    requireTauri();
+    return invoke<McpServerConfig[]>("mcp_set_enabled", { id, enabled });
+  },
+
+  async deleteMcpServer(id: string): Promise<McpServerConfig[]> {
+    requireTauri();
+    return invoke<McpServerConfig[]>("mcp_delete", { id });
+  },
+
+  async listSkills(): Promise<SkillsOverview> {
+    requireTauri();
+    return invoke<SkillsOverview>("skills_list");
+  },
+
+  async setSkillEnabled(id: string, enabled: boolean): Promise<SkillsOverview> {
+    requireTauri();
+    return invoke<SkillsOverview>("skills_set_enabled", { id, enabled });
+  },
+
+  async addSkillDir(dir: string): Promise<SkillsOverview> {
+    requireTauri();
+    return invoke<SkillsOverview>("skills_add_dir", { dir });
+  },
+
+  async removeSkillDir(dir: string): Promise<SkillsOverview> {
+    requireTauri();
+    return invoke<SkillsOverview>("skills_remove_dir", { dir });
+  },
+
+  async deleteSkill(id: string): Promise<SkillsOverview> {
+    requireTauri();
+    return invoke<SkillsOverview>("skills_delete", { id });
+  },
+
+  async resolveSkillDeleteRequest(
+    requestId: string,
+    confirmed: boolean,
+  ): Promise<boolean> {
+    requireTauri();
+    return invoke<boolean>("skills_resolve_delete_request", {
+      requestId,
+      confirmed,
+    });
+  },
+
+  async listHarnesses(): Promise<HarnessDescriptor[]> {
+    requireTauri();
+    return invoke<HarnessDescriptor[]>("acp_list_harnesses");
+  },
+
+  async initializeHarness(
+    harnessId: string,
+    cwd: string,
+  ): Promise<HarnessDescriptor> {
+    requireTauri();
+    return invoke<HarnessDescriptor>("acp_initialize_harness", {
+      harnessId,
+      cwd,
+    });
+  },
+
+  async closeSession(sessionId: string): Promise<void> {
+    requireTauri();
+    return invoke<void>("acp_close_session", { sessionId });
+  },
+
+  async createAcpSession(
+    harnessId: string,
+    cwd: string,
+    chatId?: string,
+  ): Promise<CreateSessionResponse> {
+    requireTauri();
+    return invoke<CreateSessionResponse>("acp_create_session", {
+      harnessId,
+      cwd,
+      chatId,
+    });
+  },
+
+  async resumeAcpSession(
+    harnessId: string,
+    sessionId: string,
+    cwd: string,
+    chatId?: string,
+  ): Promise<CreateSessionResponse> {
+    requireTauri();
+    return invoke<CreateSessionResponse>("acp_resume_session", {
+      harnessId,
+      sessionId,
+      cwd,
+      chatId,
+    });
+  },
+
+  async setChatScreenCapture(chatId: string, enabled: boolean): Promise<void> {
+    requireTauri();
+    await invoke("acp_set_chat_screen_capture", { chatId, enabled });
+  },
+
+  async sendAcpPrompt(
+    harnessId: string,
+    sessionId: string,
+    prompt: ContentBlock[],
+  ): Promise<{ text: string; stopReason: string }> {
+    requireTauri();
+    return invoke<{ text: string; stopReason: string }>("acp_send_prompt", {
+      harnessId,
+      sessionId,
+      prompt,
+    });
+  },
+
+  async setAcpConfigOption(
+    harnessId: string,
+    sessionId: string,
+    configId: string,
+    value: string,
+  ): Promise<void> {
+    requireTauri();
+    await invoke("acp_set_config_option", {
+      harnessId,
+      sessionId,
+      configId,
+      value,
+    });
+  },
+
+  async cancelAcpPrompt(harnessId: string, sessionId: string): Promise<void> {
+    requireTauri();
+    return invoke<void>("acp_cancel_prompt", { harnessId, sessionId });
+  },
+
+  async resolvePermission(
+    harnessId: string,
+    requestId: string,
+    decision: PermissionDecision,
+  ): Promise<void> {
+    requireTauri();
+    return invoke<void>("acp_resolve_permission", {
+      harnessId,
+      requestId,
+      decision,
+    });
+  },
+
+  async listProviders(): Promise<CustomProviderConfig[]> {
+    requireTauri();
+    return invoke<CustomProviderConfig[]>("providers_list");
+  },
+
+  async saveProvider(
+    provider: CustomProviderConfig,
+    apiKey: string,
+    autoFetchModels = true,
+  ): Promise<SaveProviderResponse> {
+    requireTauri();
+    return invoke<SaveProviderResponse>("providers_save", {
+      provider,
+      apiKey: apiKey.trim() ? apiKey.trim() : null,
+      autoFetchModels,
+    });
+  },
+
+  async refreshProviderModels(
+    providerId: string,
+  ): Promise<SaveProviderResponse> {
+    requireTauri();
+    return invoke<SaveProviderResponse>("providers_refresh_models", {
+      providerId,
+    });
+  },
+
+  async setProviderModelsEnabled(
+    providerId: string,
+    modelIds: string[],
+    enabled: boolean,
+  ): Promise<CustomProviderConfig[]> {
+    requireTauri();
+    return invoke<CustomProviderConfig[]>("providers_set_models_enabled", {
+      providerId,
+      modelIds,
+      enabled,
+    });
+  },
+
+  async deleteProvider(
+    providerId: string,
+    secretRef: string,
+  ): Promise<CustomProviderConfig[]> {
+    requireTauri();
+    return invoke<CustomProviderConfig[]>("providers_delete", {
+      providerId,
+      secretRef,
+    });
+  },
+
+  async discoverLocalProviders(): Promise<LocalDiscoveryCandidate[]> {
+    requireTauri();
+    return invoke<LocalDiscoveryCandidate[]>("providers_discover_local");
+  },
+
+  async getDefaultCwd(): Promise<string> {
+    requireTauri();
+    return invoke<string>("context_default_cwd");
+  },
+
+  async searchPaths(cwd: string, query: string): Promise<PathMatch[]> {
+    requireTauri();
+    return invoke<PathMatch[]>("context_search_paths", { cwd, query });
+  },
+
+  async resolveFileInCwd(
+    cwd: string,
+    nameOrPath: string,
+    sizeBytes?: number,
+  ): Promise<PathMatch | null> {
+    requireTauri();
+    return invoke<PathMatch | null>("context_resolve_file_in_cwd", {
+      cwd,
+      nameOrPath,
+      sizeBytes: sizeBytes ?? null,
+    });
+  },
+
+  async scanSecrets(text: string): Promise<SecretFinding[]> {
+    requireTauri();
+    return invoke<SecretFinding[]>("context_scan_secrets", { text });
+  },
+
+  async previewHandoff(
+    harnessId: string,
+    sessionId: string,
+    cwd: string,
+  ): Promise<HandoffPlan> {
+    requireTauri();
+    return invoke<HandoffPlan>("handoff_preview", {
+      harnessId,
+      sessionId,
+      cwd,
+    });
+  },
+
+  async openInTerminal(
+    harnessId: string,
+    sessionId: string,
+    cwd: string,
+  ): Promise<HandoffPlan> {
+    requireTauri();
+    return invoke<HandoffPlan>("handoff_open_terminal", {
+      harnessId,
+      sessionId,
+      cwd,
+    });
+  },
+
+  async openInIde(cwd: string, file?: string, line?: number): Promise<void> {
+    requireTauri();
+    return invoke<void>("handoff_open_ide", { cwd, file, line });
+  },
+
+  async onDrawerStateChanged(
+    handler: (state: DrawerState) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<DrawerState>("roomie://drawer-state", (event) => {
+      handler(event.payload);
+    });
+  },
+
+  async onAcpStream(
+    handler: (event: AcpStreamEvent) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<AcpStreamEvent>("roomie://acp-stream", (event) => {
+      handler(event.payload);
+    });
+  },
+
+  async onSkillDeleteRequest(
+    handler: (request: SkillDeleteRequest) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<SkillDeleteRequest>(
+      "roomie://skill-delete-request",
+      (event) => {
+        handler(event.payload);
+      },
+    );
+  },
+
+  async onSkillsUpdated(
+    handler: (overview: SkillsOverview) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<SkillsOverview>("roomie://skills-updated", (event) => {
+      handler(event.payload);
+    });
+  },
+
+  async onMcpServersUpdated(
+    handler: (servers: McpServerConfig[]) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<McpServerConfig[]>(
+      "roomie://mcp-servers-updated",
+      (event) => {
+        handler(event.payload);
+      },
+    );
+  },
+
+  async resolveMcpDeleteRequest(
+    requestId: string,
+    confirmed: boolean,
+  ): Promise<boolean> {
+    if (!isTauriRuntime()) {
+      return false;
+    }
+    return invoke<boolean>("mcp_resolve_delete_request", {
+      requestId,
+      confirmed,
+    });
+  },
+
+  async onMcpDeleteRequest(
+    handler: (request: McpDeleteRequest) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<McpDeleteRequest>("roomie://mcp-delete-request", (event) => {
+      handler(event.payload);
+    });
+  },
+
+  async resolveMcpSaveRequest(
+    requestId: string,
+    confirmed: boolean,
+  ): Promise<boolean> {
+    if (!isTauriRuntime()) {
+      return false;
+    }
+    return invoke<boolean>("mcp_resolve_save_request", {
+      requestId,
+      confirmed,
+    });
+  },
+
+  async onMcpSaveRequest(
+    handler: (request: McpSaveRequest) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<McpSaveRequest>("roomie://mcp-save-request", (event) => {
+      handler(event.payload);
+    });
+  },
+
+  async listMascots(): Promise<MascotsOverview> {
+    if (!isTauriRuntime()) {
+      return { mascotsDir: "", activeId: "default", mascots: [] };
+    }
+    return invoke<MascotsOverview>("mascots_list");
+  },
+
+  async getMascot(id: string): Promise<MascotDefinition> {
+    requireTauri();
+    return invoke<MascotDefinition>("mascots_get", { id });
+  },
+
+  async saveMascot(mascot: MascotDefinition): Promise<MascotsOverview> {
+    requireTauri();
+    return invoke<MascotsOverview>("mascots_save", { mascot });
+  },
+
+  async setActiveMascot(id: string): Promise<MascotsOverview> {
+    requireTauri();
+    return invoke<MascotsOverview>("mascots_set_active", { id });
+  },
+
+  async deleteMascot(id: string): Promise<MascotsOverview> {
+    requireTauri();
+    return invoke<MascotsOverview>("mascots_delete", { id });
+  },
+
+  async resolveMascotDeleteRequest(
+    requestId: string,
+    confirmed: boolean,
+  ): Promise<boolean> {
+    if (!isTauriRuntime()) {
+      return false;
+    }
+    return invoke<boolean>("mascots_resolve_delete_request", {
+      requestId,
+      confirmed,
+    });
+  },
+
+  async onMascotDeleteRequest(
+    handler: (request: MascotDeleteRequest) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<MascotDeleteRequest>(
+      "roomie://mascot-delete-request",
+      (event) => {
+        handler(event.payload);
+      },
+    );
+  },
+
+  async onMascotsUpdated(
+    handler: (overview: MascotsOverview) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<MascotsOverview>("roomie://mascots-updated", (event) => {
+      handler(event.payload);
+    });
+  },
+
+  async onDragDropEvent(
+    handler: Parameters<ReturnType<typeof getCurrentWebview>["onDragDropEvent"]>[0],
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return getCurrentWebview().onDragDropEvent(handler);
+  },
+};

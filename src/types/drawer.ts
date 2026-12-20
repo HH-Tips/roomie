@@ -1,0 +1,125 @@
+import type {
+  AvailableCommand,
+  ConfigOption,
+  PermissionRequestItem,
+  ToolCallRecord,
+} from "./acp";
+
+/** Stato operativo aggregato del drawer e dell'handle collassato. */
+export type DrawerActivityStatus =
+  | "idle"
+  | "running"
+  | "awaiting_approval"
+  | "completed";
+
+/** Profilo permessi ACP v1 (protocollo cooperativo, non sandbox OS). */
+export type PermissionProfile = "ask" | "auto_edit" | "full_auto";
+
+/** Tema interfaccia. */
+export type ThemeMode = "dark" | "light" | "system";
+
+/** Lingua interfaccia supportata (inglese predefinito). */
+export type Language = "en" | "it";
+
+/** Tab principale nel drawer. */
+export type DrawerTab = "chat" | "settings";
+
+/** Configurazione comportamento drawer rispecchiata dal backend Rust. */
+export interface DrawerSettings {
+  autoHide: boolean;
+  hoverDelayMs: number;
+  collapseHysteresisMs: number;
+  overlayHistory: boolean;
+  theme: ThemeMode;
+  language: Language;
+  hotkey: string;
+  widthPercent: number;
+  heightPx: number;
+  pauseHover: boolean;
+  permissionProfile: PermissionProfile;
+  notificationsEnabled: boolean;
+  autostartEnabled: boolean;
+  /** Opt-in: espone all'agente un tool MCP `capture_screen` che esclude la finestra roomie. */
+  screenCaptureEnabled: boolean;
+  monospaceFont: string;
+  defaultCwd: string;
+  terminalCommand: string;
+  ideCommand: string;
+  disabledHarnesses: string[];
+  harnessOrder: string[];
+  /** Ultimo modello selezionato/utilizzato per ciascun harness (`harnessId -> modelId`). */
+  lastModels: Record<string, string>;
+  /** Ultime opzioni di configurazione ACP (es. modello, livello di reasoning) per ciascun harness. */
+  lastConfigOptions: Record<string, Record<string, string>>;
+  activeMascot: string;
+}
+
+/** Stato live esposto dal backend Rust via IPC/eventi. */
+export interface DrawerState {
+  isOpen: boolean;
+  isPinned: boolean;
+  isFullscreenSuppressed: boolean;
+  status: DrawerActivityStatus;
+  pendingApprovals: number;
+  permissionProfile: PermissionProfile;
+}
+
+/** Citazione/risposta a un messaggio precedente (stile WhatsApp). */
+export interface ReplyQuote {
+  messageId: string;
+  role: "assistant" | "user";
+  excerpt: string;
+}
+
+/** Messaggio arricchito nella chat con tool call, diff e richieste permessi ACP v1. */
+export interface ChatMessage {
+  id: string;
+  role: "assistant" | "user";
+  content: string;
+  thought?: string;
+  error?: string;
+  loadingLabel?: string;
+  timestamp: string;
+  streaming?: boolean;
+  compacted?: boolean;
+  replyTo?: ReplyQuote;
+  toolCalls?: ToolCallRecord[];
+  /** True quando la prima tool call del messaggio è avvenuta dopo del testo. */
+  toolCallsAfterText?: boolean;
+  permissionRequest?: PermissionRequestItem;
+  attachments?: string[];
+}
+
+/** Sessione persistente visualizzata nei tab paralleli e nella cronologia. */
+export interface HistoryItem {
+  id: string;
+  group: "Oggi" | "Ieri";
+  title: string;
+  meta: string;
+  harnessId: string;
+  modelId: string;
+  cwd: string;
+  disconnected?: boolean;
+  isRunning?: boolean;
+  unread?: boolean;
+  configOptions?: ConfigOption[];
+  availableCommands?: AvailableCommand[];
+  /** Mappa persistita `harnessId -> sessionId` ACP per riagganciare la sessione dopo un riavvio. */
+  acpSessionIds?: Record<string, string>;
+  /** Harness che avevano già una sessione ma non hanno visto i turni più recenti (cross-harness). */
+  contextDirtyHarnesses?: string[];
+  /** Opt-in per singola chat: abilita il tool MCP `capture_screen` (disattivato di default). */
+  screenCaptureEnabled?: boolean;
+  messages: ChatMessage[];
+}
+
+export interface HistorySearchHit {
+  sessionId: string;
+  messageId?: string | null;
+  snippet: string;
+}
+
+export interface ErrorPayload {
+  code: string;
+  message: string;
+}

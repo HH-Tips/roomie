@@ -1,0 +1,1736 @@
+use std::ffi::c_void;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use gtk::glib::object::ObjectType;
+use gtk::glib::prelude::ToVariant;
+use gtk::prelude::{GtkWindowExt, WidgetExt};
+
+use crate::error::{AppError, AppResult};
+use crate::platform::{
+    compute_collapsed_handle_rect, compute_top_drawer_size, position_top_center_with_width,
+    resize_and_center_top_edge, resolve_target_monitor, safe_scale_factor, ActiveWindowBackend,
+    ClipboardBackend, KeyringBackend, NotificationBackend, OverlayBackend, PlatformOverlay,
+    ScreenshotBackend, TerminalLauncher, COLLAPSED_HANDLE_WIDTH_PX, KEYRING_SERVICE,
+};
+
+const KWIN_ANCHOR_SCRIPT_NAME: &str = "roomie_top_anchor";
+const KWIN_FULLSCREEN_SCRIPT_NAME: &str = "roomie_fullscreen_probe";
+const FULLSCREEN_DBUS_PATH: &str = "/app/roomie/FullscreenProbe";
+const FULLSCREEN_DBUS_INTERFACE: &str = "app.roomie.FullscreenProbe";
+const FULLSCREEN_DBUS_XML: &str = r#"<node><interface name="app.roomie.FullscreenProbe"><method name="SetFullscreen"><arg name="active" type="b" direction="in"/></method></interface></node>"#;
+const KWIN_DBUS_TIMEOUT_MSEC: i32 = 2000;
+const GTK_LAYER_SHELL_LAYER_TOP: libc::c_int = 2;
+const GTK_LAYER_SHELL_EDGE_LEFT: libc::c_int = 0;
+const GTK_LAYER_SHELL_EDGE_RIGHT: libc::c_int = 1;
+const GTK_LAYER_SHELL_EDGE_TOP: libc::c_int = 2;
+const GTK_LAYER_SHELL_EDGE_BOTTOM: libc::c_int = 3;
+const GTK_LAYER_SHELL_KEYBOARD_MODE_NONE: libc::c_int = 0;
+const GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND: libc::c_int = 2;
+
+/// Nome della proprietà/marker nel titolo usato per comunicare lo stato collassato allo script KWin.
+const COLLAPSED_WINDOW_TITLE: &str = "roomie [collapsed]";
+
+const KWIN_ANCHOR_SCRIPT_JS: &str = r#"(function () {
+  var MATCH_NAMES = ["roomie", "app.roomie.desktop"];
+  var COLLAPSED_MARKER = "[collapsed]";
+  var roomieWin = null;
+  var lastOutputName = null;
+  var lastActiveOtherWin = null;
+
+  function isRoomie(w) {
+    if (!w) return false;
+    var cap = String(w.caption || "").toLowerCase();
+    var rn = String(w.resourceName || "").toLowerCase();
+    var rc = String(w.resourceClass || "").toLowerCase();
+    for (var i = 0; i < MATCH_NAMES.length; i++) {
+      var name = MATCH_NAMES[i];
+      if (rn === name || rc === name) {
+        return true;
+      }
+    }
+    return cap === "roomie" || cap === "roomie [collapsed]";
+  }
+
+  function isCollapsed(w) {
+    if (!w) return false;
+    return String(w.caption || "").toLowerCase().indexOf(COLLAPSED_MARKER) !== -1;
+  }
+
+  function applyWindowFlags(w) {
+    try {
+      w.keepAbove = true;
+      w.skipTaskbar = true;
+      w.skipPager = true;
+      w.skipSwitcher = true;
+      w.onAllDesktops = true;
+    } catch (e) {}
+    try {
+      if (Array.isArray(w.activities) && w.activities.length > 0) {
+        w.activities = [];
+      }
+    } catch (e) {}
+  }
+
+  function resolveTargetOutput(w, preferCursor) {
+    if (preferCursor) {
+      try {
+        if (workspace.screenAt && workspace.cursorPos) {
+          var underCursor = workspace.screenAt(workspace.cursorPos);
+          if (underCursor && underCursor.geometry) return underCursor;
+        }
+      } catch (e) {}
+    }
+    try {
+      if (workspace.activeScreen && workspace.activeScreen.geometry) {
+        return workspace.activeScreen;
+      }
+    } catch (e) {}
+    return w && w.output ? w.output : null;
+  }
+
+  function getOutputKey(out) {
+    if (!out) return null;
+    if (out.name) return String(out.name);
+    if (out.geometry) {
+      return (
+        out.geometry.x +
+        "," +
+        out.geometry.y +
+        "," +
+        out.geometry.width +
+        "x" +
+        out.geometry.height
+      );
+    }
+    return null;
+  }
+
+  function snapTopCenter(w, targetOut) {
+    if (!isRoomie(w)) return;
+    applyWindowFlags(w);
+    var out = targetOut || w.output || resolveTargetOutput(w, false);
+    var outGeo = out && out.geometry ? out.geometry : workspace.virtualScreenGeometry;
+    if (!outGeo || !w.frameGeometry) return;
+    var g = Object.assign({}, w.frameGeometry);
+    var targetX = Math.round(outGeo.x + Math.max(0, (outGeo.width - g.width) / 2));
+    var targetY = Math.round(outGeo.y);
+    if (Math.abs(g.x - targetX) > 1 || Math.abs(g.y - targetY) > 1) {
+      g.x = targetX;
+      g.y = targetY;
+      w.frameGeometry = g;
+    }
+    lastOutputName = getOutputKey(out);
+  }
+
+  function followOutputIfNeeded(w, preferCursor) {
+    if (!isRoomie(w)) return;
+    applyWindowFlags(w);
+    var targetOut = resolveTargetOutput(w, preferCursor);
+    if (!targetOut) {
+      snapTopCenter(w, null);
+      return;
+    }
+    var targetKey = getOutputKey(targetOut);
+    if (targetKey && targetKey === lastOutputName) {
+      return;
+    }
+    try {
+      if (workspace.sendClientToScreen && w.output !== targetOut) {
+        workspace.sendClientToScreen(w, targetOut);
+      }
+    } catch (e) {}
+    snapTopCenter(w, targetOut);
+  }
+
+  function isWindowOnCurrentDesktop(w) {
+    if (!w) return false;
+    if (w.onAllDesktops) return true;
+    try {
+      var curDesktop = workspace.currentDesktop;
+      if (curDesktop && Array.isArray(w.desktops)) {
+        for (var i = 0; i < w.desktops.length; i++) {
+          var d = w.desktops[i];
+          if (d === curDesktop || (d && curDesktop.id && d.id === curDesktop.id)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (typeof w.desktop === "number" && typeof workspace.currentDesktop === "number") {
+        return w.desktop === workspace.currentDesktop || w.desktop === -1;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function isWindowOnCurrentActivity(w) {
+    if (!w) return false;
+    try {
+      if (Array.isArray(w.activities) && w.activities.length > 0 && workspace.currentActivity) {
+        return w.activities.indexOf(workspace.currentActivity) !== -1;
+      }
+    } catch (e) {}
+    return true;
+  }
+
+  function canRestoreFocusTo(win, roomie) {
+    if (!win || win.deleted || win === roomie || isRoomie(win)) {
+      return false;
+    }
+    if (win.minimized) {
+      return false;
+    }
+    return isWindowOnCurrentDesktop(win) && isWindowOnCurrentActivity(win);
+  }
+
+  function releaseFocusIfCollapsed(w) {
+    if (!w || !isCollapsed(w)) return;
+    try {
+      if (workspace.activeWindow !== w) return;
+      if (canRestoreFocusTo(lastActiveOtherWin, w)) {
+        workspace.activeWindow = lastActiveOtherWin;
+      } else {
+        workspace.activeWindow = null;
+      }
+    } catch (e) {}
+  }
+
+  function hookWindow(w) {
+    if (!w) return;
+    if (isRoomie(w)) {
+      roomieWin = w;
+      snapTopCenter(w, resolveTargetOutput(w, true));
+    }
+    if (w.closed) {
+      w.closed.connect(function () {
+        if (roomieWin === w) {
+          roomieWin = null;
+          lastOutputName = null;
+        }
+        if (lastActiveOtherWin === w) {
+          lastActiveOtherWin = null;
+        }
+      });
+    }
+    if (w.captionChanged) {
+      w.captionChanged.connect(function () {
+        if (!isRoomie(w)) return;
+        roomieWin = w;
+        var collapsed = isCollapsed(w);
+        snapTopCenter(w, collapsed ? resolveTargetOutput(w, true) : w.output);
+        if (collapsed) {
+          releaseFocusIfCollapsed(w);
+        }
+      });
+    }
+    if (w.frameGeometryChanged) {
+      w.frameGeometryChanged.connect(function () {
+        if (!isRoomie(w)) return;
+        snapTopCenter(w, w.output);
+      });
+    }
+    if (w.onAllDesktopsChanged) {
+      w.onAllDesktopsChanged.connect(function () {
+        if (isRoomie(w) && !w.onAllDesktops) {
+          applyWindowFlags(w);
+        }
+      });
+    }
+    if (w.outputChanged) {
+      w.outputChanged.connect(function () {
+        if (!isRoomie(w)) return;
+        snapTopCenter(w, w.output);
+      });
+    }
+  }
+
+  if (workspace.windowAdded) {
+    workspace.windowAdded.connect(hookWindow);
+  }
+  if (workspace.currentDesktopChanged) {
+    workspace.currentDesktopChanged.connect(function () {
+      if (!roomieWin) return;
+      applyWindowFlags(roomieWin);
+      if (isCollapsed(roomieWin)) {
+        followOutputIfNeeded(roomieWin, true);
+      } else {
+        snapTopCenter(roomieWin, roomieWin.output);
+      }
+    });
+  }
+  if (workspace.screensChanged) {
+    workspace.screensChanged.connect(function () {
+      if (!roomieWin) return;
+      lastOutputName = null;
+      snapTopCenter(roomieWin, resolveTargetOutput(roomieWin, true));
+    });
+  }
+  if (workspace.windowActivated) {
+    workspace.windowActivated.connect(function (active) {
+      if (active && !isRoomie(active)) {
+        lastActiveOtherWin = active;
+      }
+      if (!roomieWin || !active || active === roomieWin || isRoomie(active)) return;
+      if (isCollapsed(roomieWin)) {
+        followOutputIfNeeded(roomieWin, false);
+      } else {
+        applyWindowFlags(roomieWin);
+      }
+    });
+  }
+  if (workspace.cursorPosChanged) {
+    workspace.cursorPosChanged.connect(function () {
+      if (!roomieWin || !isCollapsed(roomieWin)) return;
+      followOutputIfNeeded(roomieWin, true);
+    });
+  }
+
+  var list = workspace.windowList ? workspace.windowList() : [];
+  for (var i = 0; i < list.length; i++) {
+    hookWindow(list[i]);
+  }
+})();
+"#;
+
+const KWIN_FULLSCREEN_SCRIPT_TEMPLATE: &str = r#"(function () {
+  var DBUS_DEST = "__ROOMIE_DBUS_DEST__";
+  var DBUS_PATH = "/app/roomie/FullscreenProbe";
+  var DBUS_IFACE = "app.roomie.FullscreenProbe";
+  var MATCH_NAMES = ["roomie", "app.roomie.desktop"];
+  var lastReported = null;
+
+  function isRoomie(w) {
+    if (!w) return false;
+    var cap = String(w.caption || "").toLowerCase();
+    var rn = String(w.resourceName || "").toLowerCase();
+    var rc = String(w.resourceClass || "").toLowerCase();
+    for (var i = 0; i < MATCH_NAMES.length; i++) {
+      var name = MATCH_NAMES[i];
+      if (rn === name || rc === name) {
+        return true;
+      }
+    }
+    return cap === "roomie" || cap === "roomie [collapsed]";
+  }
+
+  function isWindowOnCurrentDesktop(w) {
+    if (!w) return false;
+    if (w.onAllDesktops) return true;
+    try {
+      var curDesktop = workspace.currentDesktop;
+      if (curDesktop && Array.isArray(w.desktops)) {
+        for (var i = 0; i < w.desktops.length; i++) {
+          var d = w.desktops[i];
+          if (d === curDesktop || (d && curDesktop.id && d.id === curDesktop.id)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (typeof w.desktop === "number" && typeof workspace.currentDesktop === "number") {
+        return w.desktop === workspace.currentDesktop || w.desktop === -1;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function isWindowOnCurrentActivity(w) {
+    if (!w) return false;
+    try {
+      if (Array.isArray(w.activities) && w.activities.length > 0 && workspace.currentActivity) {
+        return w.activities.indexOf(workspace.currentActivity) !== -1;
+      }
+    } catch (e) {}
+    return true;
+  }
+
+  function getOutputKey(out) {
+    if (!out) return null;
+    if (out.name) return String(out.name);
+    if (out.geometry) {
+      return (
+        out.geometry.x +
+        "," +
+        out.geometry.y +
+        "," +
+        out.geometry.width +
+        "x" +
+        out.geometry.height
+      );
+    }
+    return null;
+  }
+
+  function resolveTargetOutput() {
+    try {
+      if (workspace.screenAt && workspace.cursorPos) {
+        var underCursor = workspace.screenAt(workspace.cursorPos);
+        if (underCursor && underCursor.geometry) return underCursor;
+      }
+    } catch (e) {}
+    try {
+      if (workspace.activeScreen && workspace.activeScreen.geometry) {
+        return workspace.activeScreen;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function hasFullscreenWindow() {
+    try {
+      var active = workspace.activeWindow;
+      if (active && !active.deleted && !active.minimized && !isRoomie(active) && Boolean(active.fullScreen)) {
+        return true;
+      }
+    } catch (e) {}
+
+    var targetOut = resolveTargetOutput();
+    var targetKey = getOutputKey(targetOut);
+    var list = [];
+    try {
+      list = workspace.windowList ? workspace.windowList() : [];
+    } catch (e) {}
+    for (var i = 0; i < list.length; i++) {
+      var w = list[i];
+      if (!w || w.deleted || w.minimized || isRoomie(w)) continue;
+      if (!Boolean(w.fullScreen)) continue;
+      if (!isWindowOnCurrentDesktop(w) || !isWindowOnCurrentActivity(w)) continue;
+      var wKey = getOutputKey(w.output);
+      if (!targetKey || !wKey || wKey === targetKey) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function reportFullscreen() {
+    var next = hasFullscreenWindow();
+    if (next === lastReported) return;
+    lastReported = next;
+    try {
+      callDBus(DBUS_DEST, DBUS_PATH, DBUS_IFACE, "SetFullscreen", next);
+    } catch (e) {}
+  }
+
+  function hookWindow(w) {
+    if (!w) return;
+    var signals = [
+      w.fullScreenChanged,
+      w.minimizedChanged,
+      w.closed,
+      w.outputChanged,
+      w.desktopsChanged,
+      w.onAllDesktopsChanged,
+      w.activitiesChanged
+    ];
+    for (var i = 0; i < signals.length; i++) {
+      if (signals[i]) {
+        signals[i].connect(reportFullscreen);
+      }
+    }
+  }
+
+  if (workspace.windowAdded) {
+    workspace.windowAdded.connect(function (w) {
+      hookWindow(w);
+      reportFullscreen();
+    });
+  }
+  if (workspace.windowActivated) {
+    workspace.windowActivated.connect(reportFullscreen);
+  }
+  if (workspace.currentDesktopChanged) {
+    workspace.currentDesktopChanged.connect(reportFullscreen);
+  }
+  if (workspace.currentActivityChanged) {
+    workspace.currentActivityChanged.connect(reportFullscreen);
+  }
+  if (workspace.cursorPosChanged) {
+    workspace.cursorPosChanged.connect(reportFullscreen);
+  }
+  if (workspace.screensChanged) {
+    workspace.screensChanged.connect(reportFullscreen);
+  }
+
+  var initialList = workspace.windowList ? workspace.windowList() : [];
+  for (var j = 0; j < initialList.length; j++) {
+    hookWindow(initialList[j]);
+  }
+  reportFullscreen();
+})();
+"#;
+
+fn render_kwin_fullscreen_script(unique_bus_name: &str) -> Option<String> {
+    if unique_bus_name.is_empty()
+        || !unique_bus_name.starts_with(':')
+        || !unique_bus_name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'.' | b'_' | b'-'))
+    {
+        return None;
+    }
+    Some(KWIN_FULLSCREEN_SCRIPT_TEMPLATE.replace("__ROOMIE_DBUS_DEST__", unique_bus_name))
+}
+
+fn run_on_gtk_main<F>(window: &tauri::WebviewWindow, f: F) -> AppResult<()>
+where
+    F: FnOnce() + Send + 'static,
+{
+    if gtk::glib::MainContext::default().is_owner() {
+        f();
+        Ok(())
+    } else {
+        window
+            .run_on_main_thread(f)
+            .map_err(|e| AppError::Platform(e.to_string()))
+    }
+}
+
+fn run_on_gtk_main_sync<F>(window: &tauri::WebviewWindow, f: F) -> AppResult<()>
+where
+    F: FnOnce() -> AppResult<()> + Send + 'static,
+{
+    if gtk::glib::MainContext::default().is_owner() {
+        return f();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(f());
+        })
+        .map_err(|e| AppError::Platform(e.to_string()))?;
+    rx.recv_timeout(std::time::Duration::from_secs(3))
+        .map_err(|e| AppError::Platform(format!("timeout operazione GTK main thread: {e}")))?
+}
+
+fn private_runtime_dir() -> PathBuf {
+    use std::os::unix::fs::DirBuilderExt;
+    if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR") {
+        let p = PathBuf::from(xdg);
+        if p.is_dir() {
+            return p;
+        }
+    }
+    let uid = unsafe { libc::geteuid() };
+    let fallback = std::env::temp_dir().join(format!("roomie-runtime-{uid}"));
+    let _ = std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&fallback);
+    fallback
+}
+
+fn is_kde_session() -> bool {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    desktop.contains("kde") || desktop.contains("plasma") || std::env::var_os("KDE_FULL_SESSION").is_some()
+}
+
+fn apply_gtk_size_request(window: &tauri::WebviewWindow, width: f64, height: f64) {
+    if let Ok(gtk_win) = window.gtk_window() {
+        let w = width.round() as i32;
+        let h = height.round() as i32;
+        gtk_win.set_size_request(w, h);
+        gtk_win.set_default_size(w, h);
+    }
+}
+
+/// Applica la maschera di input alla finestra GTK/GDK:
+/// - `is_open = true`: reset (`None`) — l'intera finestra riceve eventi pointer.
+/// - `is_open = false`: limita l'input alla sola striscia dell'handle in alto al centro,
+///   lasciando passare tutti i click sul resto dell'area trasparente alle finestre sottostanti.
+fn apply_gtk_input_region(window: &tauri::WebviewWindow, is_open: bool) {
+    let Ok(gtk_win) = window.gtk_window() else {
+        return;
+    };
+
+    if is_open {
+        gtk_win.input_shape_combine_region(None);
+    } else {
+        let win_logical_w = window
+            .outer_size()
+            .ok()
+            .zip(window.scale_factor().ok())
+            .map(|(size, scale)| (size.width as f64 / safe_scale_factor(scale)).round() as i32)
+            .unwrap_or_else(|| gtk_win.allocated_width())
+            .max(COLLAPSED_HANDLE_WIDTH_PX);
+        let (x, y, w, h) = compute_collapsed_handle_rect(win_logical_w, 1.0);
+        let rect = gtk::cairo::RectangleInt::new(x, y, w, h);
+        let region = gtk::cairo::Region::create_rectangle(&rect);
+        gtk_win.input_shape_combine_region(Some(&region));
+    }
+
+    // Forza un commit della superficie su Wayland anche quando la webview è in idle.
+    gtk_win.queue_draw();
+}
+
+unsafe fn load_sym<T: Copy>(handle: *mut c_void, name: &[u8]) -> Option<T> {
+    let sym = libc::dlsym(handle, name.as_ptr().cast());
+    if sym.is_null() {
+        None
+    } else {
+        Some(std::mem::transmute_copy(&sym))
+    }
+}
+
+type FnSetKeyboardMode = unsafe extern "C" fn(*mut c_void, libc::c_int);
+
+fn try_attach_gtk_layer_shell(window: &tauri::WebviewWindow) -> Option<FnSetKeyboardMode> {
+    std::env::var_os("WAYLAND_DISPLAY")?;
+
+    type FnIsSupported = unsafe extern "C" fn() -> libc::c_int;
+    type FnInitForWindow = unsafe extern "C" fn(*mut c_void);
+    type FnSetNamespace = unsafe extern "C" fn(*mut c_void, *const libc::c_char);
+    type FnSetLayer = unsafe extern "C" fn(*mut c_void, libc::c_int);
+    type FnSetAnchor = unsafe extern "C" fn(*mut c_void, libc::c_int, libc::c_int);
+    type FnSetMargin = unsafe extern "C" fn(*mut c_void, libc::c_int, libc::c_int);
+    type FnSetExclusiveZone = unsafe extern "C" fn(*mut c_void, libc::c_int);
+
+    let Ok(gtk_win) = window.gtk_window() else {
+        return None;
+    };
+
+    // SAFETY: Carica dinamicamente libgtk-layer-shell.so.0 senza chiamare dlclose
+    // perché GTK registra callback interni nella libreria condivisa.
+    unsafe {
+        let handle = libc::dlopen(
+            c"libgtk-layer-shell.so.0".as_ptr(),
+            libc::RTLD_LAZY | libc::RTLD_LOCAL,
+        );
+        if handle.is_null() {
+            return None;
+        }
+
+        let (
+            Some(is_supported),
+            Some(init_for_window),
+            Some(set_namespace),
+            Some(set_layer),
+            Some(set_anchor),
+            Some(set_margin),
+            Some(set_exclusive_zone),
+            Some(set_keyboard_mode),
+        ) = (
+            load_sym::<FnIsSupported>(handle, b"gtk_layer_is_supported\0"),
+            load_sym::<FnInitForWindow>(handle, b"gtk_layer_init_for_window\0"),
+            load_sym::<FnSetNamespace>(handle, b"gtk_layer_set_namespace\0"),
+            load_sym::<FnSetLayer>(handle, b"gtk_layer_set_layer\0"),
+            load_sym::<FnSetAnchor>(handle, b"gtk_layer_set_anchor\0"),
+            load_sym::<FnSetMargin>(handle, b"gtk_layer_set_margin\0"),
+            load_sym::<FnSetExclusiveZone>(handle, b"gtk_layer_set_exclusive_zone\0"),
+            load_sym::<FnSetKeyboardMode>(handle, b"gtk_layer_set_keyboard_mode\0"),
+        )
+        else {
+            return None;
+        };
+
+        if is_supported() == 0 {
+            return None;
+        }
+
+        if gtk_win.is_realized() {
+            gtk_win.unrealize();
+        }
+
+        let ptr = gtk_win.as_ptr().cast::<c_void>();
+        init_for_window(ptr);
+        set_namespace(ptr, c"roomie".as_ptr());
+        set_layer(ptr, GTK_LAYER_SHELL_LAYER_TOP);
+        set_anchor(ptr, GTK_LAYER_SHELL_EDGE_LEFT, 0);
+        set_anchor(ptr, GTK_LAYER_SHELL_EDGE_RIGHT, 0);
+        set_anchor(ptr, GTK_LAYER_SHELL_EDGE_TOP, 1);
+        set_anchor(ptr, GTK_LAYER_SHELL_EDGE_BOTTOM, 0);
+        set_margin(ptr, GTK_LAYER_SHELL_EDGE_TOP, 0);
+        set_exclusive_zone(ptr, 0);
+        set_keyboard_mode(ptr, GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND);
+        Some(set_keyboard_mode)
+    }
+}
+
+fn unload_kwin_script(conn: Option<&gtk::gio::DBusConnection>, script_name: &str) {
+    if let Some(c) = conn {
+        let params = (script_name,).to_variant();
+        let res = c.call_sync(
+            Some("org.kde.KWin"),
+            "/Scripting",
+            "org.kde.kwin.Scripting",
+            "unloadScript",
+            Some(&params),
+            None,
+            gtk::gio::DBusCallFlags::NONE,
+            KWIN_DBUS_TIMEOUT_MSEC,
+            gtk::gio::Cancellable::NONE,
+        );
+        if res.is_ok() {
+            return;
+        }
+    }
+    let _ = Command::new("qdbus6")
+        .args([
+            "org.kde.KWin",
+            "/Scripting",
+            "org.kde.kwin.Scripting.unloadScript",
+            script_name,
+        ])
+        .output();
+}
+
+fn load_and_run_kwin_script(
+    conn: Option<&gtk::gio::DBusConnection>,
+    script_name: &str,
+    script_content: &str,
+) -> Option<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let dir = private_runtime_dir();
+    let script_path = dir.join(format!("roomie-{script_name}-{}.js", uuid::Uuid::new_v4()));
+    let write_ok = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&script_path)
+        .and_then(|mut f| f.write_all(script_content.as_bytes()))
+        .is_ok();
+    if !write_ok {
+        let _ = std::fs::remove_file(&script_path);
+        return None;
+    }
+
+    unload_kwin_script(conn, script_name);
+    let path_str = script_path.to_string_lossy().into_owned();
+
+    if let Some(c) = conn {
+        let load_params = (path_str.as_str(), script_name).to_variant();
+        let loaded = c.call_sync(
+            Some("org.kde.KWin"),
+            "/Scripting",
+            "org.kde.kwin.Scripting",
+            "loadScript",
+            Some(&load_params),
+            Some(gtk::glib::VariantTy::new("(i)").expect("valid variant signature")),
+            gtk::gio::DBusCallFlags::NONE,
+            KWIN_DBUS_TIMEOUT_MSEC,
+            gtk::gio::Cancellable::NONE,
+        );
+        if let Ok(reply) = loaded {
+            if let Some((script_id,)) = reply.get::<(i32,)>() {
+                if script_id >= 0 {
+                    let run_res = c.call_sync(
+                        Some("org.kde.KWin"),
+                        &format!("/Scripting/Script{script_id}"),
+                        "org.kde.kwin.Script",
+                        "run",
+                        None,
+                        None,
+                        gtk::gio::DBusCallFlags::NONE,
+                        KWIN_DBUS_TIMEOUT_MSEC,
+                        gtk::gio::Cancellable::NONE,
+                    );
+                    if run_res.is_ok() {
+                        return Some(script_path);
+                    }
+                    unload_kwin_script(Some(c), script_name);
+                    let _ = std::fs::remove_file(&script_path);
+                    return None;
+                }
+            }
+        }
+    }
+
+    // Fallback CLI via qdbus6 se GIO D-Bus non è disponibile o restituisce errore.
+    let load_out = Command::new("qdbus6")
+        .args([
+            "org.kde.KWin",
+            "/Scripting",
+            "org.kde.kwin.Scripting.loadScript",
+            &path_str,
+            script_name,
+        ])
+        .output();
+
+    let Ok(out) = load_out else {
+        let _ = std::fs::remove_file(&script_path);
+        return None;
+    };
+    if !out.status.success() {
+        let _ = std::fs::remove_file(&script_path);
+        return None;
+    }
+
+    let Ok(script_id) = String::from_utf8_lossy(&out.stdout).trim().parse::<i32>() else {
+        let _ = std::fs::remove_file(&script_path);
+        return None;
+    };
+    if script_id < 0 {
+        let _ = std::fs::remove_file(&script_path);
+        return None;
+    }
+
+    let run_out = Command::new("qdbus6")
+        .args([
+            "org.kde.KWin",
+            &format!("/Scripting/Script{script_id}"),
+            "org.kde.kwin.Script.run",
+        ])
+        .output();
+
+    if !matches!(run_out, Ok(ref r) if r.status.success()) {
+        unload_kwin_script(None, script_name);
+        let _ = std::fs::remove_file(&script_path);
+        return None;
+    }
+
+    Some(script_path)
+}
+
+fn is_roomie_window_identifier(value: &str) -> bool {
+    let lower = value.trim().to_ascii_lowercase();
+    lower == "roomie" || lower == "app.roomie.desktop"
+}
+
+fn parse_hyprland_fullscreen(json: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return false;
+    };
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    for key in ["class", "initialClass"] {
+        if let Some(cls) = obj.get(key).and_then(|v| v.as_str()) {
+            if is_roomie_window_identifier(cls) {
+                return false;
+            }
+        }
+    }
+    if let Some(fs) = obj.get("fullscreen") {
+        if fs.as_bool() == Some(true) || fs.as_i64().is_some_and(|n| n > 0) {
+            return true;
+        }
+    }
+    obj.get("fullscreenClient")
+        .and_then(|v| v.as_i64())
+        .is_some_and(|n| n > 0)
+}
+
+fn find_focused_sway_node(node: &serde_json::Value) -> Option<&serde_json::Value> {
+    if node.get("focused").and_then(|v| v.as_bool()) == Some(true) {
+        return Some(node);
+    }
+    for key in ["nodes", "floating_nodes"] {
+        if let Some(children) = node.get(key).and_then(|v| v.as_array()) {
+            for child in children {
+                if let Some(found) = find_focused_sway_node(child) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_sway_tree_fullscreen(json: &str) -> bool {
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(json) else {
+        return false;
+    };
+    let Some(focused) = find_focused_sway_node(&root) else {
+        return false;
+    };
+    if let Some(app_id) = focused.get("app_id").and_then(|v| v.as_str()) {
+        if is_roomie_window_identifier(app_id) {
+            return false;
+        }
+    }
+    if let Some(cls) = focused
+        .get("window_properties")
+        .and_then(|p| p.get("class"))
+        .and_then(|v| v.as_str())
+    {
+        if is_roomie_window_identifier(cls) {
+            return false;
+        }
+    }
+    focused
+        .get("fullscreen_mode")
+        .and_then(|v| v.as_i64())
+        .is_some_and(|m| m != 0)
+}
+
+fn parse_xprop_active_window_id(stdout: &str) -> Option<String> {
+    let (_, after_hash) = stdout.split_once('#')?;
+    let id = after_hash.split(',').next()?.trim();
+    if id.is_empty() || !id.starts_with("0x") || id == "0x0" {
+        return None;
+    }
+    if !id[2..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(id.to_string())
+}
+
+fn parse_xprop_window_fullscreen(stdout: &str) -> bool {
+    for line in stdout.lines() {
+        if line.contains("WM_CLASS") {
+            let lower = line.to_ascii_lowercase();
+            if lower.contains("\"roomie\"") || lower.contains("\"app.roomie.desktop\"") {
+                return false;
+            }
+        }
+    }
+    stdout.contains("_NET_WM_STATE_FULLSCREEN")
+}
+
+fn probe_non_kwin_fullscreen() -> bool {
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        let Ok(out) = Command::new("hyprctl")
+            .args(["activewindow", "-j"])
+            .output()
+        else {
+            return false;
+        };
+        return out.status.success()
+            && parse_hyprland_fullscreen(&String::from_utf8_lossy(&out.stdout));
+    }
+
+    if std::env::var_os("SWAYSOCK").is_some() {
+        let Ok(out) = Command::new("swaymsg").args(["-t", "get_tree"]).output() else {
+            return false;
+        };
+        return out.status.success()
+            && parse_sway_tree_fullscreen(&String::from_utf8_lossy(&out.stdout));
+    }
+
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_some() {
+        let Ok(active_out) = Command::new("xprop")
+            .args(["-root", "_NET_ACTIVE_WINDOW"])
+            .output()
+        else {
+            return false;
+        };
+        if !active_out.status.success() {
+            return false;
+        }
+        let Some(win_id) =
+            parse_xprop_active_window_id(&String::from_utf8_lossy(&active_out.stdout))
+        else {
+            return false;
+        };
+        let Ok(win_out) = Command::new("xprop")
+            .args(["-id", &win_id, "_NET_WM_STATE", "WM_CLASS"])
+            .output()
+        else {
+            return false;
+        };
+        return win_out.status.success()
+            && parse_xprop_window_fullscreen(&String::from_utf8_lossy(&win_out.stdout));
+    }
+
+    false
+}
+
+/// Implementazione Linux (Wayland / KDE Plasma 6 primario, fallback Hyprland/Sway/X11).
+pub struct LinuxOverlay {
+    layer_shell_active: AtomicBool,
+    layer_set_keyboard_mode: AtomicUsize,
+    drawer_open: AtomicBool,
+    kwin_script_path: Mutex<Option<PathBuf>>,
+    kwin_fullscreen_active: Arc<AtomicBool>,
+    kwin_fullscreen_probe_active: AtomicBool,
+    kwin_fullscreen_script_path: Mutex<Option<PathBuf>>,
+    fullscreen_dbus_registration: Mutex<Option<(gtk::gio::DBusConnection, gtk::gio::RegistrationId)>>,
+}
+
+impl Default for LinuxOverlay {
+    fn default() -> Self {
+        Self {
+            layer_shell_active: AtomicBool::new(false),
+            layer_set_keyboard_mode: AtomicUsize::new(0),
+            drawer_open: AtomicBool::new(true),
+            kwin_script_path: Mutex::new(None),
+            kwin_fullscreen_active: Arc::new(AtomicBool::new(false)),
+            kwin_fullscreen_probe_active: AtomicBool::new(false),
+            kwin_fullscreen_script_path: Mutex::new(None),
+            fullscreen_dbus_registration: Mutex::new(None),
+        }
+    }
+}
+
+impl LinuxOverlay {
+    fn install_kwin_top_anchor_script(&self) -> bool {
+        if !is_kde_session() {
+            return false;
+        }
+        let conn = gtk::gio::bus_get_sync(gtk::gio::BusType::Session, gtk::gio::Cancellable::NONE)
+            .ok();
+        let Some(script_path) =
+            load_and_run_kwin_script(conn.as_ref(), KWIN_ANCHOR_SCRIPT_NAME, KWIN_ANCHOR_SCRIPT_JS)
+        else {
+            return false;
+        };
+        if let Ok(mut guard) = self.kwin_script_path.lock() {
+            *guard = Some(script_path);
+        }
+        true
+    }
+
+    fn install_kwin_fullscreen_probe(&self) -> bool {
+        if !is_kde_session() || !gtk::glib::MainContext::default().is_owner() {
+            return false;
+        }
+        let Ok(conn) =
+            gtk::gio::bus_get_sync(gtk::gio::BusType::Session, gtk::gio::Cancellable::NONE)
+        else {
+            return false;
+        };
+        let Some(unique_name) = conn.unique_name() else {
+            return false;
+        };
+        let Some(script_content) = render_kwin_fullscreen_script(unique_name.as_str()) else {
+            return false;
+        };
+        let Ok(node_info) = gtk::gio::DBusNodeInfo::for_xml(FULLSCREEN_DBUS_XML) else {
+            return false;
+        };
+        let Some(iface_info) = node_info.lookup_interface(FULLSCREEN_DBUS_INTERFACE) else {
+            return false;
+        };
+
+        let flag = Arc::clone(&self.kwin_fullscreen_active);
+        let reg_id = match conn
+            .register_object(FULLSCREEN_DBUS_PATH, &iface_info)
+            .method_call(
+                move |_conn, _sender, _path, _iface, method_name, parameters, invocation| {
+                    if method_name == "SetFullscreen" {
+                        if let Some((active,)) = parameters.get::<(bool,)>() {
+                            flag.store(active, Ordering::Release);
+                        }
+                        invocation.return_value(None);
+                    } else {
+                        invocation.return_error(
+                            gtk::gio::DBusError::UnknownMethod,
+                            "Metodo sconosciuto",
+                        );
+                    }
+                },
+            )
+            .build()
+        {
+            Ok(id) => id,
+            Err(_) => return false,
+        };
+
+        let Some(script_path) =
+            load_and_run_kwin_script(Some(&conn), KWIN_FULLSCREEN_SCRIPT_NAME, &script_content)
+        else {
+            let _ = conn.unregister_object(reg_id);
+            return false;
+        };
+
+        if let Ok(mut guard) = self.kwin_fullscreen_script_path.lock() {
+            *guard = Some(script_path);
+        }
+        if let Ok(mut guard) = self.fullscreen_dbus_registration.lock() {
+            *guard = Some((conn, reg_id));
+        }
+        self.kwin_fullscreen_probe_active
+            .store(true, Ordering::Release);
+        true
+    }
+}
+
+impl PlatformOverlay for LinuxOverlay {
+    fn backend(&self) -> OverlayBackend {
+        if self.layer_shell_active.load(Ordering::Relaxed) {
+            OverlayBackend::LayerShell
+        } else {
+            OverlayBackend::LinuxFallback
+        }
+    }
+
+    fn configure_top_edge_window(
+        &self,
+        window: &tauri::WebviewWindow,
+        initial_height_px: u16,
+    ) -> AppResult<()> {
+        let mut sized = resize_and_center_top_edge(window, initial_height_px)?;
+        if let Some((w, h)) = sized {
+            apply_gtk_size_request(window, w, h);
+        }
+        window
+            .set_always_on_top(true)
+            .map_err(|e| AppError::Platform(e.to_string()))?;
+        window
+            .set_skip_taskbar(true)
+            .map_err(|e| AppError::Platform(e.to_string()))?;
+        let _ = window.set_visible_on_all_workspaces(true);
+
+        if let Some(set_keyboard_mode) = try_attach_gtk_layer_shell(window) {
+            self.layer_set_keyboard_mode
+                .store(set_keyboard_mode as usize, Ordering::Relaxed);
+            self.layer_shell_active.store(true, Ordering::Relaxed);
+        } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            self.install_kwin_top_anchor_script();
+        }
+        if is_kde_session() {
+            let _ = self.install_kwin_fullscreen_probe();
+        }
+
+        window.show().map_err(|e| AppError::Platform(e.to_string()))?;
+
+        if sized.is_none() {
+            sized = resize_and_center_top_edge(window, initial_height_px)?;
+            if let Some((w, h)) = sized {
+                apply_gtk_size_request(window, w, h);
+            }
+        }
+
+        if !self.layer_shell_active.load(Ordering::Relaxed) {
+            let _ = position_top_center_with_width(window, sized.map(|(w, _)| w));
+        }
+        apply_gtk_input_region(window, self.drawer_open.load(Ordering::Relaxed));
+        Ok(())
+    }
+
+    fn set_drawer_input_region(
+        &self,
+        window: &tauri::WebviewWindow,
+        is_open: bool,
+    ) -> AppResult<()> {
+        self.drawer_open.store(is_open, Ordering::Relaxed);
+        let layer_shell = self.layer_shell_active.load(Ordering::Relaxed);
+        let fn_addr = self.layer_set_keyboard_mode.load(Ordering::Relaxed);
+        let win = window.clone();
+        run_on_gtk_main(window, move || {
+            if layer_shell {
+                if fn_addr != 0 {
+                    if let Ok(gtk_win) = win.gtk_window() {
+                        let mode = if is_open {
+                            GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND
+                        } else {
+                            GTK_LAYER_SHELL_KEYBOARD_MODE_NONE
+                        };
+                        // SAFETY: Puntatore funzione risolto da libgtk-layer-shell.so.0 (mai chiusa con dlclose).
+                        let set_keyboard_mode: FnSetKeyboardMode =
+                            unsafe { std::mem::transmute(fn_addr) };
+                        unsafe {
+                            set_keyboard_mode(gtk_win.as_ptr().cast::<c_void>(), mode);
+                        }
+                    }
+                }
+            } else {
+                let _ = win.set_title(if is_open {
+                    "roomie"
+                } else {
+                    COLLAPSED_WINDOW_TITLE
+                });
+            }
+            if let Ok(gtk_win) = win.gtk_window() {
+                gtk_win.set_accept_focus(is_open);
+            }
+            apply_gtk_input_region(&win, is_open);
+        })
+    }
+
+    fn sync_window_geometry(&self, window: &tauri::WebviewWindow, height_px: u16) -> AppResult<()> {
+        let win = window.clone();
+        let is_open = self.drawer_open.load(Ordering::Relaxed);
+        run_on_gtk_main(window, move || {
+            let Some(monitor) = resolve_target_monitor(&win) else {
+                return;
+            };
+            let scale = safe_scale_factor(monitor.scale_factor());
+            let mon_size = monitor.size();
+            let (target_w, target_h) = compute_top_drawer_size(
+                mon_size.width as f64 / scale,
+                mon_size.height as f64 / scale,
+                height_px,
+            );
+
+            let needs_resize = match win.outer_size() {
+                Ok(size) => {
+                    let curr_w = size.width as f64 / scale;
+                    let curr_h = size.height as f64 / scale;
+                    (curr_w - target_w).abs() > 2.0 || (curr_h - target_h).abs() > 2.0
+                }
+                Err(_) => true,
+            };
+
+            if needs_resize {
+                apply_gtk_size_request(&win, target_w, target_h);
+                if let Ok(Some(_)) = resize_and_center_top_edge(&win, height_px) {
+                    apply_gtk_input_region(&win, is_open);
+                }
+            }
+        })
+    }
+
+    fn show_drawer(&self, window: &tauri::WebviewWindow) -> AppResult<()> {
+        let win = window.clone();
+        run_on_gtk_main_sync(window, move || {
+            win.show().map_err(|e| AppError::Platform(e.to_string()))
+        })
+    }
+
+    fn hide_drawer(&self, window: &tauri::WebviewWindow) -> AppResult<()> {
+        let win = window.clone();
+        run_on_gtk_main_sync(window, move || {
+            win.hide().map_err(|e| AppError::Platform(e.to_string()))
+        })
+    }
+
+    fn cleanup(&self) {
+        let dbus_reg = self
+            .fullscreen_dbus_registration
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        let conn_ref = dbus_reg.as_ref().map(|(c, _)| c);
+
+        let anchor_path = self.kwin_script_path.lock().ok().and_then(|mut g| g.take());
+        if let Some(path) = anchor_path {
+            unload_kwin_script(conn_ref, KWIN_ANCHOR_SCRIPT_NAME);
+            let _ = std::fs::remove_file(path);
+        }
+
+        let fs_path = self
+            .kwin_fullscreen_script_path
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        if let Some(path) = fs_path {
+            unload_kwin_script(conn_ref, KWIN_FULLSCREEN_SCRIPT_NAME);
+            let _ = std::fs::remove_file(path);
+        }
+
+        if let Some((conn, reg_id)) = dbus_reg {
+            let _ = conn.unregister_object(reg_id);
+        }
+        self.kwin_fullscreen_probe_active
+            .store(false, Ordering::Release);
+    }
+
+    fn is_fullscreen_active(&self) -> bool {
+        if self.kwin_fullscreen_probe_active.load(Ordering::Acquire) {
+            return self.kwin_fullscreen_active.load(Ordering::Acquire);
+        }
+        probe_non_kwin_fullscreen()
+    }
+}
+
+/// Lettura/scrittura clipboard opt-in su Linux (`wl-paste`/`wl-copy`, fallback `xclip`).
+pub struct LinuxClipboard;
+
+impl ClipboardBackend for LinuxClipboard {
+    fn read_text(&self) -> AppResult<String> {
+        if let Ok(out) = Command::new("wl-paste").arg("--no-newline").output() {
+            if out.status.success() {
+                return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+            }
+        }
+        if let Ok(out) = Command::new("xclip")
+            .args(["-o", "-selection", "clipboard"])
+            .output()
+        {
+            if out.status.success() {
+                return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+            }
+        }
+        Err(AppError::Platform(
+            "impossibile leggere la clipboard (installare wl-clipboard o xclip)".into(),
+        ))
+    }
+
+    fn write_text(&self, text: &str) -> AppResult<()> {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let candidates: &[(&str, &[&str])] = &[
+            ("wl-copy", &[]),
+            ("xclip", &["-i", "-selection", "clipboard"]),
+        ];
+        for (bin, args) in candidates {
+            if let Ok(mut child) = Command::new(bin)
+                .args(*args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(text.as_bytes());
+                }
+                if matches!(child.wait(), Ok(status) if status.success()) {
+                    return Ok(());
+                }
+            }
+        }
+        Err(AppError::Platform(
+            "impossibile scrivere nella clipboard".into(),
+        ))
+    }
+}
+
+/// Lettura opt-in del titolo della finestra attiva su Linux (X11/xdotool o kdotool).
+pub struct LinuxActiveWindow;
+
+impl ActiveWindowBackend for LinuxActiveWindow {
+    fn active_window_title(&self) -> AppResult<String> {
+        for (bin, args) in [
+            ("kdotool", &["getactivewindow", "getwindowname"][..]),
+            ("xdotool", &["getactivewindow", "getwindowname"][..]),
+        ] {
+            if let Ok(out) = Command::new(bin).args(args).output() {
+                if out.status.success() {
+                    let title = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !title.is_empty() {
+                        return Ok(title);
+                    }
+                }
+            }
+        }
+        Err(AppError::Platform(
+            "titolo finestra attiva non disponibile (richiede kdotool su Wayland o xdotool su X11)"
+                .into(),
+        ))
+    }
+}
+
+/// Notifiche desktop Linux via `notify-send`.
+pub struct LinuxNotifications;
+
+impl NotificationBackend for LinuxNotifications {
+    fn notify(&self, title: &str, body: &str, session_id: Option<&str>) -> AppResult<()> {
+        let mut cmd = Command::new("notify-send");
+        cmd.arg("--app-name=roomie");
+        if let Some(id) = session_id {
+            cmd.arg(format!("--hint=string:x-roomie-session:{id}"));
+        }
+        cmd.arg("--").arg(title).arg(body);
+        let status = cmd
+            .status()
+            .map_err(|e| AppError::Platform(format!("notify-send non disponibile: {e}")))?;
+        if !status.success() {
+            return Err(AppError::Platform("invio notifica OS fallito".into()));
+        }
+        Ok(())
+    }
+}
+
+/// Accesso al Secret Service Linux (`roomie`).
+/// Usa il crate `keyring` quando la feature `native-keyring` è abilitata; altrimenti
+/// delega a `secret-tool` (libsecret). Nessun segreto viene mai loggato o salvato su disco.
+pub struct LinuxKeyring;
+
+impl KeyringBackend for LinuxKeyring {
+    fn get_secret(&self, account: &str) -> AppResult<Option<String>> {
+        #[cfg(feature = "native-keyring")]
+        {
+            let entry = keyring::Entry::new(KEYRING_SERVICE, account)
+                .map_err(|e| AppError::Keyring(e.to_string()))?;
+            return match entry.get_password() {
+                Ok(secret) => Ok(Some(secret)),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(e) => Err(AppError::Keyring(e.to_string())),
+            };
+        }
+
+        #[cfg(not(feature = "native-keyring"))]
+        {
+            let out = Command::new("secret-tool")
+                .args(["lookup", "service", KEYRING_SERVICE, "account", account])
+                .output()
+                .map_err(|e| AppError::Keyring(format!("secret-tool non disponibile: {e}")))?;
+            if out.status.success() {
+                let value = String::from_utf8_lossy(&out.stdout)
+                    .trim_end_matches(['\r', '\n'])
+                    .to_string();
+                if value.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(value))
+                }
+            } else {
+                Ok(None)
+            }
+        }
+    }
+
+    fn set_secret(&self, account: &str, secret: &str) -> AppResult<()> {
+        #[cfg(feature = "native-keyring")]
+        {
+            let entry = keyring::Entry::new(KEYRING_SERVICE, account)
+                .map_err(|e| AppError::Keyring(e.to_string()))?;
+            return entry
+                .set_password(secret)
+                .map_err(|e| AppError::Keyring(e.to_string()));
+        }
+
+        #[cfg(not(feature = "native-keyring"))]
+        {
+            use std::io::Write;
+            use std::process::Stdio;
+
+            let label = format!("roomie ({account})");
+            let mut child = Command::new("secret-tool")
+                .args([
+                    "store",
+                    "--label",
+                    &label,
+                    "service",
+                    KEYRING_SERVICE,
+                    "account",
+                    account,
+                ])
+                .stdin(Stdio::piped())
+                .spawn()
+                .map_err(|e| AppError::Keyring(format!("secret-tool non disponibile: {e}")))?;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin
+                    .write_all(secret.as_bytes())
+                    .map_err(|e| AppError::Keyring(e.to_string()))?;
+            }
+            let status = child.wait().map_err(|e| AppError::Keyring(e.to_string()))?;
+            if !status.success() {
+                return Err(AppError::Keyring(
+                    "salvataggio nel keyring OS non riuscito".into(),
+                ));
+            }
+            Ok(())
+        }
+    }
+
+    fn delete_secret(&self, account: &str) -> AppResult<()> {
+        #[cfg(feature = "native-keyring")]
+        {
+            let entry = keyring::Entry::new(KEYRING_SERVICE, account)
+                .map_err(|e| AppError::Keyring(e.to_string()))?;
+            return match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(e) => Err(AppError::Keyring(e.to_string())),
+            };
+        }
+
+        #[cfg(not(feature = "native-keyring"))]
+        {
+            let _ = Command::new("secret-tool")
+                .args(["clear", "service", KEYRING_SERVICE, "account", account])
+                .status();
+            Ok(())
+        }
+    }
+}
+
+/// Apre un URL già validato (`http`, `https`, `mailto`) nel browser/handler predefinito Linux.
+pub(crate) fn open_external_url(url: &str) -> AppResult<()> {
+    Command::new("xdg-open")
+        .arg(url)
+        .spawn()
+        .map_err(|e| AppError::Platform(format!("impossibile aprire l'URL con xdg-open: {e}")))?;
+    Ok(())
+}
+
+/// Avvio terminale o IDE esterno su Linux.
+pub struct LinuxLauncher;
+
+impl TerminalLauncher for LinuxLauncher {
+    fn open_terminal_with_command(
+        &self,
+        terminal_cmd: Option<&str>,
+        cwd: &Path,
+        command: &str,
+    ) -> AppResult<()> {
+        let cwd_str = cwd.to_string_lossy();
+        if let Some(custom) = terminal_cmd.filter(|s| !s.trim().is_empty()) {
+            Command::new(custom)
+                .current_dir(cwd)
+                .args(["-e", "sh", "-lc", command])
+                .spawn()
+                .map_err(|e| AppError::Handoff(format!("avvio terminale '{custom}' fallito: {e}")))?;
+            return Ok(());
+        }
+
+        let candidates: &[(&str, Vec<String>)] = &[
+            (
+                "konsole",
+                vec![
+                    "--workdir".into(),
+                    cwd_str.to_string(),
+                    "-e".into(),
+                    "sh".into(),
+                    "-lc".into(),
+                    command.into(),
+                ],
+            ),
+            (
+                "kitty",
+                vec![
+                    "--directory".into(),
+                    cwd_str.to_string(),
+                    "sh".into(),
+                    "-lc".into(),
+                    command.into(),
+                ],
+            ),
+            (
+                "alacritty",
+                vec![
+                    "--working-directory".into(),
+                    cwd_str.to_string(),
+                    "-e".into(),
+                    "sh".into(),
+                    "-lc".into(),
+                    command.into(),
+                ],
+            ),
+            (
+                "x-terminal-emulator",
+                vec!["-e".into(), "sh".into(), "-lc".into(), command.into()],
+            ),
+        ];
+
+        for (bin, args) in candidates {
+            if Command::new(bin)
+                .current_dir(cwd)
+                .args(args)
+                .spawn()
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+
+        Err(AppError::Handoff(
+            "nessun terminale compatibile trovato (configurare terminalCommand nelle impostazioni)"
+                .into(),
+        ))
+    }
+
+    fn open_ide_at_path(
+        &self,
+        ide_cmd: Option<&str>,
+        cwd: &Path,
+        file: Option<&Path>,
+        line: Option<u32>,
+    ) -> AppResult<()> {
+        let bin = ide_cmd
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("code");
+        let mut cmd = Command::new(bin);
+        cmd.arg(cwd);
+        if let Some(target_file) = file {
+            if let Some(l) = line {
+                cmd.arg("--goto").arg(format!("{}:{l}", target_file.display()));
+            } else {
+                cmd.arg(target_file);
+            }
+        }
+        cmd.spawn()
+            .map_err(|e| AppError::Handoff(format!("avvio IDE '{bin}' fallito: {e}")))?;
+        Ok(())
+    }
+}
+
+/// Rimuove automaticamente il file temporaneo dello screenshot quando esce dallo scope.
+struct TempScreenshotFile(PathBuf);
+
+impl Drop for TempScreenshotFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub struct LinuxScreenshot;
+
+impl LinuxScreenshot {
+    fn capture_via_temp_file(&self, candidates: &[(&str, Vec<String>)]) -> AppResult<String> {
+        use base64::Engine;
+
+        let path = private_runtime_dir().join(format!("roomie-shot-{}.png", uuid::Uuid::new_v4()));
+        let _cleanup = TempScreenshotFile(path.clone());
+        let path_str = path.to_string_lossy().into_owned();
+
+        let mut last_err = String::new();
+        for (bin, args) in candidates {
+            let _ = std::fs::remove_file(&path);
+            let expanded: Vec<String> = args
+                .iter()
+                .map(|a| a.replace("{FILE}", &path_str))
+                .collect();
+            match Command::new(bin).args(&expanded).status() {
+                Ok(status) if status.success() && path.exists() => {
+                    let bytes = std::fs::read(&path).map_err(|e| {
+                        AppError::Platform(format!("lettura screenshot fallita: {e}"))
+                    })?;
+                    if bytes.is_empty() {
+                        last_err = format!("'{bin}' ha generato uno screenshot vuoto");
+                        continue;
+                    }
+                    return Ok(base64::engine::general_purpose::STANDARD.encode(bytes));
+                }
+                Ok(status) => {
+                    last_err = format!("'{bin}' terminato con stato {status}");
+                }
+                Err(err) => {
+                    last_err = format!("'{bin}' non disponibile: {err}");
+                }
+            }
+        }
+
+        Err(AppError::Platform(format!(
+            "nessuno strumento di cattura schermo compatibile trovato ({last_err})"
+        )))
+    }
+}
+
+impl ScreenshotBackend for LinuxScreenshot {
+    fn capture_region_png_base64(&self) -> AppResult<String> {
+        self.capture_via_temp_file(&[
+            (
+                "spectacle",
+                vec![
+                    "-b".into(),
+                    "-n".into(),
+                    "-r".into(),
+                    "-o".into(),
+                    "{FILE}".into(),
+                ],
+            ),
+            (
+                "gnome-screenshot",
+                vec!["-a".into(), "-f".into(), "{FILE}".into()],
+            ),
+            ("scrot", vec!["-s".into(), "{FILE}".into()]),
+        ])
+    }
+
+    fn capture_screen_png_base64(&self) -> AppResult<String> {
+        use base64::Engine;
+
+        // Su compositor wlroots (Sway, Hyprland, ecc.) `grim -` scrive PNG direttamente su stdout.
+        if let Ok(out) = Command::new("grim").arg("-").output() {
+            if out.status.success() && !out.stdout.is_empty() {
+                return Ok(base64::engine::general_purpose::STANDARD.encode(out.stdout));
+            }
+        }
+
+        self.capture_via_temp_file(&[
+            (
+                "spectacle",
+                vec![
+                    "-b".into(),
+                    "-n".into(),
+                    "-f".into(),
+                    "-o".into(),
+                    "{FILE}".into(),
+                ],
+            ),
+            ("gnome-screenshot", vec!["-f".into(), "{FILE}".into()]),
+            ("scrot", vec!["{FILE}".into()]),
+            (
+                "import",
+                vec!["-window".into(), "root".into(), "{FILE}".into()],
+            ),
+        ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_kwin_fullscreen_script_validates_unique_bus_name() {
+        let rendered = render_kwin_fullscreen_script(":1.42").expect("valid bus name");
+        assert!(rendered.contains("var DBUS_DEST = \":1.42\";"));
+        assert!(!rendered.contains("__ROOMIE_DBUS_DEST__"));
+        assert!(render_kwin_fullscreen_script("").is_none());
+        assert!(render_kwin_fullscreen_script("org.kde.KWin").is_none());
+        assert!(render_kwin_fullscreen_script(":1.42\"; alert(1); //").is_none());
+    }
+
+    #[test]
+    fn parse_hyprland_fullscreen_handles_bool_int_and_roomie() {
+        assert!(!parse_hyprland_fullscreen("{}"));
+        assert!(!parse_hyprland_fullscreen("not json"));
+        assert!(parse_hyprland_fullscreen(
+            r#"{"class":"mpv","fullscreen":true}"#
+        ));
+        assert!(parse_hyprland_fullscreen(
+            r#"{"class":"steam_app_123","fullscreen":2}"#
+        ));
+        assert!(parse_hyprland_fullscreen(
+            r#"{"class":"firefox","fullscreen":0,"fullscreenClient":1}"#
+        ));
+        assert!(!parse_hyprland_fullscreen(
+            r#"{"class":"firefox","fullscreen":0,"fullscreenClient":0}"#
+        ));
+        assert!(!parse_hyprland_fullscreen(
+            r#"{"class":"roomie","fullscreen":1}"#
+        ));
+        assert!(!parse_hyprland_fullscreen(
+            r#"{"initialClass":"app.roomie.desktop","fullscreen":true}"#
+        ));
+    }
+
+    #[test]
+    fn parse_sway_tree_fullscreen_finds_nested_focused_node() {
+        let fs_tree = r#"{
+            "nodes": [{
+                "focused": false,
+                "nodes": [],
+                "floating_nodes": [{
+                    "focused": true,
+                    "app_id": "mpv",
+                    "fullscreen_mode": 1,
+                    "nodes": [],
+                    "floating_nodes": []
+                }]
+            }]
+        }"#;
+        assert!(parse_sway_tree_fullscreen(fs_tree));
+
+        let non_fs_tree = r#"{
+            "nodes": [{
+                "focused": true,
+                "app_id": "firefox",
+                "fullscreen_mode": 0
+            }]
+        }"#;
+        assert!(!parse_sway_tree_fullscreen(non_fs_tree));
+
+        let roomie_fs_tree = r#"{
+            "nodes": [{
+                "focused": true,
+                "window_properties": { "class": "roomie" },
+                "fullscreen_mode": 1
+            }]
+        }"#;
+        assert!(!parse_sway_tree_fullscreen(roomie_fs_tree));
+    }
+
+    #[test]
+    fn parse_xprop_outputs_extracts_id_and_fullscreen_state() {
+        assert_eq!(
+            parse_xprop_active_window_id("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x2a00004"),
+            Some("0x2a00004".to_string())
+        );
+        assert_eq!(
+            parse_xprop_active_window_id("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x0"),
+            None
+        );
+        assert!(parse_xprop_window_fullscreen(
+            "WM_CLASS(STRING) = \"mpv\", \"mpv\"\n_NET_WM_STATE(ATOM) = _NET_WM_STATE_FULLSCREEN"
+        ));
+        assert!(!parse_xprop_window_fullscreen(
+            "WM_CLASS(STRING) = \"firefox\", \"firefox\"\n_NET_WM_STATE(ATOM) = _NET_WM_STATE_MAXIMIZED_VERT"
+        ));
+        assert!(!parse_xprop_window_fullscreen(
+            "WM_CLASS(STRING) = \"roomie\", \"roomie\"\n_NET_WM_STATE(ATOM) = _NET_WM_STATE_FULLSCREEN"
+        ));
+    }
+}
+

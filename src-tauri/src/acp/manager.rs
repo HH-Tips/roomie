@@ -1,0 +1,966 @@
+//! Multiplexer sessioni e supervisione lazy degli adapter ACP v1.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::acp::adapters::{build_default_registry, resolve_binary, AdapterContext, HarnessAdapter};
+use crate::acp::client::{
+    normalize_available_commands, normalize_config_options, AcpSubprocessClient, EventSink,
+    PermissionProfileProvider,
+};
+use crate::acp::screen_mcp::ScreenCaptureBridge;
+use crate::acp::skills_mcp::SkillsMcpBridge;
+use crate::acp::types::{
+    AcpStreamEvent, AdapterConnectionState, ContentBlock, CreateSessionResponse,
+    CustomAdapterConfig, HarnessDescriptor, McpServerConfig, PermissionDecision, SessionInfo,
+};
+use crate::context::validate_absolute_cwd;
+use crate::drawer::PermissionProfile;
+use crate::error::{AppError, AppResult};
+use crate::providers::verify_opencode_bootstrap_ids;
+
+/// Istruzioni compatte sulla formattazione supportata dalla chat di `roomie`,
+/// inviate una sola volta come primo blocco nelle nuove sessioni ACP.
+const ROOMIE_FORMATTING_HINT: &str = "\
+[roomie UI formatting]\n\
+This chat renders Markdown, GitHub alert callouts (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`), and safe colored inline text.\n\
+Use colored text sparingly to highlight statuses, warnings, or key values:\n\
+- Semantic theme-aware colors: `<span data-color=\"blue|green|amber|red|purple|cyan|pink|muted\">text</span>`\n\
+- Soft background highlight: `<span data-bg=\"blue|green|amber|red|purple|cyan|pink|muted\">text</span>` (combinable with `data-color`)\n\
+- Custom hex color (e.g. `<span style=\"color:#22c55e\">text</span>` or `<span style=\"background-color:#334155;color:#f8fafc\">text</span>`) is also accepted.\n\
+Keep normal prose uncolored and ensure high readability in both light and dark themes.\n\
+Optional mascot emotion tags (hidden from rendered chat, drive the resident Bit mascot only for the active chat):\n\
+You may occasionally include a standalone emotion token separated by whitespace or punctuation (never inside code blocks). You must use EXCLUSIVELY one of the 6 supported tags listed below (complete list): `:happy:`, `:sad:`, `:cry:`, `:surprised:`, `:confused:`, `:love:`. Do NOT invent or use any other `:shortcode:` tag (such as `:smile:`, `:wink:`, `:thinking:`, etc.) because unrecognized tags are not hidden and will be rendered verbatim in the chat. Use them sparingly when tone genuinely fits, and do NOT spam multiple emotion tags in the same message (especially short ones — at most one per reply) to avoid constantly interrupting the mascot animations.\n\
+\n\
+[roomie screen context]\n\
+You have access to the `capture_screen` tool (MCP server `roomie-screen`), which captures the user's screen excluding the roomie window.\n\
+When the user's request is vague, refers to something on screen (e.g. \"this\", \"here\", \"this error\"), or lacks essential context, call `capture_screen` instead of guessing.\n\
+If the tool returns that screen capture is disabled for this chat (opt-in), briefly ask the user to enable the monitor icon toggle in the composer bar.";
+
+#[derive(Debug, Clone, Default)]
+struct SessionProtocolMeta {
+    uses_legacy_models: bool,
+    uses_legacy_modes: bool,
+    formatting_hint_sent: bool,
+}
+
+struct RunningSessionGuard {
+    session_id: String,
+    running: Arc<Mutex<HashSet<String>>>,
+}
+
+impl Drop for RunningSessionGuard {
+    fn drop(&mut self) {
+        if let Ok(mut set) = self.running.lock() {
+            set.remove(&self.session_id);
+        }
+    }
+}
+
+pub struct AcpManager {
+    clients: Mutex<BTreeMap<String, Arc<AcpSubprocessClient>>>,
+    spawn_locks: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
+    pending_invalidation: Mutex<HashSet<String>>,
+    sessions: Mutex<BTreeMap<String, SessionInfo>>,
+    session_meta: Mutex<BTreeMap<String, SessionProtocolMeta>>,
+    session_to_chat: Mutex<BTreeMap<String, String>>,
+    running_sessions: Arc<Mutex<HashSet<String>>>,
+    custom_adapters: Mutex<Vec<CustomAdapterConfig>>,
+    user_mcp_servers: Mutex<Vec<McpServerConfig>>,
+    event_sink: Mutex<EventSink>,
+    permission_profile_provider: Mutex<PermissionProfileProvider>,
+    screen_bridge: Mutex<Option<Arc<ScreenCaptureBridge>>>,
+    skills_bridge: Mutex<Option<Arc<SkillsMcpBridge>>>,
+}
+
+impl Default for AcpManager {
+    fn default() -> Self {
+        Self::with_custom_adapters(Vec::new())
+    }
+}
+
+impl AcpManager {
+    pub fn with_custom_adapters(custom_adapters: Vec<CustomAdapterConfig>) -> Self {
+        Self {
+            clients: Mutex::new(BTreeMap::new()),
+            spawn_locks: Mutex::new(BTreeMap::new()),
+            pending_invalidation: Mutex::new(HashSet::new()),
+            sessions: Mutex::new(BTreeMap::new()),
+            session_meta: Mutex::new(BTreeMap::new()),
+            session_to_chat: Mutex::new(BTreeMap::new()),
+            running_sessions: Arc::new(Mutex::new(HashSet::new())),
+            custom_adapters: Mutex::new(custom_adapters),
+            user_mcp_servers: Mutex::new(Vec::new()),
+            event_sink: Mutex::new(Arc::new(|_| {})),
+            permission_profile_provider: Mutex::new(Arc::new(|| PermissionProfile::Ask)),
+            screen_bridge: Mutex::new(None),
+            skills_bridge: Mutex::new(None),
+        }
+    }
+
+    pub fn set_screen_bridge(&self, bridge: Arc<ScreenCaptureBridge>) {
+        if let Ok(mut guard) = self.screen_bridge.lock() {
+            *guard = Some(bridge);
+        }
+    }
+
+    pub fn set_skills_bridge(&self, bridge: Arc<SkillsMcpBridge>) {
+        if let Ok(mut guard) = self.skills_bridge.lock() {
+            *guard = Some(bridge);
+        }
+    }
+
+    pub fn opencode_skills_mcp_config(&self) -> Option<(String, String)> {
+        let guard = self.skills_bridge.lock().ok()?;
+        let bridge = guard.as_ref()?;
+        Some((bridge.mcp_http_url(), bridge.token().to_string()))
+    }
+
+    pub fn set_chat_screen_capture(&self, chat_id: &str, enabled: bool) {
+        if let Ok(guard) = self.screen_bridge.lock() {
+            if let Some(bridge) = guard.as_ref() {
+                bridge.set_chat_enabled(chat_id, enabled);
+                bridge.set_active_chat(chat_id);
+            }
+        }
+    }
+
+    pub fn set_user_mcp_servers(&self, servers: Vec<McpServerConfig>) {
+        if let Ok(mut guard) = self.user_mcp_servers.lock() {
+            *guard = servers;
+        }
+    }
+
+    pub fn opencode_mcp_config(&self) -> Option<(String, String)> {
+        let guard = self.screen_bridge.lock().ok()?;
+        let bridge = guard.as_ref()?;
+        Some((bridge.mcp_http_url(), bridge.token().to_string()))
+    }
+
+    fn active_mcp_servers(&self, chat_id: &str, prefer_http: bool) -> Vec<serde_json::Value> {
+        let mut servers = Vec::new();
+        if let Ok(guard) = self.screen_bridge.lock() {
+            if let Some(entry) = guard
+                .as_ref()
+                .and_then(|bridge| bridge.mcp_server_entry(chat_id, prefer_http))
+            {
+                servers.push(entry);
+            }
+        }
+        if let Ok(guard) = self.skills_bridge.lock() {
+            if let Some(entry) = guard
+                .as_ref()
+                .and_then(|bridge| bridge.mcp_server_entry(prefer_http))
+            {
+                servers.push(entry);
+            }
+        }
+        if let Ok(guard) = self.user_mcp_servers.lock() {
+            for cfg in guard.iter() {
+                if let Some(entry) = cfg.to_acp_entry(prefer_http) {
+                    servers.push(entry);
+                }
+            }
+        }
+        servers
+    }
+
+    pub fn set_event_sink(&self, sink: EventSink) {
+        if let Ok(mut guard) = self.event_sink.lock() {
+            *guard = sink;
+        }
+    }
+
+    pub fn set_permission_profile_provider(&self, provider: PermissionProfileProvider) {
+        if let Ok(mut guard) = self.permission_profile_provider.lock() {
+            *guard = provider;
+        }
+    }
+
+    fn current_hooks(&self) -> (EventSink, PermissionProfileProvider) {
+        let sink = self
+            .event_sink
+            .lock()
+            .map(|g| Arc::clone(&g))
+            .unwrap_or_else(|_| Arc::new(|_| {}));
+        let perm = self
+            .permission_profile_provider
+            .lock()
+            .map(|g| Arc::clone(&g))
+            .unwrap_or_else(|_| Arc::new(|| PermissionProfile::Ask));
+        (sink, perm)
+    }
+
+    pub fn list_harnesses(&self) -> AppResult<Vec<HarnessDescriptor>> {
+        let custom = self
+            .custom_adapters
+            .lock()
+            .map_err(|_| AppError::State("mutex custom_adapters corrotto".into()))?
+            .clone();
+        let clients = self
+            .clients
+            .lock()
+            .map_err(|_| AppError::State("mutex clients ACP corrotto".into()))?;
+
+        let descriptors = build_default_registry(&custom)
+            .into_iter()
+            .map(|adapter| {
+                let mut desc = adapter.descriptor();
+                let resolved = resolve_binary(&desc.command);
+                desc.available = resolved.is_some();
+                desc.resolved_binary = resolved.map(|p| p.to_string_lossy().into_owned());
+
+                if let Some(client) = clients.get(adapter.id()) {
+                    if let Ok(state) = client.state.lock() {
+                        desc.state = *state;
+                    }
+                    if let Ok(caps) = client.capabilities.lock() {
+                        if caps.protocol_version > 0 {
+                            desc.capabilities = caps.clone();
+                        }
+                    }
+                }
+                desc
+            })
+            .collect();
+        Ok(descriptors)
+    }
+
+    pub fn find_adapter(&self, harness_id: &str) -> AppResult<Box<dyn HarnessAdapter>> {
+        let custom = self
+            .custom_adapters
+            .lock()
+            .map_err(|_| AppError::State("mutex custom_adapters corrotto".into()))?
+            .clone();
+        build_default_registry(&custom)
+            .into_iter()
+            .find(|a| a.id() == harness_id)
+            .ok_or_else(|| AppError::NotFound(format!("harness ACP sconosciuto: {harness_id}")))
+    }
+
+    pub fn list_sessions(&self) -> AppResult<Vec<SessionInfo>> {
+        let sessions = self
+            .sessions
+            .lock()
+            .map_err(|_| AppError::State("mutex sessions ACP corrotto".into()))?;
+        Ok(sessions.values().cloned().collect())
+    }
+
+    pub fn get_session(&self, session_id: &str) -> AppResult<SessionInfo> {
+        let sessions = self
+            .sessions
+            .lock()
+            .map_err(|_| AppError::State("mutex sessions ACP corrotto".into()))?;
+        sessions
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| AppError::NotFound(format!("sessione non trovata: {session_id}")))
+    }
+
+    pub fn close_session(&self, session_id: &str) -> AppResult<()> {
+        let harness_id = {
+            let mut sessions = self
+                .sessions
+                .lock()
+                .map_err(|_| AppError::State("mutex sessions ACP corrotto".into()))?;
+            sessions.remove(session_id).map(|s| s.harness_id)
+        };
+        if let Ok(mut meta) = self.session_meta.lock() {
+            meta.remove(session_id);
+        }
+        let orphaned_chat_id = if let Ok(mut map) = self.session_to_chat.lock() {
+            let removed = map.remove(session_id);
+            removed.filter(|cid| !map.values().any(|other| other == cid))
+        } else {
+            None
+        };
+        if let Some(chat_id) = orphaned_chat_id {
+            if let Ok(guard) = self.screen_bridge.lock() {
+                if let Some(bridge) = guard.as_ref() {
+                    bridge.revoke_chat_token(&chat_id);
+                }
+            }
+        }
+
+        if let Some(hid) = harness_id {
+            let client = self
+                .clients
+                .lock()
+                .map_err(|_| AppError::State("mutex clients ACP corrotto".into()))?
+                .get(&hid)
+                .cloned();
+            if let Some(c) = client {
+                if c.is_alive() {
+                    c.close_session(session_id)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn invalidate_adapter(&self, harness_id: &str) {
+        if let Ok(mut pending) = self.pending_invalidation.lock() {
+            pending.remove(harness_id);
+        }
+        let removed_sessions: Vec<String> = self
+            .sessions
+            .lock()
+            .ok()
+            .map(|mut map| {
+                let ids: Vec<String> = map
+                    .iter()
+                    .filter(|(_, s)| s.harness_id == harness_id)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for id in &ids {
+                    map.remove(id);
+                }
+                ids
+            })
+            .unwrap_or_default();
+        if !removed_sessions.is_empty() {
+            if let Ok(mut meta) = self.session_meta.lock() {
+                for id in &removed_sessions {
+                    meta.remove(id);
+                }
+            }
+            if let Ok(mut map) = self.session_to_chat.lock() {
+                for id in &removed_sessions {
+                    map.remove(id);
+                }
+            }
+        }
+        let removed = self
+            .clients
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(harness_id));
+        if let Some(client) = removed {
+            client.shutdown();
+        }
+    }
+
+    /// Invalida subito l'adapter se non ha prompt in corso; altrimenti rimanda lo shutdown
+    /// al completamento dell'ultimo turno attivo per evitare di uccidere una risposta in streaming.
+    pub fn invalidate_adapter_when_idle(&self, harness_id: &str) {
+        if self.has_running_session_for(harness_id) {
+            if let Ok(mut pending) = self.pending_invalidation.lock() {
+                pending.insert(harness_id.to_string());
+            }
+            return;
+        }
+        self.invalidate_adapter(harness_id);
+    }
+
+    fn has_running_session_for(&self, harness_id: &str) -> bool {
+        let running_ids: Vec<String> = self
+            .running_sessions
+            .lock()
+            .map(|set| set.iter().cloned().collect())
+            .unwrap_or_default();
+        if running_ids.is_empty() {
+            return false;
+        }
+        self.sessions
+            .lock()
+            .map(|sessions| {
+                running_ids.iter().any(|sid| {
+                    sessions
+                        .get(sid)
+                        .is_some_and(|info| info.harness_id == harness_id)
+                })
+            })
+            .unwrap_or(false)
+    }
+
+    fn harness_spawn_lock(&self, harness_id: &str) -> AppResult<Arc<Mutex<()>>> {
+        let mut locks = self
+            .spawn_locks
+            .lock()
+            .map_err(|_| AppError::State("mutex spawn_locks corrotto".into()))?;
+        Ok(Arc::clone(
+            locks
+                .entry(harness_id.to_string())
+                .or_insert_with(|| Arc::new(Mutex::new(()))),
+        ))
+    }
+
+    fn ensure_client(
+        &self,
+        harness_id: &str,
+        ctx: &AdapterContext,
+        cwd: &Path,
+    ) -> AppResult<Arc<AcpSubprocessClient>> {
+        if let Some(existing) = self
+            .clients
+            .lock()
+            .map_err(|_| AppError::State("mutex clients ACP corrotto".into()))?
+            .get(harness_id)
+            .cloned()
+        {
+            if existing.is_alive() {
+                return Ok(existing);
+            }
+        }
+
+        let harness_lock = self.harness_spawn_lock(harness_id)?;
+        let _spawn_guard = harness_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex spawn_lock harness corrotto".into()))?;
+
+        // Ricontrolla dopo aver acquisito il lock di spawn.
+        if let Some(existing) = self
+            .clients
+            .lock()
+            .map_err(|_| AppError::State("mutex clients ACP corrotto".into()))?
+            .get(harness_id)
+            .cloned()
+        {
+            if existing.is_alive() {
+                return Ok(existing);
+            }
+        }
+
+        let adapter = self.find_adapter(harness_id)?;
+        let spec = adapter.spawn_spec(ctx, cwd)?;
+        let (sink, perm_provider) = self.current_hooks();
+        let client = Arc::new(AcpSubprocessClient::with_hooks(
+            harness_id,
+            sink,
+            perm_provider,
+        ));
+        client.spawn_and_initialize(&spec)?;
+
+        let old = self
+            .clients
+            .lock()
+            .map_err(|_| AppError::State("mutex clients ACP corrotto".into()))?
+            .insert(harness_id.to_string(), Arc::clone(&client));
+        if let Some(prev) = old {
+            prev.shutdown();
+        }
+
+        Ok(client)
+    }
+
+    pub fn initialize_harness(
+        &self,
+        harness_id: &str,
+        ctx: &AdapterContext,
+        cwd: &Path,
+    ) -> AppResult<HarnessDescriptor> {
+        let valid_cwd = validate_absolute_cwd(cwd)?;
+        let client = self.ensure_client(harness_id, ctx, &valid_cwd)?;
+        let adapter = self.find_adapter(harness_id)?;
+        let mut desc = adapter.descriptor();
+        let resolved = resolve_binary(&desc.command);
+        desc.available = resolved.is_some();
+        desc.resolved_binary = resolved.map(|p| p.to_string_lossy().into_owned());
+        desc.state = client
+            .state
+            .lock()
+            .map(|s| *s)
+            .unwrap_or(AdapterConnectionState::Connected);
+        if let Ok(caps) = client.capabilities.lock() {
+            if caps.protocol_version > 0 {
+                desc.capabilities = caps.clone();
+            }
+        }
+        Ok(desc)
+    }
+
+    pub fn restart_adapter(
+        &self,
+        harness_id: &str,
+        ctx: &AdapterContext,
+        cwd: &Path,
+    ) -> AppResult<HarnessDescriptor> {
+        self.invalidate_adapter(harness_id);
+        self.initialize_harness(harness_id, ctx, cwd)
+    }
+
+    pub fn shutdown_all(&self) {
+        let active_sessions: Vec<(String, String)> = self
+            .sessions
+            .lock()
+            .map(|map| {
+                map.values()
+                    .map(|s| (s.session_id.clone(), s.harness_id.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let live_clients: BTreeMap<String, Arc<AcpSubprocessClient>> = self
+            .clients
+            .lock()
+            .map(|mut map| std::mem::take(&mut *map))
+            .unwrap_or_default();
+
+        for (sid, hid) in active_sessions {
+            if let Some(client) = live_clients.get(&hid) {
+                if client.is_alive() {
+                    let _ = client.close_session(&sid);
+                }
+            }
+        }
+        for client in live_clients.values() {
+            client.shutdown();
+        }
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.clear();
+        }
+        if let Ok(mut meta) = self.session_meta.lock() {
+            meta.clear();
+        }
+        if let Ok(mut map) = self.session_to_chat.lock() {
+            map.clear();
+        }
+        if let Ok(mut pending) = self.pending_invalidation.lock() {
+            pending.clear();
+        }
+    }
+
+    /// Garantisce che l'adapter sia avviato e inizializzato (spawn lazy) e crea una sessione ACP.
+    pub fn create_session(
+        &self,
+        harness_id: &str,
+        ctx: &AdapterContext,
+        cwd: &Path,
+        injected_provider_ids: &[String],
+        chat_id: Option<&str>,
+    ) -> AppResult<CreateSessionResponse> {
+        let valid_cwd = validate_absolute_cwd(cwd)?;
+        let client = self.ensure_client(harness_id, ctx, &valid_cwd)?;
+        let cwd_str = valid_cwd.to_string_lossy().into_owned();
+        let prefer_http = client
+            .capabilities
+            .lock()
+            .map(|c| c.supports_mcp_http)
+            .unwrap_or(false);
+        let mcp_servers = self.active_mcp_servers(chat_id.unwrap_or(""), prefer_http);
+        let created = client.new_session_with_mcp(&cwd_str, &mcp_servers)?;
+
+        let session_id = created
+            .get("sessionId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| {
+                AppError::Acp(format!(
+                    "risposta session/new priva di sessionId per '{harness_id}'"
+                ))
+            })?;
+
+        let (config_options, uses_legacy_models, uses_legacy_modes) =
+            normalize_config_options(&created);
+        let available_commands = normalize_available_commands(&created);
+        let capabilities = client
+            .capabilities
+            .lock()
+            .map(|c| c.clone())
+            .unwrap_or_default();
+
+        let now = now_epoch_secs();
+        let info = SessionInfo {
+            session_id: session_id.clone(),
+            harness_id: harness_id.to_string(),
+            title: "Nuova sessione".into(),
+            cwd: cwd_str.clone(),
+            created_at: now,
+            updated_at: now,
+            is_running: false,
+            disconnected: false,
+            unread: false,
+            config_options: config_options.clone(),
+            available_commands: available_commands.clone(),
+        };
+
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.insert(session_id.clone(), info);
+        }
+        if let Ok(mut meta) = self.session_meta.lock() {
+            meta.insert(
+                session_id.clone(),
+                SessionProtocolMeta {
+                    uses_legacy_models,
+                    uses_legacy_modes,
+                    formatting_hint_sent: false,
+                },
+            );
+        }
+        if let Some(cid) = chat_id.filter(|s| !s.trim().is_empty()) {
+            if let Ok(mut map) = self.session_to_chat.lock() {
+                map.insert(session_id.clone(), cid.to_string());
+            }
+        }
+
+        if !config_options.is_empty() {
+            let (sink, _) = self.current_hooks();
+            (sink)(AcpStreamEvent::ConfigOptionsUpdated {
+                session_id: session_id.clone(),
+                options: config_options.clone(),
+            });
+        }
+        if !available_commands.is_empty() {
+            let (sink, _) = self.current_hooks();
+            (sink)(AcpStreamEvent::AvailableCommandsUpdated {
+                session_id: session_id.clone(),
+                commands: available_commands.clone(),
+            });
+        }
+
+        let bootstrap_check = if harness_id == "opencode" && !injected_provider_ids.is_empty() {
+            Some(verify_opencode_bootstrap_ids(
+                injected_provider_ids,
+                &config_options,
+            ))
+        } else {
+            None
+        };
+
+        Ok(CreateSessionResponse {
+            session_id,
+            harness_id: harness_id.to_string(),
+            cwd: cwd_str,
+            config_options,
+            available_commands,
+            capabilities,
+            bootstrap_check,
+        })
+    }
+
+    /// Riaggancia una sessione ACP esistente rispettando le capability negoziate:
+    /// prova prima `session/resume`, poi `session/load` (con replay storico soppresso).
+    pub fn resume_session(
+        &self,
+        harness_id: &str,
+        session_id: &str,
+        ctx: &AdapterContext,
+        cwd: &Path,
+        injected_provider_ids: &[String],
+        chat_id: Option<&str>,
+    ) -> AppResult<CreateSessionResponse> {
+        let valid_cwd = validate_absolute_cwd(cwd)?;
+        let client = self.ensure_client(harness_id, ctx, &valid_cwd)?;
+        let cwd_str = valid_cwd.to_string_lossy().into_owned();
+        let capabilities = client
+            .capabilities
+            .lock()
+            .map(|c| c.clone())
+            .unwrap_or_default();
+        let mcp_servers =
+            self.active_mcp_servers(chat_id.unwrap_or(""), capabilities.supports_mcp_http);
+
+        let resumed = if capabilities.session.resume {
+            match client.resume_session_with_mcp(session_id, &cwd_str, &mcp_servers) {
+                Ok(val) => val,
+                Err(resume_err) => {
+                    if capabilities.session.load_session {
+                        client.load_session_with_mcp(session_id, &cwd_str, &mcp_servers)?
+                    } else {
+                        return Err(resume_err);
+                    }
+                }
+            }
+        } else if capabilities.session.load_session {
+            client.load_session_with_mcp(session_id, &cwd_str, &mcp_servers)?
+        } else {
+            return Err(AppError::Acp(format!(
+                "l'harness '{harness_id}' non annuncia né session/resume né session/load"
+            )));
+        };
+
+        let effective_session_id = resumed
+            .get("sessionId")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(session_id)
+            .to_string();
+
+        let (config_options, uses_legacy_models, uses_legacy_modes) =
+            normalize_config_options(&resumed);
+        let available_commands = normalize_available_commands(&resumed);
+
+        let now = now_epoch_secs();
+        let info = SessionInfo {
+            session_id: effective_session_id.clone(),
+            harness_id: harness_id.to_string(),
+            title: "Sessione ripristinata".into(),
+            cwd: cwd_str.clone(),
+            created_at: now,
+            updated_at: now,
+            is_running: false,
+            disconnected: false,
+            unread: false,
+            config_options: config_options.clone(),
+            available_commands: available_commands.clone(),
+        };
+
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.insert(effective_session_id.clone(), info);
+        }
+        if let Ok(mut meta) = self.session_meta.lock() {
+            meta.insert(
+                effective_session_id.clone(),
+                SessionProtocolMeta {
+                    uses_legacy_models,
+                    uses_legacy_modes,
+                    // La sessione esisteva già: non reinviare l'hint iniziale di formattazione.
+                    formatting_hint_sent: true,
+                },
+            );
+        }
+        if let Some(cid) = chat_id.filter(|s| !s.trim().is_empty()) {
+            if let Ok(mut map) = self.session_to_chat.lock() {
+                map.insert(effective_session_id.clone(), cid.to_string());
+            }
+        }
+
+        if !config_options.is_empty() {
+            let (sink, _) = self.current_hooks();
+            (sink)(AcpStreamEvent::ConfigOptionsUpdated {
+                session_id: effective_session_id.clone(),
+                options: config_options.clone(),
+            });
+        }
+        if !available_commands.is_empty() {
+            let (sink, _) = self.current_hooks();
+            (sink)(AcpStreamEvent::AvailableCommandsUpdated {
+                session_id: effective_session_id.clone(),
+                commands: available_commands.clone(),
+            });
+        }
+
+        let bootstrap_check = if harness_id == "opencode" && !injected_provider_ids.is_empty() {
+            Some(verify_opencode_bootstrap_ids(
+                injected_provider_ids,
+                &config_options,
+            ))
+        } else {
+            None
+        };
+
+        Ok(CreateSessionResponse {
+            session_id: effective_session_id,
+            harness_id: harness_id.to_string(),
+            cwd: cwd_str,
+            config_options,
+            available_commands,
+            capabilities,
+            bootstrap_check,
+        })
+    }
+
+    /// Invia un prompt su una sessione attiva (massimo 1 prompt attivo per `sessionId`).
+    pub fn send_prompt_blocks(
+        &self,
+        harness_id: &str,
+        session_id: &str,
+        blocks: Vec<ContentBlock>,
+    ) -> AppResult<(String, String)> {
+        {
+            let mut running = self
+                .running_sessions
+                .lock()
+                .map_err(|_| AppError::State("mutex running_sessions corrotto".into()))?;
+            if running.contains(session_id) {
+                return Err(AppError::Acp(format!(
+                    "un prompt è già in esecuzione sulla sessione '{session_id}'"
+                )));
+            }
+            running.insert(session_id.to_string());
+        }
+        let _guard = RunningSessionGuard {
+            session_id: session_id.to_string(),
+            running: Arc::clone(&self.running_sessions),
+        };
+
+        let client = self
+            .clients
+            .lock()
+            .map_err(|_| AppError::State("mutex clients ACP corrotto".into()))?
+            .get(harness_id)
+            .cloned()
+            .ok_or_else(|| AppError::Acp(format!("adapter '{harness_id}' non avviato")))?;
+
+        let active_chat = self
+            .session_to_chat
+            .lock()
+            .ok()
+            .and_then(|map| map.get(session_id).cloned());
+        if let Some(cid) = active_chat {
+            if let Ok(guard) = self.screen_bridge.lock() {
+                if let Some(bridge) = guard.as_ref() {
+                    bridge.set_active_chat(&cid);
+                }
+            }
+        }
+
+        if let Ok(mut sessions) = self.sessions.lock() {
+            if let Some(s) = sessions.get_mut(session_id) {
+                s.is_running = true;
+                s.updated_at = now_epoch_secs();
+            }
+        }
+
+        let mut blocks = blocks;
+        let injected_formatting_hint = if !blocks.is_empty() {
+            if let Ok(mut meta) = self.session_meta.lock() {
+                if let Some(m) = meta.get_mut(session_id) {
+                    if !m.formatting_hint_sent {
+                        m.formatting_hint_sent = true;
+                        let mut hint = ROOMIE_FORMATTING_HINT.to_string();
+                        if let Ok(guard) = self.skills_bridge.lock() {
+                            if let Some(bridge) = guard.as_ref() {
+                                let skills = bridge.enabled_skills();
+                                if !skills.is_empty() {
+                                    hint.push_str(
+                                        "\n\n[roomie skills]\n\
+                                        You have access to the `roomie-skills` MCP server (`list_skills`, `read_skill`, `create_skill`, `update_skill`, `delete_skill`, `list_mcp_servers`, `save_mcp_server`, `set_mcp_server_enabled`, `delete_mcp_server`, `list_mascots`, `get_mascot`, `create_mascot`, `update_mascot`, `set_active_mascot`, `delete_mascot`).\n\
+                                        Built-in skills (`source: \"builtin\"`), built-in MCP servers (`roomie-screen`, `roomie-skills`), and the default mascot (`id: \"default\"`) are read-only and cannot be modified or deleted.\n\
+                                        Available skills (call `read_skill` with the skill name when relevant):\n",
+                                    );
+                                    for s in skills {
+                                        if s.description.trim().is_empty() {
+                                            hint.push_str(&format!("- `{}`\n", s.name));
+                                        } else {
+                                            hint.push_str(&format!(
+                                                "- `{}`: {}\n",
+                                                s.name, s.description
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        blocks.insert(0, ContentBlock::Text { text: hint });
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        let result = client.send_prompt_blocks(session_id, blocks);
+
+        if result.is_err() && injected_formatting_hint {
+            if let Ok(mut meta) = self.session_meta.lock() {
+                if let Some(m) = meta.get_mut(session_id) {
+                    m.formatting_hint_sent = false;
+                }
+            }
+        }
+
+        if let Ok(mut sessions) = self.sessions.lock() {
+            if let Some(s) = sessions.get_mut(session_id) {
+                s.is_running = false;
+                s.updated_at = now_epoch_secs();
+                if result.is_err() && !client.is_alive() {
+                    s.disconnected = true;
+                }
+            }
+        }
+
+        drop(_guard);
+        let should_invalidate = {
+            let pending = self
+                .pending_invalidation
+                .lock()
+                .map(|p| p.contains(harness_id))
+                .unwrap_or(false);
+            pending && !self.has_running_session_for(harness_id)
+        };
+        if should_invalidate {
+            self.invalidate_adapter(harness_id);
+        }
+
+        result
+    }
+
+    /// Helper testuale per test o chiamanti semplici.
+    pub fn send_prompt(
+        &self,
+        harness_id: &str,
+        session_id: &str,
+        text: &str,
+    ) -> AppResult<(String, String)> {
+        self.send_prompt_blocks(
+            harness_id,
+            session_id,
+            vec![ContentBlock::Text {
+                text: text.to_string(),
+            }],
+        )
+    }
+
+    pub fn set_config_option(
+        &self,
+        harness_id: &str,
+        session_id: &str,
+        config_id: &str,
+        value: &str,
+    ) -> AppResult<serde_json::Value> {
+        let client = self
+            .clients
+            .lock()
+            .map_err(|_| AppError::State("mutex clients ACP corrotto".into()))?
+            .get(harness_id)
+            .cloned()
+            .ok_or_else(|| AppError::Acp(format!("adapter '{harness_id}' non avviato")))?;
+
+        let meta = self
+            .session_meta
+            .lock()
+            .ok()
+            .and_then(|m| m.get(session_id).cloned())
+            .unwrap_or_default();
+
+        client.set_config_option_smart(
+            session_id,
+            config_id,
+            value,
+            meta.uses_legacy_models,
+            meta.uses_legacy_modes,
+        )
+    }
+
+    pub fn cancel_prompt(&self, harness_id: &str, session_id: &str) -> AppResult<()> {
+        let client = self
+            .clients
+            .lock()
+            .map_err(|_| AppError::State("mutex clients ACP corrotto".into()))?
+            .get(harness_id)
+            .cloned()
+            .ok_or_else(|| AppError::Acp(format!("adapter '{harness_id}' non avviato")))?;
+        client.cancel_prompt(session_id)
+    }
+
+    pub fn resolve_permission(
+        &self,
+        harness_id: &str,
+        request_id: &str,
+        decision: PermissionDecision,
+    ) -> AppResult<()> {
+        let client = self
+            .clients
+            .lock()
+            .map_err(|_| AppError::State("mutex clients ACP corrotto".into()))?
+            .get(harness_id)
+            .cloned()
+            .ok_or_else(|| AppError::Acp(format!("adapter '{harness_id}' non avviato")))?;
+        client.resolve_permission(request_id, decision)
+    }
+}
+
+fn now_epoch_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}

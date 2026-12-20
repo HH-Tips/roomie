@@ -1,0 +1,286 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use serde::Serialize;
+use serde_json::Value;
+use tauri::State;
+
+use crate::acp::adapters::AdapterContext;
+use crate::acp::screen_mcp::ENV_SCREEN_MCP_TOKEN;
+use crate::acp::skills_mcp::{BUILTIN_SKILLS_MCP_ID, ENV_SKILLS_MCP_TOKEN};
+use crate::acp::{
+    AcpManager, ContentBlock, CreateSessionResponse, HarnessDescriptor, PermissionDecision,
+    SessionInfo,
+};
+use crate::drawer::AppState;
+use crate::error::{AppError, AppResult};
+use crate::platform::current_keyring;
+use crate::providers::build_opencode_injection;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpPromptResponse {
+    pub text: String,
+    pub stop_reason: String,
+}
+
+fn build_adapter_context(
+    state: &AppState,
+    acp: &AcpManager,
+    harness_id: &str,
+) -> AppResult<(AdapterContext, Vec<String>)> {
+    let opencode_db_path = state.opencode_db_path_string();
+    if harness_id == "opencode" {
+        let custom_providers = state.list_custom_providers()?;
+        let (mut opencode_config_content, mut ephemeral_secret_env) =
+            build_opencode_injection(&custom_providers, current_keyring().as_ref())?;
+
+        let injected_provider_ids: Vec<String> = custom_providers
+            .iter()
+            .filter(|p| p.models.iter().any(|m| m.enabled))
+            .map(|p| p.id.clone())
+            .collect();
+
+        // Inietta `websearch` (TinyFish) e il server MCP HTTP locale `roomie-screen` in
+        // OPENCODE_CONFIG_CONTENT (senza modificare `~/.config/opencode/` e usando
+        // `{env:ROOMIE_SCREEN_MCP_TOKEN}` per non mettere token in chiaro nel JSON).
+        let mut root = opencode_config_content
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .unwrap_or_else(|| {
+                serde_json::json!({
+                    "$schema": "https://opencode.ai/config.json"
+                })
+            });
+        if let Some(obj) = root.as_object_mut() {
+            obj.insert(
+                "websearch".into(),
+                serde_json::json!({ "provider": "tinyfish" }),
+            );
+            if let Some((mcp_url, mcp_token)) = acp.opencode_mcp_config() {
+                let mcp_entry = obj
+                    .entry("mcp")
+                    .or_insert_with(|| serde_json::json!({}));
+                if let Some(mcp_map) = mcp_entry.as_object_mut() {
+                    mcp_map.insert(
+                        "roomie-screen".into(),
+                        serde_json::json!({
+                            "type": "remote",
+                            "url": mcp_url,
+                            "enabled": true,
+                            "headers": {
+                                "Authorization": format!("Bearer {{env:{ENV_SCREEN_MCP_TOKEN}}}")
+                            }
+                        }),
+                    );
+                }
+                ephemeral_secret_env.insert(ENV_SCREEN_MCP_TOKEN.into(), mcp_token);
+            }
+            if let Some((skills_url, skills_token)) = acp.opencode_skills_mcp_config() {
+                let mcp_entry = obj
+                    .entry("mcp")
+                    .or_insert_with(|| serde_json::json!({}));
+                if let Some(mcp_map) = mcp_entry.as_object_mut() {
+                    mcp_map.insert(
+                        BUILTIN_SKILLS_MCP_ID.into(),
+                        serde_json::json!({
+                            "type": "remote",
+                            "url": skills_url,
+                            "enabled": true,
+                            "headers": {
+                                "Authorization": format!("Bearer {{env:{ENV_SKILLS_MCP_TOKEN}}}")
+                            }
+                        }),
+                    );
+                }
+                ephemeral_secret_env.insert(ENV_SKILLS_MCP_TOKEN.into(), skills_token);
+            }
+            if let Ok(user_mcps) = state.list_mcp_servers() {
+                let enabled_mcps: Vec<_> = user_mcps
+                    .into_iter()
+                    .filter_map(|m| m.to_opencode_entry().map(|e| (m.id, e)))
+                    .collect();
+                if !enabled_mcps.is_empty() {
+                    let mcp_entry = obj
+                        .entry("mcp")
+                        .or_insert_with(|| serde_json::json!({}));
+                    if let Some(mcp_map) = mcp_entry.as_object_mut() {
+                        for (id, entry) in enabled_mcps {
+                            if id.eq_ignore_ascii_case(crate::acp::types::BUILTIN_SCREEN_MCP_ID)
+                                || id.eq_ignore_ascii_case(BUILTIN_SKILLS_MCP_ID)
+                            {
+                                continue;
+                            }
+                            mcp_map.insert(id, entry);
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(serialized) = serde_json::to_string(&root) {
+            opencode_config_content = Some(serialized);
+        }
+
+        Ok((
+            AdapterContext {
+                opencode_db_path,
+                opencode_config_content,
+                ephemeral_secret_env,
+            },
+            injected_provider_ids,
+        ))
+    } else {
+        Ok((
+            AdapterContext {
+                opencode_db_path,
+                opencode_config_content: None,
+                ephemeral_secret_env: BTreeMap::new(),
+            },
+            Vec::new(),
+        ))
+    }
+}
+
+#[tauri::command]
+pub fn acp_list_harnesses(acp: State<'_, Arc<AcpManager>>) -> AppResult<Vec<HarnessDescriptor>> {
+    acp.list_harnesses()
+}
+
+#[tauri::command]
+pub fn acp_list_sessions(acp: State<'_, Arc<AcpManager>>) -> AppResult<Vec<SessionInfo>> {
+    acp.list_sessions()
+}
+
+#[tauri::command]
+pub fn acp_close_session(acp: State<'_, Arc<AcpManager>>, session_id: String) -> AppResult<()> {
+    acp.close_session(&session_id)
+}
+
+#[tauri::command]
+pub async fn acp_initialize_harness(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    harness_id: String,
+    cwd: String,
+) -> AppResult<HarnessDescriptor> {
+    let (ctx, _) = build_adapter_context(&state, &acp, &harness_id)?;
+    let acp_arc = Arc::clone(&acp);
+    tauri::async_runtime::spawn_blocking(move || {
+        acp_arc.initialize_harness(&harness_id, &ctx, Path::new(&cwd))
+    })
+    .await
+    .map_err(|e| AppError::Acp(format!("errore task initialize harness: {e}")))?
+}
+
+#[tauri::command]
+pub async fn acp_create_session(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    harness_id: String,
+    cwd: String,
+    chat_id: Option<String>,
+) -> AppResult<CreateSessionResponse> {
+    let (ctx, injected_provider_ids) = build_adapter_context(&state, &acp, &harness_id)?;
+    let acp_arc = Arc::clone(&acp);
+    tauri::async_runtime::spawn_blocking(move || {
+        acp_arc.create_session(
+            &harness_id,
+            &ctx,
+            Path::new(&cwd),
+            &injected_provider_ids,
+            chat_id.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| AppError::Acp(format!("errore task create session: {e}")))?
+}
+
+#[tauri::command]
+pub async fn acp_resume_session(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    harness_id: String,
+    session_id: String,
+    cwd: String,
+    chat_id: Option<String>,
+) -> AppResult<CreateSessionResponse> {
+    let (ctx, injected_provider_ids) = build_adapter_context(&state, &acp, &harness_id)?;
+    let acp_arc = Arc::clone(&acp);
+    tauri::async_runtime::spawn_blocking(move || {
+        acp_arc.resume_session(
+            &harness_id,
+            &session_id,
+            &ctx,
+            Path::new(&cwd),
+            &injected_provider_ids,
+            chat_id.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| AppError::Acp(format!("errore task resume session: {e}")))?
+}
+
+#[tauri::command]
+pub fn acp_set_chat_screen_capture(
+    acp: State<'_, Arc<AcpManager>>,
+    chat_id: String,
+    enabled: bool,
+) {
+    acp.set_chat_screen_capture(&chat_id, enabled);
+}
+
+#[tauri::command]
+pub async fn acp_send_prompt(
+    acp: State<'_, Arc<AcpManager>>,
+    harness_id: String,
+    session_id: String,
+    prompt: Vec<ContentBlock>,
+) -> AppResult<AcpPromptResponse> {
+    let acp_arc = Arc::clone(&acp);
+    let (response_text, stop_reason) = tauri::async_runtime::spawn_blocking(move || {
+        acp_arc.send_prompt_blocks(&harness_id, &session_id, prompt)
+    })
+    .await
+    .map_err(|e| AppError::Acp(format!("errore task send prompt: {e}")))??;
+
+    Ok(AcpPromptResponse {
+        text: response_text,
+        stop_reason,
+    })
+}
+
+#[tauri::command]
+pub async fn acp_set_config_option(
+    acp: State<'_, Arc<AcpManager>>,
+    harness_id: String,
+    session_id: String,
+    config_id: String,
+    value: String,
+) -> AppResult<Value> {
+    let acp_arc = Arc::clone(&acp);
+    tauri::async_runtime::spawn_blocking(move || {
+        acp_arc.set_config_option(&harness_id, &session_id, &config_id, &value)
+    })
+    .await
+    .map_err(|e| AppError::Acp(format!("errore task set config option: {e}")))?
+}
+
+#[tauri::command]
+pub fn acp_cancel_prompt(
+    acp: State<'_, Arc<AcpManager>>,
+    harness_id: String,
+    session_id: String,
+) -> AppResult<()> {
+    acp.cancel_prompt(&harness_id, &session_id)
+}
+
+#[tauri::command]
+pub fn acp_resolve_permission(
+    acp: State<'_, Arc<AcpManager>>,
+    harness_id: String,
+    request_id: String,
+    decision: PermissionDecision,
+) -> AppResult<()> {
+    acp.resolve_permission(&harness_id, &request_id, decision)
+}

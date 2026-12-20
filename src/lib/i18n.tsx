@@ -1,0 +1,1453 @@
+import { createContext, useContext, useMemo, type ReactNode } from "react";
+import type {
+  AdapterConnectionState,
+  DrawerActivityStatus,
+  Language,
+} from "@/types";
+import type { BitMascotEmotion, BitMascotState } from "@/components/BitMascot";
+
+export const DEFAULT_LANGUAGE: Language = "en";
+
+export const LANGUAGE_OPTIONS: Array<{ id: Language; label: string }> = [
+  { id: "en", label: "English" },
+  { id: "it", label: "Italiano" },
+];
+
+export const LOCALE_BY_LANGUAGE: Record<Language, string> = {
+  en: "en-US",
+  it: "it-IT",
+};
+
+export interface Translations {
+  common: {
+    cancel: string;
+    delete: string;
+    save: string;
+    close: string;
+    copy: string;
+    copied: string;
+    cut: string;
+    paste: string;
+    selectAll: string;
+    rename: string;
+    defaultBadge: string;
+    extraBadge: string;
+    agent: string;
+    you: string;
+    selectPlaceholder: string;
+  };
+  app: {
+    drawerAriaLabel: string;
+    mainNavAriaLabel: string;
+    tabChat: string;
+    tabSettings: string;
+    statusFullAutoActive: string;
+    statusReady: string;
+    permissionBadgeTitle: string;
+    pinTitle: string;
+    pinnedLabel: string;
+    autoCollapseLabel: string;
+    collapseAriaLabel: string;
+    harnessLabel: string;
+    binaryNotFoundInPath: string;
+    openIn: string;
+    openInTitle: string;
+    newChat: string;
+    openHistoryAriaLabel: string;
+    historyTitle: string;
+    tauriNotConnectedPrefix: string;
+    tauriNotConnectedSuffix: string;
+    binaryNotFoundPrefix: string;
+    binaryNotFoundSuffix: string;
+    emptyStatePromptPrefix: string;
+    scrollToBottomAriaLabel: string;
+    scrollToBottomTitle: string;
+    showOlderMessages: string;
+    slashCommandsAriaLabel: string;
+    pathSuggestionsAriaLabel: string;
+    attachmentsAriaLabel: string;
+    fileRefTitle: string;
+    removeAttachmentAriaLabel: string;
+    replyingBarAriaLabel: string;
+    replyingTo: string;
+    cancelReplyAriaLabel: string;
+    composerPlaceholder: string;
+    composerAriaLabel: string;
+    attachFileAriaLabel: string;
+    attachFileTitle: string;
+    screenCaptureDisableAriaLabel: string;
+    screenCaptureEnableAriaLabel: string;
+    screenCaptureActiveTitle: string;
+    screenCaptureEnableTitle: string;
+    screenCaptureEnabledNotice: string;
+    screenCaptureDisabledNotice: string;
+    loadingOptions: string;
+    selectModel: string;
+    stopGenerationAriaLabel: string;
+    stopGenerationTitle: string;
+    sendMessageAriaLabel: string;
+    sendMessageTitle: string;
+    dropFilesOverlay: string;
+    resizeLeftAriaLabel: string;
+    resizeRightAriaLabel: string;
+    resizeBottomAriaLabel: string;
+    newSessionTitle: string;
+    newSessionMeta: string;
+    messagesCountMeta: string;
+    turnCompletedFallback: string;
+    attachmentsSessionTitle: string;
+    loadingElaboration: string;
+    loadingStartingSession: string;
+    tauriNotConnectedError: string;
+    waitResponseBeforeSwitchHarness: string;
+    switchedHarnessNotice: string;
+    configureCwdFirstNotice: string;
+    setCwdForPathAttachmentNotice: string;
+    fileOutsideCwdNotice: string;
+    fileTooLargeInlineNotice: string;
+    imagePastedNotice: string;
+    opencodeRefreshFailedNotice: string;
+    handoffTerminalStartedNotice: string;
+    handoffIdeOpenedNotice: string;
+    contextMenu: {
+      replyQuote: string;
+      copySelection: string;
+      copyMessage: string;
+      pasteInPrompt: string;
+      selectAllInMessage: string;
+    };
+  };
+  collapsedHandle: {
+    status: Record<DrawerActivityStatus, string>;
+    openAriaLabel: string;
+    fullscreenSuppressedTitle: string;
+    hoverOrHotkeyTitle: string;
+    fullAutoTitle: string;
+  };
+  mascot: {
+    ariaLabel: string;
+    interactAriaLabel: string;
+    interactTitle: string;
+    status: Record<BitMascotState, string>;
+    emotion: Record<BitMascotEmotion, string>;
+  };
+  history: {
+    title: string;
+    closeAriaLabel: string;
+    searchPlaceholder: string;
+    searchAriaLabel: string;
+    groupToday: string;
+    groupYesterday: string;
+    newTitleAriaLabel: string;
+    titlePlaceholder: string;
+    saveTitleAriaLabel: string;
+    saveTitleHint: string;
+    cancelEditAriaLabel: string;
+    cancelEditHint: string;
+    renameAriaLabel: string;
+    deleteAriaLabel: string;
+    empty: string;
+    showMoreChats: string;
+  };
+  message: {
+    diffAriaLabel: string;
+    showMoreDiffLines: string;
+    showAllDiffLines: string;
+    showFullOutput: string;
+    toolStatusCompleted: string;
+    toolStatusFailed: string;
+    toolStatusInProgress: string;
+    toolStatusPending: string;
+    toolCallsSummary: string;
+    toolCallsRunningSuffix: string;
+    toolCallsErrorsSuffix: string;
+    reasoning: string;
+    jumpToQuotedTitle: string;
+    contextCompacted: string;
+    processingAriaLabel: string;
+    permissionRequestAriaLabel: string;
+    decisionApplied: string;
+    allowOnce: string;
+    allowAlways: string;
+    denyOnce: string;
+    denyAlways: string;
+    streamingSuffix: string;
+    copyCodeAriaLabel: string;
+    callout: {
+      note: string;
+      tip: string;
+      important: string;
+      warning: string;
+      caution: string;
+    };
+  };
+  handoff: {
+    title: string;
+    subtitleLivePrefix: string;
+    subtitleLiveSuffix: string;
+    subtitleNoSession: string;
+    closeAriaLabel: string;
+    harnessLabel: string;
+    acpSessionLabel: string;
+    sessionNotStarted: string;
+    copyResumeCommandAriaLabel: string;
+    openInIde: string;
+    closeAcpAndOpenTerminal: string;
+  };
+  skillDelete: {
+    titleAgent: string;
+    titleUser: string;
+    subtitlePrefix: string;
+    subtitleSuffix: string;
+    cancelAriaLabel: string;
+    nameLabel: string;
+    descriptionLabel: string;
+    noDescription: string;
+    deleting: string;
+  };
+  mascotDelete: {
+    titleAgent: string;
+    titleUser: string;
+    subtitle: string;
+    subtitleActiveFallback: string;
+    cancelAriaLabel: string;
+    nameLabel: string;
+    descriptionLabel: string;
+    noDescription: string;
+    deleting: string;
+  };
+  mcpDelete: {
+    titleAgent: string;
+    titleUser: string;
+    subtitle: string;
+    cancelAriaLabel: string;
+    idLabel: string;
+    targetLabel: string;
+    disabledBadge: string;
+    deleting: string;
+  };
+  mcpSave: {
+    titleAdd: string;
+    titleUpdate: string;
+    subtitle: string;
+    cancelAriaLabel: string;
+    stdioWarning: string;
+    idLabel: string;
+    commandLabel: string;
+    argsLabel: string;
+    envLabel: string;
+    urlLabel: string;
+    headersLabel: string;
+    confirmAdd: string;
+    confirmUpdate: string;
+    saving: string;
+  };
+  security: {
+    baseUrlSchemeError: string;
+    anthropicNoMessagesError: string;
+    anthropicMustEndV1Error: string;
+  };
+  settings: {
+    subnavAriaLabel: string;
+    sections: {
+      general: string;
+      harnesses: string;
+      providers: string;
+      mcp: string;
+      skills: string;
+      mascot: string;
+    };
+    mascot: {
+      groupTitle: string;
+      groupDesc: string;
+      rescan: string;
+      scanning: string;
+      hintTitle: string;
+      hintDesc: string;
+      dirLabel: string;
+      activeBadge: string;
+      customBadge: string;
+      builtinTooltip: string;
+      selectAction: string;
+      editAction: string;
+      deleteAction: string;
+      editTitle: string;
+      nameLabel: string;
+      descriptionLabel: string;
+      useDefaultOverlaysLabel: string;
+      jsonLabel: string;
+      save: string;
+      saving: string;
+      nameRequired: string;
+      invalidJson: string;
+      previewLabel: string;
+      previewStates: {
+        idle: string;
+        happy: string;
+        thinking: string;
+        permission: string;
+        full_auto: string;
+        love: string;
+      };
+    };
+    general: {
+      appearanceGroup: string;
+      themeLabel: string;
+      themeAriaLabel: string;
+      themeDark: string;
+      themeLight: string;
+      themeSystem: string;
+      languageLabel: string;
+      languageAriaLabel: string;
+      drawerGroup: string;
+      openOnHoverTitle: string;
+      openOnHoverDesc: string;
+      autoHideTitle: string;
+      autoHideDesc: string;
+      collapseDelayTitle: string;
+      collapseDelayAriaLabel: string;
+      widthTitle: string;
+      widthDesc: string;
+      widthAriaLabel: string;
+      notificationsTitle: string;
+      notificationsDesc: string;
+      sessionsGroup: string;
+      permissionProfileTitle: string;
+      permissionProfileDesc: string;
+      permissionProfileAriaLabel: string;
+      defaultCwdTitle: string;
+      defaultCwdPlaceholder: string;
+      openInGroup: string;
+      terminalTitle: string;
+      terminalDesc: string;
+      terminalAriaLabel: string;
+      ideTitle: string;
+      ideAriaLabel: string;
+    };
+    harnesses: {
+      intro: string;
+      disabled: string;
+      notInstalled: string;
+      states: Record<AdapterConnectionState, string>;
+      customModelsHost: string;
+      enableAriaLabel: string;
+      moveUpAriaLabel: string;
+      moveDownAriaLabel: string;
+      moveUpTitle: string;
+      moveDownTitle: string;
+      binaryNotFoundTooltip: string;
+      isolatedDbLabel: string;
+      authLabel: string;
+      authHints: Record<string, string>;
+      testing: string;
+      testConnection: string;
+      handshakeCompleted: string;
+    };
+    providers: {
+      intro: string;
+      groupTitle: string;
+      empty: string;
+      modelsCount: string;
+      keySaved: string;
+      noKey: string;
+      refreshAriaLabel: string;
+      refreshTitle: string;
+      hideModelsAriaLabel: string;
+      showModelsAriaLabel: string;
+      collapseModelsTitle: string;
+      manageModelsTitle: string;
+      removeProviderAriaLabel: string;
+      removeProviderTitle: string;
+      filterModelsPlaceholder: string;
+      filterModelsAriaLabel: string;
+      enableAll: string;
+      disableAll: string;
+      noModelsMatch: string;
+      supportsImagesTitle: string;
+      injectModelAriaLabel: string;
+      addGroupTitle: string;
+      idPlaceholder: string;
+      idAriaLabel: string;
+      displayNamePlaceholder: string;
+      displayNameAriaLabel: string;
+      protocolAriaLabel: string;
+      manualModelPlaceholder: string;
+      manualModelAriaLabel: string;
+      apiKeyPlaceholder: string;
+      apiKeyAriaLabel: string;
+      saving: string;
+      saveAndImport: string;
+      idInvalidError: string;
+      nameRequiredError: string;
+      validationFallbackError: string;
+      savedWithWarning: string;
+      savedAndImported: string;
+      refreshedModels: string;
+    };
+    mcp: {
+      introPrefix: string;
+      introSuffix: string;
+      roomieGroupTitle: string;
+      screenDesc: string;
+      skillsDescPrefix: string;
+      skillsDescSuffix: string;
+      activeCount: string;
+      manage: string;
+      userGroupTitle: string;
+      empty: string;
+      enableAriaLabel: string;
+      removeAriaLabel: string;
+      removeTitle: string;
+      addTitle: string;
+      idPlaceholder: string;
+      idAriaLabel: string;
+      transportAriaLabel: string;
+      transportStdio: string;
+      transportHttp: string;
+      commandPlaceholder: string;
+      commandAriaLabel: string;
+      argsPlaceholder: string;
+      argsAriaLabel: string;
+      envVarsLabel: string;
+      envVarsAriaLabel: string;
+      urlAriaLabel: string;
+      headersLabel: string;
+      headersAriaLabel: string;
+      secretHintPrefix: string;
+      secretHintSuffix: string;
+      saving: string;
+      addButton: string;
+      idInvalidError: string;
+      reservedIdError: string;
+      stdioCommandRequiredError: string;
+      invalidEnvLineError: string;
+      httpUrlInvalidError: string;
+      invalidHeaderLineError: string;
+      savedNotice: string;
+    };
+    skills: {
+      introPrefix: string;
+      introMiddle: string;
+      introSuffix: string;
+      availableGroupTitle: string;
+      detectedTitle: string;
+      activeSummary: string;
+      scanning: string;
+      rescan: string;
+      emptyPrefix: string;
+      emptySuffix: string;
+      builtinTooltip: string;
+      enableAriaLabel: string;
+      deleteAriaLabel: string;
+      deleteTitle: string;
+      dirsGroupTitle: string;
+      defaultDirDesc: string;
+      extraDirDesc: string;
+      removeDirAriaLabel: string;
+      removeDirTitle: string;
+      addDirTitle: string;
+      addDirPlaceholder: string;
+      addDirAriaLabel: string;
+      addDirButton: string;
+      addDirRequiredError: string;
+    };
+  };
+}
+
+const en: Translations = {
+  common: {
+    cancel: "Cancel",
+    delete: "Delete",
+    save: "Save",
+    close: "Close",
+    copy: "Copy",
+    copied: "Copied",
+    cut: "Cut",
+    paste: "Paste",
+    selectAll: "Select all",
+    rename: "Rename",
+    defaultBadge: "Default",
+    extraBadge: "extra",
+    agent: "Agent",
+    you: "You",
+    selectPlaceholder: "Select…",
+  },
+  app: {
+    drawerAriaLabel: "Roomie — Desktop assistant drawer",
+    mainNavAriaLabel: "Main navigation",
+    tabChat: "Chat",
+    tabSettings: "Settings",
+    statusFullAutoActive: "Full-Auto active",
+    statusReady: "Ready",
+    permissionBadgeTitle: "ACP v1 permission profile (click to cycle). Not an OS sandbox.",
+    pinTitle: "Pin open / enable auto-collapse",
+    pinnedLabel: "Pinned open",
+    autoCollapseLabel: "Auto-collapse",
+    collapseAriaLabel: "Collapse to top",
+    harnessLabel: "Harness",
+    binaryNotFoundInPath: "{command} not found in PATH",
+    openIn: "Open in…",
+    openInTitle: "Close ACP and open in external terminal or IDE",
+    newChat: "New",
+    openHistoryAriaLabel: "Open chat history",
+    historyTitle: "Chat history",
+    tauriNotConnectedPrefix: "Tauri backend not connected. Start the desktop app with",
+    tauriNotConnectedSuffix: ".",
+    binaryNotFoundPrefix: "Binary",
+    binaryNotFoundSuffix: "not found on the system. Choose another harness on the left or check Settings.",
+    emptyStatePromptPrefix: "Send a prompt to start the ACP v1 session in",
+    scrollToBottomAriaLabel: "Scroll to bottom of chat",
+    scrollToBottomTitle: "Scroll to bottom",
+    showOlderMessages: "Show {count} older messages ({total} hidden)",
+    slashCommandsAriaLabel: "Slash commands",
+    pathSuggestionsAriaLabel: "@path suggestions",
+    attachmentsAriaLabel: "Attachments",
+    fileRefTitle: "Reference in cwd: {path}",
+    removeAttachmentAriaLabel: "Remove {name}",
+    replyingBarAriaLabel: "Replying to a message",
+    replyingTo: "Replying to {author}",
+    cancelReplyAriaLabel: "Cancel quote",
+    composerPlaceholder: "Message roomie... (@ to mention, / for actions, Shift+Enter for newline)",
+    composerAriaLabel: "Write a message to roomie",
+    attachFileAriaLabel: "Attach file",
+    attachFileTitle: "Attach file (or drop here)",
+    screenCaptureDisableAriaLabel: "Disable screen capture for this chat",
+    screenCaptureEnableAriaLabel: "Enable screen capture for this chat",
+    screenCaptureActiveTitle: "Screen capture enabled for this chat (MCP capture_screen)",
+    screenCaptureEnableTitle: "Allow the agent to capture the screen in this chat (opt-in)",
+    screenCaptureEnabledNotice: "Screen capture enabled for this chat.",
+    screenCaptureDisabledNotice: "Screen capture disabled for this chat.",
+    loadingOptions: "Loading options…",
+    selectModel: "Select model",
+    stopGenerationAriaLabel: "Stop generation",
+    stopGenerationTitle: "Stop generation (session/cancel)",
+    sendMessageAriaLabel: "Send message",
+    sendMessageTitle: "Send",
+    dropFilesOverlay: "Drop files here to attach them to the ACP prompt",
+    resizeLeftAriaLabel: "Resize width from left edge",
+    resizeRightAriaLabel: "Resize width from right edge",
+    resizeBottomAriaLabel: "Resize drawer height",
+    newSessionTitle: "New session",
+    newSessionMeta: "{harness} · ready",
+    messagesCountMeta: "{harness} · {count} messages",
+    turnCompletedFallback: "(Turn completed: {reason})",
+    attachmentsSessionTitle: "Session with attachments",
+    loadingElaboration: "Processing…",
+    loadingStartingSession: "Starting session…",
+    tauriNotConnectedError: "Tauri desktop backend not connected: start roomie with `npm run tauri dev`.",
+    waitResponseBeforeSwitchHarness: "Wait for the current response to finish before switching harness.",
+    switchedHarnessNotice: "Switched to {harness}: recent chat history will be forwarded on the next message.",
+    configureCwdFirstNotice: "Configure a working directory (cwd) in Settings first.",
+    setCwdForPathAttachmentNotice: "Set a cwd first to attach files by path.",
+    fileOutsideCwdNotice: "File '{path}' is outside the active cwd ({cwd}).",
+    fileTooLargeInlineNotice: "File '{name}' is outside cwd (or ambiguous) and too large to inline (max 512 KB).",
+    imagePastedNotice: "Image pasted from clipboard as ACP attachment.",
+    opencodeRefreshFailedNotice: "Failed to refresh OpenCode: {error}",
+    handoffTerminalStartedNotice: "ACP session closed and external terminal launched.",
+    handoffIdeOpenedNotice: "External IDE opened on the session cwd.",
+    contextMenu: {
+      replyQuote: "Reply quoting",
+      copySelection: "Copy selection",
+      copyMessage: "Copy message",
+      pasteInPrompt: "Paste into prompt",
+      selectAllInMessage: "Select all in message",
+    },
+  },
+  collapsedHandle: {
+    status: {
+      idle: "roomie · Hover to open",
+      running: "roomie · Running",
+      awaiting_approval: "roomie · Approval required",
+      completed: "roomie · Response ready",
+    },
+    openAriaLabel: "Open roomie",
+    fullscreenSuppressedTitle: "Hover open suspended (fullscreen app)",
+    hoverOrHotkeyTitle: "Hover or press the shortcut to open roomie",
+    fullAutoTitle: "Full-Auto mode active (not an OS sandbox)",
+  },
+  mascot: {
+    ariaLabel: "Mascot {name} ({status})",
+    interactAriaLabel: "Click to greet {name} ({status})",
+    interactTitle: "Interact with {name}",
+    status: {
+      idle: "Ready",
+      listening: "Listening",
+      thinking: "Thinking…",
+      tool_call: "Running tool",
+      permission: "Needs approval",
+      full_auto: "Full-Auto",
+      done: "Done",
+      error: "Error / Offline",
+    },
+    emotion: {
+      happy: "Happy",
+      sad: "Sad",
+      cry: "Crying",
+      surprised: "Surprised",
+      confused: "Confused",
+      love: "Affectionate",
+    },
+  },
+  history: {
+    title: "Chat history",
+    closeAriaLabel: "Close history",
+    searchPlaceholder: "Search conversations or harnesses...",
+    searchAriaLabel: "Search history",
+    groupToday: "Today",
+    groupYesterday: "Yesterday",
+    newTitleAriaLabel: "New conversation title",
+    titlePlaceholder: "Conversation title...",
+    saveTitleAriaLabel: "Save title",
+    saveTitleHint: "Save (Enter)",
+    cancelEditAriaLabel: "Cancel edit",
+    cancelEditHint: "Cancel (Esc)",
+    renameAriaLabel: "Rename {title}",
+    deleteAriaLabel: "Delete {title}",
+    empty: "No conversations found.",
+    showMoreChats: "Show more conversations ({count} remaining)",
+  },
+  message: {
+    diffAriaLabel: "Diff {path}",
+    showMoreDiffLines: "Show +{count} lines ({remaining} remaining)",
+    showAllDiffLines: "Show all",
+    showFullOutput: "Show full output ({count} more chars)",
+    toolStatusCompleted: "Completed",
+    toolStatusFailed: "Failed",
+    toolStatusInProgress: "Running",
+    toolStatusPending: "Pending",
+    toolCallsSummary: "Tool calls ({count})",
+    toolCallsRunningSuffix: " · {count} running",
+    toolCallsErrorsSuffix: " · {count} errors",
+    reasoning: "Reasoning",
+    jumpToQuotedTitle: "Jump to quoted message",
+    contextCompacted: "Context compacted",
+    processingAriaLabel: "Processing",
+    permissionRequestAriaLabel: "Permission request: {title}",
+    decisionApplied: "Decision applied:",
+    allowOnce: "Allow",
+    allowAlways: "Always allow",
+    denyOnce: "Deny",
+    denyAlways: "Always deny",
+    streamingSuffix: " · streaming…",
+    copyCodeAriaLabel: "Copy code",
+    callout: {
+      note: "Note",
+      tip: "Tip",
+      important: "Important",
+      warning: "Warning",
+      caution: "Caution",
+    },
+  },
+  handoff: {
+    title: "Open session in terminal or IDE",
+    subtitleLivePrefix: "Before handoff,",
+    subtitleLiveSuffix: "is sent over ACP to avoid concurrent write conflicts.",
+    subtitleNoSession: "No active ACP session yet: send a message first to resume it in a terminal.",
+    closeAriaLabel: "Close handoff dialog",
+    harnessLabel: "Harness",
+    acpSessionLabel: "ACP Session",
+    sessionNotStarted: "not started yet",
+    copyResumeCommandAriaLabel: "Copy resume command",
+    openInIde: "Open in IDE",
+    closeAcpAndOpenTerminal: "Close ACP & open Terminal",
+  },
+  skillDelete: {
+    titleAgent: "Agent requested to delete a skill",
+    titleUser: "Delete skill",
+    subtitlePrefix: "The skill folder (",
+    subtitleSuffix: "and any extra files) will be permanently removed.",
+    cancelAriaLabel: "Cancel skill deletion",
+    nameLabel: "Name",
+    descriptionLabel: "Description",
+    noDescription: "No description available.",
+    deleting: "Deleting…",
+  },
+  mascotDelete: {
+    titleAgent: "Agent requested to delete a mascot",
+    titleUser: "Delete mascot",
+    subtitle: "This custom mascot file will be permanently removed.",
+    subtitleActiveFallback:
+      "This mascot is currently active. Removing it will restore the default Bit mascot.",
+    cancelAriaLabel: "Cancel mascot deletion",
+    nameLabel: "Mascot",
+    descriptionLabel: "Description",
+    noDescription: "No description available.",
+    deleting: "Deleting…",
+  },
+  mcpDelete: {
+    titleAgent: "Agent requested to delete an MCP server",
+    titleUser: "Delete MCP server",
+    subtitle:
+      "This user MCP server will be removed from config.toml and new sessions.",
+    cancelAriaLabel: "Cancel MCP server deletion",
+    idLabel: "Server ID",
+    targetLabel: "Target",
+    disabledBadge: "Disabled",
+    deleting: "Deleting…",
+  },
+  mcpSave: {
+    titleAdd: "Agent requested to add an MCP server",
+    titleUpdate: "Agent requested to update an MCP server",
+    subtitle:
+      "Review the configuration below before saving it to config.toml and exposing it to new sessions.",
+    cancelAriaLabel: "Cancel MCP server save",
+    stdioWarning:
+      "Warning: stdio MCP servers launch a local command with your user privileges.",
+    idLabel: "Server ID",
+    commandLabel: "Command",
+    argsLabel: "Arguments",
+    envLabel: "Environment",
+    urlLabel: "URL",
+    headersLabel: "Headers",
+    confirmAdd: "Add server",
+    confirmUpdate: "Update server",
+    saving: "Saving…",
+  },
+  security: {
+    baseUrlSchemeError: "Base URL must start with http:// or https://",
+    anthropicNoMessagesError: "For Anthropic-compatible providers, base URL must not include /messages.",
+    anthropicMustEndV1Error: "For Anthropic-compatible providers (@ai-sdk/anthropic), base URL must end with /v1.",
+  },
+  settings: {
+    subnavAriaLabel: "Settings sections",
+    sections: {
+      general: "General",
+      harnesses: "Agents",
+      providers: "API Models",
+      mcp: "MCP",
+      skills: "Skills",
+      mascot: "Mascot",
+    },
+    mascot: {
+      groupTitle: "Available mascots",
+      groupDesc: "Select the mascot shown in the drawer header, side panel, and empty state.",
+      rescan: "Rescan",
+      scanning: "Scanning…",
+      hintTitle: "Create mascots with the agent",
+      hintDesc:
+        "Ask the agent in chat (using the built-in mascot-designer skill) to list mascots, create a variant of Bit, or design a brand-new pixel-art mascot from scratch.",
+      dirLabel: "Custom mascots folder",
+      activeBadge: "Active",
+      customBadge: "Custom",
+      builtinTooltip: "Default built-in mascot (read-only, cannot be edited or deleted).",
+      selectAction: "Use",
+      editAction: "Edit",
+      deleteAction: "Delete",
+      editTitle: "Edit custom mascot",
+      nameLabel: "Name",
+      descriptionLabel: "Description",
+      useDefaultOverlaysLabel: "Keep default status overlays (thinking, permission, sparkles). Full-Auto visor is always shown.",
+      jsonLabel: "Pixel-art geometry JSON (gridSize, body, front, eyes)",
+      save: "Save",
+      saving: "Saving…",
+      nameRequired: "Name cannot be empty.",
+      invalidJson: "Invalid mascot JSON definition.",
+      previewLabel: "Preview",
+      previewStates: {
+        idle: "Idle",
+        happy: "Happy",
+        thinking: "Thinking",
+        permission: "Permission",
+        full_auto: "Full-Auto",
+        love: "Love",
+      },
+    },
+    general: {
+      appearanceGroup: "Appearance",
+      themeLabel: "Theme",
+      themeAriaLabel: "Interface theme",
+      themeDark: "Dark",
+      themeLight: "Light",
+      themeSystem: "System",
+      languageLabel: "Language",
+      languageAriaLabel: "Interface language",
+      drawerGroup: "Drawer",
+      openOnHoverTitle: "Open on hover",
+      openOnHoverDesc: "When disabled, open the drawer by clicking the handle or using the hotkey.",
+      autoHideTitle: "Auto-collapse",
+      autoHideDesc: "Hides the drawer when the pointer leaves.",
+      collapseDelayTitle: "Collapse delay",
+      collapseDelayAriaLabel: "Collapse delay (milliseconds)",
+      widthTitle: "Width",
+      widthDesc: "{percent}% of screen width",
+      widthAriaLabel: "Drawer width (screen percentage)",
+      notificationsTitle: "System notifications",
+      notificationsDesc: "Only when the drawer is collapsed or unfocused.",
+      sessionsGroup: "Sessions",
+      permissionProfileTitle: "Default permission profile",
+      permissionProfileDesc: "ACP v1 is a cooperative protocol, not an operating system sandbox.",
+      permissionProfileAriaLabel: "Permission profile",
+      defaultCwdTitle: "Default working directory",
+      defaultCwdPlaceholder: "/home/user/project",
+      openInGroup: "Open in…",
+      terminalTitle: "Terminal",
+      terminalDesc: "Leave empty for automatic detection.",
+      terminalAriaLabel: "External terminal command",
+      ideTitle: "IDE",
+      ideAriaLabel: "External IDE command",
+    },
+    harnesses: {
+      intro: "ACP v1 harnesses in priority order. Available actions depend on the capabilities advertised by each agent.",
+      disabled: "Disabled",
+      notInstalled: "Not installed",
+      states: {
+        stopped: "Idle",
+        starting: "Starting…",
+        connected: "Connected",
+        auth_required: "Login required",
+        disconnected: "Disconnected",
+        error: "Error",
+      },
+      customModelsHost: "Custom models host",
+      enableAriaLabel: "Enable {name}",
+      moveUpAriaLabel: "Move {name} up",
+      moveDownAriaLabel: "Move {name} down",
+      moveUpTitle: "Move up",
+      moveDownTitle: "Move down",
+      binaryNotFoundTooltip: "Binary not found in PATH",
+      isolatedDbLabel: "Isolated DB:",
+      authLabel: "Auth:",
+      authHints: {
+        opencode: "opencode-login or custom API provider from the roomie keyring",
+        agy: "agy acp --login (Google OAuth, Gemini API key, or Agent Platform)",
+        codex: "Native `codex` login or OpenAI API key configured in Codex",
+        claude_code: "Native `claude` login or Anthropic API key",
+      },
+      testing: "Testing…",
+      testConnection: "Test connection",
+      handshakeCompleted: "Initialize handshake completed.",
+    },
+    providers: {
+      intro: "Remote providers injected automatically into OpenCode. API keys stay in the OS keyring and are never written to disk.",
+      groupTitle: "Remote Providers",
+      empty: "No remote providers configured.",
+      modelsCount: "{enabled}/{total} models",
+      keySaved: "Key saved",
+      noKey: "No key",
+      refreshAriaLabel: "Refresh models for {name}",
+      refreshTitle: "Refresh models from /models",
+      hideModelsAriaLabel: "Hide models for {name}",
+      showModelsAriaLabel: "Show models for {name}",
+      collapseModelsTitle: "Collapse models",
+      manageModelsTitle: "Manage models",
+      removeProviderAriaLabel: "Remove provider {name}",
+      removeProviderTitle: "Remove provider",
+      filterModelsPlaceholder: "Filter models…",
+      filterModelsAriaLabel: "Filter models for {name}",
+      enableAll: "Enable all",
+      disableAll: "Disable all",
+      noModelsMatch: "No models match the filter.",
+      supportsImagesTitle: "Supports images",
+      injectModelAriaLabel: "Inject model {id} into OpenCode",
+      addGroupTitle: "Add Remote Provider",
+      idPlaceholder: "id (e.g. openrouter)",
+      idAriaLabel: "Provider ID",
+      displayNamePlaceholder: "Display name",
+      displayNameAriaLabel: "Display name",
+      protocolAriaLabel: "Provider protocol",
+      manualModelPlaceholder: "Manual model ID (fallback if /models is missing)",
+      manualModelAriaLabel: "Manual model ID",
+      apiKeyPlaceholder: "API key",
+      apiKeyAriaLabel: "API key",
+      saving: "Importing models…",
+      saveAndImport: "Save & import models",
+      idInvalidError: "Provider ID: use only letters, numbers, '-' or '_'.",
+      nameRequiredError: "Enter a display name for the provider.",
+      validationFallbackError: "Provider validation error.",
+      savedWithWarning: "Provider '{id}' saved ({envHint}). {warning}",
+      savedAndImported: "Provider '{id}' saved: {count} models imported from /models and injected into OpenCode ({envHint}).",
+      refreshedModels: "Provider '{id}' updated: {count} models available from /models.",
+    },
+    mcp: {
+      introPrefix: "Model Context Protocol servers exposed to ACP v1 sessions and OpenCode. Default servers are managed by roomie; user servers are saved in",
+      introSuffix: ".",
+      roomieGroupTitle: "Roomie MCP",
+      screenDesc: "Local loopback bridge that captures the screen while excluding the roomie window. Protected by an ephemeral token and opt-in per chat from the composer toolbar.",
+      skillsDescPrefix: "Exposes Agent Skills (",
+      skillsDescSuffix: ") on demand to ACP v1 agents and OpenCode.",
+      activeCount: "{enabled}/{total} active",
+      manage: "Manage",
+      userGroupTitle: "User MCP",
+      empty: "No user MCP servers configured.",
+      enableAriaLabel: "Enable MCP server {id}",
+      removeAriaLabel: "Remove MCP server {id}",
+      removeTitle: "Remove MCP server",
+      addTitle: "Add MCP server",
+      idPlaceholder: "id (e.g. filesystem)",
+      idAriaLabel: "MCP server ID",
+      transportAriaLabel: "MCP server transport",
+      transportStdio: "stdio (local)",
+      transportHttp: "HTTP (remote / loopback)",
+      commandPlaceholder: "Command (e.g. npx or uvx)",
+      commandAriaLabel: "MCP server command",
+      argsPlaceholder: "Arguments (e.g. -y @modelcontextprotocol/server-filesystem /tmp)",
+      argsAriaLabel: "MCP server arguments",
+      envVarsLabel: "Optional environment variables (KEY=VALUE, one per line)",
+      envVarsAriaLabel: "MCP environment variables",
+      urlAriaLabel: "MCP server URL",
+      headersLabel: "Optional HTTP headers (Name: Value, one per line)",
+      headersAriaLabel: "MCP HTTP headers",
+      secretHintPrefix: "For tokens or API keys, use",
+      secretHintSuffix: "references instead of saving plaintext secrets.",
+      saving: "Saving…",
+      addButton: "Add MCP server",
+      idInvalidError: "MCP server ID: use only letters, numbers, '-' or '_'.",
+      reservedIdError: "ID 'roomie-screen' is reserved for Roomie MCP.",
+      stdioCommandRequiredError: "Enter a command for the stdio MCP server.",
+      invalidEnvLineError: "Invalid env line: '{line}'. Use KEY=VALUE format.",
+      httpUrlInvalidError: "HTTP MCP server URL must start with http:// or https://.",
+      invalidHeaderLineError: "Invalid header: '{line}'. Use Name: Value format.",
+      savedNotice: "MCP server '{id}' saved. New sessions will receive it automatically.",
+    },
+    skills: {
+      introPrefix: "Agent Skills (",
+      introMiddle: ") exposed on demand to ACP v1 agents and OpenCode via the built-in",
+      introSuffix: "MCP server. Built-in roomie skills are read-only.",
+      availableGroupTitle: "Available skills",
+      detectedTitle: "Detected skills",
+      activeSummary: "{enabled}/{total} active across configured folders.",
+      scanning: "Scanning…",
+      rescan: "Rescan",
+      emptyPrefix: "No skills found. Add folders containing",
+      emptySuffix: "to the default directory or add an extra path below.",
+      builtinTooltip: "Built-in roomie skill (read-only)",
+      enableAriaLabel: "Enable skill {name}",
+      deleteAriaLabel: "Delete skill {name}",
+      deleteTitle: "Delete skill",
+      dirsGroupTitle: "Skills folders",
+      defaultDirDesc: "Default folder for user skills created or updated by agents.",
+      extraDirDesc: "Extra folder",
+      removeDirAriaLabel: "Remove skills folder {dir}",
+      removeDirTitle: "Remove folder",
+      addDirTitle: "Add extra folder",
+      addDirPlaceholder: "/absolute/path/to/skills-folder",
+      addDirAriaLabel: "Add skills folder",
+      addDirButton: "Add folder",
+      addDirRequiredError: "Enter the absolute path to a skills folder.",
+    },
+  },
+};
+
+const it: Translations = {
+  common: {
+    cancel: "Annulla",
+    delete: "Elimina",
+    save: "Salva",
+    close: "Chiudi",
+    copy: "Copia",
+    copied: "Copiato",
+    cut: "Taglia",
+    paste: "Incolla",
+    selectAll: "Seleziona tutto",
+    rename: "Rinomina",
+    defaultBadge: "Predefinita",
+    extraBadge: "extra",
+    agent: "Agente",
+    you: "Tu",
+    selectPlaceholder: "Seleziona…",
+  },
+  app: {
+    drawerAriaLabel: "Roomie — Drawer assistente desktop",
+    mainNavAriaLabel: "Navigazione principale",
+    tabChat: "Chat",
+    tabSettings: "Impostazioni",
+    statusFullAutoActive: "Full-Auto attivo",
+    statusReady: "Pronto",
+    permissionBadgeTitle: "Profilo permessi ACP v1 (clicca per cambiare). Non è una sandbox OS.",
+    pinTitle: "Blocca aperto / attiva auto-collasso",
+    pinnedLabel: "Bloccato aperto",
+    autoCollapseLabel: "Auto-collasso",
+    collapseAriaLabel: "Collassa verso l'alto",
+    harnessLabel: "Harness",
+    binaryNotFoundInPath: "{command} non trovato nel PATH",
+    openIn: "Apri in…",
+    openInTitle: "Chiudi ACP e apri in terminale o IDE esterno",
+    newChat: "Nuova",
+    openHistoryAriaLabel: "Apri cronologia chat",
+    historyTitle: "Cronologia chat",
+    tauriNotConnectedPrefix: "Backend Tauri non connesso. Avvia l'app desktop con",
+    tauriNotConnectedSuffix: ".",
+    binaryNotFoundPrefix: "Binario",
+    binaryNotFoundSuffix: "non trovato nel sistema. Scegli un altro harness a sinistra o verifica le Impostazioni.",
+    emptyStatePromptPrefix: "Invia un prompt per avviare la sessione ACP v1 in",
+    scrollToBottomAriaLabel: "Torna alla fine della chat",
+    scrollToBottomTitle: "Torna alla fine",
+    showOlderMessages: "Mostra {count} messaggi precedenti ({total} nascosti)",
+    slashCommandsAriaLabel: "Comandi slash",
+    pathSuggestionsAriaLabel: "Suggerimenti @path",
+    attachmentsAriaLabel: "Allegati",
+    fileRefTitle: "Riferimento in cwd: {path}",
+    removeAttachmentAriaLabel: "Rimuovi {name}",
+    replyingBarAriaLabel: "In risposta a un messaggio",
+    replyingTo: "In risposta a {author}",
+    cancelReplyAriaLabel: "Annulla citazione",
+    composerPlaceholder: "Scrivi a roomie... (@ per citare, / per azioni, Shift+Invio a capo)",
+    composerAriaLabel: "Scrivi un messaggio a roomie",
+    attachFileAriaLabel: "Allega file",
+    attachFileTitle: "Allega file (o trascina qui)",
+    screenCaptureDisableAriaLabel: "Disattiva cattura schermo per questa chat",
+    screenCaptureEnableAriaLabel: "Attiva cattura schermo per questa chat",
+    screenCaptureActiveTitle: "Cattura schermo attiva per questa chat (MCP capture_screen)",
+    screenCaptureEnableTitle: "Consenti all'agente di catturare lo schermo in questa chat (opt-in)",
+    screenCaptureEnabledNotice: "Cattura schermo abilitata per questa chat.",
+    screenCaptureDisabledNotice: "Cattura schermo disabilitata per questa chat.",
+    loadingOptions: "Caricamento opzioni…",
+    selectModel: "Seleziona modello",
+    stopGenerationAriaLabel: "Interrompi generazione",
+    stopGenerationTitle: "Interrompi generazione (session/cancel)",
+    sendMessageAriaLabel: "Invia messaggio",
+    sendMessageTitle: "Invia",
+    dropFilesOverlay: "Rilascia qui i file per allegarli al prompt ACP",
+    resizeLeftAriaLabel: "Ridimensiona larghezza dal bordo sinistro",
+    resizeRightAriaLabel: "Ridimensiona larghezza dal bordo destro",
+    resizeBottomAriaLabel: "Ridimensiona altezza del drawer",
+    newSessionTitle: "Nuova sessione",
+    newSessionMeta: "{harness} · pronta",
+    messagesCountMeta: "{harness} · {count} messaggi",
+    turnCompletedFallback: "(Turno completato: {reason})",
+    attachmentsSessionTitle: "Sessione con allegati",
+    loadingElaboration: "Elaborazione…",
+    loadingStartingSession: "Avvio sessione…",
+    tauriNotConnectedError: "Backend desktop Tauri non connesso: avvia roomie con `npm run tauri dev`.",
+    waitResponseBeforeSwitchHarness: "Attendi il termine della risposta prima di cambiare harness.",
+    switchedHarnessNotice: "Passato a {harness}: al prossimo invio verrà passato lo storico della chat.",
+    configureCwdFirstNotice: "Configura prima una working directory (cwd) nelle Impostazioni.",
+    setCwdForPathAttachmentNotice: "Imposta prima una cwd per allegare file per percorso.",
+    fileOutsideCwdNotice: "Il file '{path}' è fuori dalla cwd attiva ({cwd}).",
+    fileTooLargeInlineNotice: "File '{name}' fuori dalla cwd (o ambiguo) e troppo grande inline (max 512 KB).",
+    imagePastedNotice: "Immagine incollata dalla clipboard come allegato ACP.",
+    opencodeRefreshFailedNotice: "Impossibile aggiornare OpenCode: {error}",
+    handoffTerminalStartedNotice: "Sessione ACP chiusa e terminale esterno avviato.",
+    handoffIdeOpenedNotice: "IDE esterno aperto sulla cwd della sessione.",
+    contextMenu: {
+      replyQuote: "Rispondi citando",
+      copySelection: "Copia selezione",
+      copyMessage: "Copia messaggio",
+      pasteInPrompt: "Incolla nel prompt",
+      selectAllInMessage: "Seleziona tutto nel messaggio",
+    },
+  },
+  collapsedHandle: {
+    status: {
+      idle: "roomie · Passa il mouse per aprire",
+      running: "roomie · Esecuzione in corso",
+      awaiting_approval: "roomie · In attesa di conferma",
+      completed: "roomie · Risultato pronto",
+    },
+    openAriaLabel: "Apri roomie",
+    fullscreenSuppressedTitle: "Apertura hover sospesa (app a schermo intero)",
+    hoverOrHotkeyTitle: "Passa il mouse o premi la scorciatoia per aprire roomie",
+    fullAutoTitle: "Modalità Full-Auto attiva (non è una sandbox OS)",
+  },
+  mascot: {
+    ariaLabel: "Mascotte {name} ({status})",
+    interactAriaLabel: "Clicca per salutare {name} ({status})",
+    interactTitle: "Interagisci con {name}",
+    status: {
+      idle: "Pronto",
+      listening: "In ascolto",
+      thinking: "Pensando…",
+      tool_call: "Esegue tool",
+      permission: "Chiede permesso",
+      full_auto: "Full-Auto",
+      done: "Completato",
+      error: "Errore / Offline",
+    },
+    emotion: {
+      happy: "Felice",
+      sad: "Triste",
+      cry: "Piange",
+      surprised: "Sorpreso",
+      confused: "Confuso",
+      love: "Affettuoso",
+    },
+  },
+  history: {
+    title: "Cronologia chat",
+    closeAriaLabel: "Chiudi cronologia",
+    searchPlaceholder: "Cerca conversazioni o harness...",
+    searchAriaLabel: "Cerca nella cronologia",
+    groupToday: "Oggi",
+    groupYesterday: "Ieri",
+    newTitleAriaLabel: "Nuovo titolo conversazione",
+    titlePlaceholder: "Titolo conversazione...",
+    saveTitleAriaLabel: "Salva titolo",
+    saveTitleHint: "Salva (Invio)",
+    cancelEditAriaLabel: "Annulla modifica",
+    cancelEditHint: "Annulla (Esc)",
+    renameAriaLabel: "Rinomina {title}",
+    deleteAriaLabel: "Elimina {title}",
+    empty: "Nessuna conversazione trovata.",
+    showMoreChats: "Mostra altre conversazioni ({count} rimanenti)",
+  },
+  message: {
+    diffAriaLabel: "Diff {path}",
+    showMoreDiffLines: "Mostra +{count} righe ({remaining} rimanenti)",
+    showAllDiffLines: "Mostra tutto",
+    showFullOutput: "Mostra output completo (+{count} caratteri)",
+    toolStatusCompleted: "Completato",
+    toolStatusFailed: "Errore",
+    toolStatusInProgress: "In corso",
+    toolStatusPending: "In attesa",
+    toolCallsSummary: "Tool call ({count})",
+    toolCallsRunningSuffix: " · {count} in corso",
+    toolCallsErrorsSuffix: " · {count} errori",
+    reasoning: "Ragionamento",
+    jumpToQuotedTitle: "Vai al messaggio citato",
+    contextCompacted: "Contesto compresso",
+    processingAriaLabel: "Elaborazione in corso",
+    permissionRequestAriaLabel: "Richiesta conferma: {title}",
+    decisionApplied: "Decisione applicata:",
+    allowOnce: "Consenti",
+    allowAlways: "Consenti sempre",
+    denyOnce: "Nega",
+    denyAlways: "Nega sempre",
+    streamingSuffix: " · streaming…",
+    copyCodeAriaLabel: "Copia codice",
+    callout: {
+      note: "Note",
+      tip: "Tip",
+      important: "Important",
+      warning: "Warning",
+      caution: "Caution",
+    },
+  },
+  handoff: {
+    title: "Apri sessione in terminale o IDE",
+    subtitleLivePrefix: "Prima dello handoff viene eseguito",
+    subtitleLiveSuffix: "lato ACP per evitare conflitti di scrittura.",
+    subtitleNoSession: "Nessuna sessione ACP attiva ancora: invia prima un messaggio per poter riprendere da terminale.",
+    closeAriaLabel: "Chiudi finestra handoff",
+    harnessLabel: "Harness",
+    acpSessionLabel: "Sessione ACP",
+    sessionNotStarted: "non ancora avviata",
+    copyResumeCommandAriaLabel: "Copia comando di resume",
+    openInIde: "Apri in IDE",
+    closeAcpAndOpenTerminal: "Chiudi ACP e apri Terminale",
+  },
+  skillDelete: {
+    titleAgent: "L'agente chiede di eliminare una skill",
+    titleUser: "Elimina skill",
+    subtitlePrefix: "La cartella della skill (",
+    subtitleSuffix: "ed eventuali file aggiuntivi) verrà rimossa definitivamente.",
+    cancelAriaLabel: "Annulla eliminazione skill",
+    nameLabel: "Nome",
+    descriptionLabel: "Descrizione",
+    noDescription: "Nessuna descrizione disponibile.",
+    deleting: "Eliminazione…",
+  },
+  mascotDelete: {
+    titleAgent: "L'agente chiede di eliminare una mascotte",
+    titleUser: "Elimina mascotte",
+    subtitle: "Il file di questa mascotte personalizzata verrà rimosso definitivamente.",
+    subtitleActiveFallback:
+      "Questa mascotte è attualmente attiva. Eliminandola verrà ripristinata la mascotte predefinita Bit.",
+    cancelAriaLabel: "Annulla eliminazione mascotte",
+    nameLabel: "Mascotte",
+    descriptionLabel: "Descrizione",
+    noDescription: "Nessuna descrizione disponibile.",
+    deleting: "Eliminazione…",
+  },
+  mcpDelete: {
+    titleAgent: "L'agente chiede di eliminare un server MCP",
+    titleUser: "Elimina server MCP",
+    subtitle:
+      "Questo server MCP utente verrà rimosso da config.toml e dalle nuove sessioni.",
+    cancelAriaLabel: "Annulla eliminazione server MCP",
+    idLabel: "ID Server",
+    targetLabel: "Destinazione",
+    disabledBadge: "Disabilitato",
+    deleting: "Eliminazione…",
+  },
+  mcpSave: {
+    titleAdd: "L'agente chiede di aggiungere un server MCP",
+    titleUpdate: "L'agente chiede di aggiornare un server MCP",
+    subtitle:
+      "Controlla la configurazione qui sotto prima di salvarla in config.toml ed esporla alle nuove sessioni.",
+    cancelAriaLabel: "Annulla salvataggio server MCP",
+    stdioWarning:
+      "Attenzione: i server MCP stdio avviano un comando locale con i privilegi del tuo utente.",
+    idLabel: "ID Server",
+    commandLabel: "Comando",
+    argsLabel: "Argomenti",
+    envLabel: "Variabili ambiente",
+    urlLabel: "URL",
+    headersLabel: "Header",
+    confirmAdd: "Aggiungi server",
+    confirmUpdate: "Aggiorna server",
+    saving: "Salvataggio…",
+  },
+  security: {
+    baseUrlSchemeError: "Il base URL deve iniziare con http:// o https://",
+    anthropicNoMessagesError: "Per provider Anthropic-compatibili il base URL non deve includere /messages.",
+    anthropicMustEndV1Error: "Per provider Anthropic-compatibili (@ai-sdk/anthropic) il base URL deve terminare con /v1.",
+  },
+  settings: {
+    subnavAriaLabel: "Sezioni impostazioni",
+    sections: {
+      general: "Generale",
+      harnesses: "Agenti",
+      providers: "Modelli API",
+      mcp: "MCP",
+      skills: "Skills",
+      mascot: "Mascotte",
+    },
+    mascot: {
+      groupTitle: "Mascotte disponibili",
+      groupDesc: "Seleziona la mascotte mostrata nell'header, nel pannello laterale e nello stato vuoto.",
+      rescan: "Ricarica",
+      scanning: "Scansione…",
+      hintTitle: "Crea mascotte con l'agente",
+      hintDesc:
+        "Chiedi all'agente in chat (usando la skill built-in mascot-designer) di elencare le mascotte, creare una variante di Bit o disegnarne una nuova da zero.",
+      dirLabel: "Cartella mascotte custom",
+      activeBadge: "Attiva",
+      customBadge: "Custom",
+      builtinTooltip: "Mascotte predefinita integrata (sola lettura, non modificabile né eliminabile).",
+      selectAction: "Usa",
+      editAction: "Modifica",
+      deleteAction: "Elimina",
+      editTitle: "Modifica mascotte custom",
+      nameLabel: "Nome",
+      descriptionLabel: "Descrizione",
+      useDefaultOverlaysLabel: "Mantieni le micro-icone di stato predefinite (thinking, permesso, sparkle). La visiera Full-Auto resta sempre visibile.",
+      jsonLabel: "JSON geometria pixel-art (gridSize, body, front, eyes)",
+      save: "Salva",
+      saving: "Salvataggio…",
+      nameRequired: "Il nome non può essere vuoto.",
+      invalidJson: "Definizione JSON mascotte non valida.",
+      previewLabel: "Anteprima",
+      previewStates: {
+        idle: "Idle",
+        happy: "Felice",
+        thinking: "Pensa",
+        permission: "Permesso",
+        full_auto: "Full-Auto",
+        love: "Love",
+      },
+    },
+    general: {
+      appearanceGroup: "Aspetto",
+      themeLabel: "Tema",
+      themeAriaLabel: "Tema dell'interfaccia",
+      themeDark: "Scuro",
+      themeLight: "Chiaro",
+      themeSystem: "Sistema",
+      languageLabel: "Lingua",
+      languageAriaLabel: "Lingua dell'interfaccia",
+      drawerGroup: "Drawer",
+      openOnHoverTitle: "Apri al passaggio del mouse",
+      openOnHoverDesc: "Se disattivato, apri il drawer con click sull'handle o con la hotkey.",
+      autoHideTitle: "Collassa automaticamente",
+      autoHideDesc: "Nasconde il drawer quando il cursore esce.",
+      collapseDelayTitle: "Ritardo di collasso",
+      collapseDelayAriaLabel: "Ritardo di collasso (millisecondi)",
+      widthTitle: "Larghezza",
+      widthDesc: "{percent}% dello schermo",
+      widthAriaLabel: "Larghezza del drawer (percentuale schermo)",
+      notificationsTitle: "Notifiche di sistema",
+      notificationsDesc: "Solo quando il drawer è collassato o senza focus.",
+      sessionsGroup: "Sessioni",
+      permissionProfileTitle: "Profilo permessi predefinito",
+      permissionProfileDesc: "ACP v1 è un protocollo cooperativo, non una sandbox del sistema operativo.",
+      permissionProfileAriaLabel: "Profilo permessi",
+      defaultCwdTitle: "Working directory predefinita",
+      defaultCwdPlaceholder: "/home/utente/progetto",
+      openInGroup: "Apri in…",
+      terminalTitle: "Terminale",
+      terminalDesc: "Vuoto per il rilevamento automatico.",
+      terminalAriaLabel: "Comando terminale esterno",
+      ideTitle: "IDE",
+      ideAriaLabel: "Comando IDE esterno",
+    },
+    harnesses: {
+      intro: "Harness ACP v1 in ordine di priorità. Le azioni disponibili dipendono dalle capability annunciate da ciascun agente.",
+      disabled: "Disattivato",
+      notInstalled: "Non installato",
+      states: {
+        stopped: "Inattivo",
+        starting: "Avvio…",
+        connected: "Connesso",
+        auth_required: "Login richiesto",
+        disconnected: "Disconnesso",
+        error: "Errore",
+      },
+      customModelsHost: "Host modelli custom",
+      enableAriaLabel: "Attiva {name}",
+      moveUpAriaLabel: "Sposta {name} su",
+      moveDownAriaLabel: "Sposta {name} giù",
+      moveUpTitle: "Sposta su",
+      moveDownTitle: "Sposta giù",
+      binaryNotFoundTooltip: "Binario non trovato nel PATH",
+      isolatedDbLabel: "DB isolato:",
+      authLabel: "Auth:",
+      authHints: {
+        opencode: "opencode-login oppure provider API custom dal keyring di roomie",
+        agy: "agy acp --login (Google OAuth, Gemini API key oppure Agent Platform)",
+        codex: "Login nativo `codex` oppure OpenAI API key configurata in Codex",
+        claude_code: "Login nativo `claude` oppure Anthropic API key",
+      },
+      testing: "Verifica…",
+      testConnection: "Verifica connessione",
+      handshakeCompleted: "Handshake initialize completato.",
+    },
+    providers: {
+      intro: "Provider remoti iniettati automaticamente in OpenCode. Le API key restano nel keyring di sistema e non vengono mai scritte su disco.",
+      groupTitle: "Provider Remoti",
+      empty: "Nessun provider remoto configurato.",
+      modelsCount: "{enabled}/{total} modelli",
+      keySaved: "Key salvata",
+      noKey: "Nessuna key",
+      refreshAriaLabel: "Aggiorna modelli di {name}",
+      refreshTitle: "Aggiorna modelli da /models",
+      hideModelsAriaLabel: "Nascondi modelli di {name}",
+      showModelsAriaLabel: "Mostra modelli di {name}",
+      collapseModelsTitle: "Comprimi modelli",
+      manageModelsTitle: "Gestisci modelli",
+      removeProviderAriaLabel: "Rimuovi provider {name}",
+      removeProviderTitle: "Rimuovi provider",
+      filterModelsPlaceholder: "Filtra modelli…",
+      filterModelsAriaLabel: "Filtra modelli di {name}",
+      enableAll: "Abilita tutti",
+      disableAll: "Disabilita tutti",
+      noModelsMatch: "Nessun modello corrisponde al filtro.",
+      supportsImagesTitle: "Supporta immagini",
+      injectModelAriaLabel: "Inietta modello {id} in OpenCode",
+      addGroupTitle: "Aggiungi Provider Remoti",
+      idPlaceholder: "id (es. openrouter)",
+      idAriaLabel: "ID provider",
+      displayNamePlaceholder: "Nome visualizzato",
+      displayNameAriaLabel: "Nome visualizzato",
+      protocolAriaLabel: "Protocollo provider",
+      manualModelPlaceholder: "ID modello manuale (fallback se manca /models)",
+      manualModelAriaLabel: "ID modello manuale",
+      apiKeyPlaceholder: "API key",
+      apiKeyAriaLabel: "API key",
+      saving: "Importazione modelli…",
+      saveAndImport: "Salva e importa modelli",
+      idInvalidError: "ID provider: usa solo lettere, numeri, '-' o '_'.",
+      nameRequiredError: "Inserisci un nome visualizzato per il provider.",
+      validationFallbackError: "Errore validazione provider.",
+      savedWithWarning: "Provider '{id}' salvato ({envHint}). {warning}",
+      savedAndImported: "Provider '{id}' salvato: {count} modelli importati da /models e iniettati in OpenCode ({envHint}).",
+      refreshedModels: "Provider '{id}' aggiornato: {count} modelli disponibili da /models.",
+    },
+    mcp: {
+      introPrefix: "Server Model Context Protocol esposti alle sessioni ACP v1 e a OpenCode. I server predefiniti sono gestiti da roomie; i server utente sono salvati in",
+      introSuffix: ".",
+      roomieGroupTitle: "Roomie MCP",
+      screenDesc: "Bridge locale su loopback che cattura lo schermo escludendo la finestra di roomie. Protetto da token effimero e opt-in per singola chat dalla barra del composer.",
+      skillsDescPrefix: "Espone le Agent Skills (",
+      skillsDescSuffix: ") su richiesta agli agenti ACP v1 e OpenCode.",
+      activeCount: "{enabled}/{total} attive",
+      manage: "Gestisci",
+      userGroupTitle: "User MCP",
+      empty: "Nessun server MCP utente configurato.",
+      enableAriaLabel: "Abilita server MCP {id}",
+      removeAriaLabel: "Rimuovi server MCP {id}",
+      removeTitle: "Rimuovi server MCP",
+      addTitle: "Aggiungi server MCP",
+      idPlaceholder: "id (es. filesystem)",
+      idAriaLabel: "ID server MCP",
+      transportAriaLabel: "Trasporto server MCP",
+      transportStdio: "stdio (locale)",
+      transportHttp: "HTTP (remoto / loopback)",
+      commandPlaceholder: "Comando (es. npx o uvx)",
+      commandAriaLabel: "Comando server MCP",
+      argsPlaceholder: "Argomenti (es. -y @modelcontextprotocol/server-filesystem /tmp)",
+      argsAriaLabel: "Argomenti server MCP",
+      envVarsLabel: "Variabili ambiente opzionali (KEY=VALUE, una per riga)",
+      envVarsAriaLabel: "Variabili ambiente MCP",
+      urlAriaLabel: "URL server MCP",
+      headersLabel: "Header HTTP opzionali (Nome: Valore, uno per riga)",
+      headersAriaLabel: "Header HTTP MCP",
+      secretHintPrefix: "Per token o API key usa riferimenti",
+      secretHintSuffix: "invece di salvare segreti in chiaro.",
+      saving: "Salvataggio…",
+      addButton: "Aggiungi server MCP",
+      idInvalidError: "ID server MCP: usa solo lettere, numeri, '-' o '_'.",
+      reservedIdError: "L'ID 'roomie-screen' è riservato a Roomie MCP.",
+      stdioCommandRequiredError: "Inserisci un comando per il server MCP stdio.",
+      invalidEnvLineError: "Riga env non valida: '{line}'. Usa il formato KEY=VALUE.",
+      httpUrlInvalidError: "L'URL del server MCP HTTP deve iniziare con http:// o https://.",
+      invalidHeaderLineError: "Header non valido: '{line}'. Usa il formato Nome: Valore.",
+      savedNotice: "Server MCP '{id}' salvato. Le nuove sessioni lo riceveranno automaticamente.",
+    },
+    skills: {
+      introPrefix: "Agent Skills (",
+      introMiddle: ") esposte su richiesta agli agenti ACP v1 e a OpenCode tramite il server MCP predefinito",
+      introSuffix: ". Le skill predefinite di roomie sono in sola lettura.",
+      availableGroupTitle: "Skills disponibili",
+      detectedTitle: "Elenco skills rilevate",
+      activeSummary: "{enabled}/{total} attive nelle cartelle configurate.",
+      scanning: "Scansione…",
+      rescan: "Riscansiona",
+      emptyPrefix: "Nessuna skill trovata. Inserisci cartelle contenenti",
+      emptySuffix: "nella cartella predefinita o aggiungi un percorso extra qui sotto.",
+      builtinTooltip: "Skill di default di roomie (sola lettura)",
+      enableAriaLabel: "Abilita skill {name}",
+      deleteAriaLabel: "Elimina skill {name}",
+      deleteTitle: "Elimina skill",
+      dirsGroupTitle: "Cartelle skills",
+      defaultDirDesc: "Cartella predefinita per le skill utente create o aggiornate dagli agenti.",
+      extraDirDesc: "Cartella extra",
+      removeDirAriaLabel: "Rimuovi cartella skills {dir}",
+      removeDirTitle: "Rimuovi cartella",
+      addDirTitle: "Aggiungi cartella extra",
+      addDirPlaceholder: "/percorso/assoluto/cartella-skills",
+      addDirAriaLabel: "Aggiungi cartella skills",
+      addDirButton: "Aggiungi cartella",
+      addDirRequiredError: "Inserisci il percorso assoluto di una cartella skills.",
+    },
+  },
+};
+
+export const TRANSLATIONS: Record<Language, Translations> = {
+  en,
+  it,
+};
+
+export function getTranslations(language: Language = DEFAULT_LANGUAGE): Translations {
+  return TRANSLATIONS[language] ?? TRANSLATIONS[DEFAULT_LANGUAGE];
+}
+
+export function formatMessage(
+  template: string,
+  vars: Record<string, string | number>,
+): string {
+  return template.replace(/\{(\w+)\}/g, (_, key: string) =>
+    key in vars ? String(vars[key]) : `{${key}}`,
+  );
+}
+
+interface I18nContextValue {
+  language: Language;
+  t: Translations;
+}
+
+const I18nContext = createContext<I18nContextValue>({
+  language: DEFAULT_LANGUAGE,
+  t: TRANSLATIONS[DEFAULT_LANGUAGE],
+});
+
+export function I18nProvider({
+  language,
+  children,
+}: {
+  language: Language;
+  children: ReactNode;
+}) {
+  const resolvedLanguage: Language = language === "it" ? "it" : "en";
+  const value = useMemo<I18nContextValue>(
+    () => ({
+      language: resolvedLanguage,
+      t: TRANSLATIONS[resolvedLanguage],
+    }),
+    [resolvedLanguage],
+  );
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nContextValue {
+  return useContext(I18nContext);
+}

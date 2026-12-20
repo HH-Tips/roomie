@@ -1,0 +1,88 @@
+use std::sync::Arc;
+
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::drawer::{AppState, DrawerState, PermissionProfile, DRAWER_STATE_EVENT};
+use crate::error::AppResult;
+use crate::platform::PlatformOverlay;
+
+#[tauri::command]
+pub fn drawer_get_state(state: State<'_, Arc<AppState>>) -> AppResult<DrawerState> {
+    state.get_drawer_state()
+}
+
+#[tauri::command]
+pub fn drawer_set_open(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    overlay: State<'_, Arc<dyn PlatformOverlay>>,
+    open: bool,
+) -> AppResult<DrawerState> {
+    let next = state.set_drawer_open(open)?;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = overlay.set_drawer_input_region(&window, open);
+    }
+    let _ = app.emit(DRAWER_STATE_EVENT, &next);
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn drawer_set_pinned(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    pinned: bool,
+) -> AppResult<DrawerState> {
+    let next = state.set_drawer_pinned(pinned)?;
+    let _ = app.emit(DRAWER_STATE_EVENT, &next);
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn drawer_set_permission_profile(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    profile: PermissionProfile,
+) -> AppResult<DrawerState> {
+    let next = state.set_permission_profile(profile)?;
+    let _ = app.emit(DRAWER_STATE_EVENT, &next);
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn drawer_set_vertical_resize(
+    app: AppHandle,
+    overlay: State<'_, Arc<dyn PlatformOverlay>>,
+    active: bool,
+    height_px: u16,
+) -> AppResult<Option<u16>> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(None);
+    };
+    overlay.set_vertical_resize_active(&window, active, height_px)
+}
+
+#[tauri::command]
+pub fn drawer_open_external_url(url: String) -> AppResult<()> {
+    crate::platform::open_external_url(&url)
+}
+
+#[tauri::command]
+pub fn drawer_load_history(state: State<'_, Arc<AppState>>) -> AppResult<Vec<serde_json::Value>> {
+    state.load_history()
+}
+
+#[tauri::command]
+pub fn drawer_save_history(
+    state: State<'_, Arc<AppState>>,
+    items: Vec<serde_json::Value>,
+) -> AppResult<()> {
+    state.save_history(&items)
+}
+
+#[tauri::command]
+pub fn drawer_search_history(
+    state: State<'_, Arc<AppState>>,
+    query: String,
+) -> AppResult<Vec<crate::storage::db::HistorySearchHit>> {
+    state.search_history(&query)
+}

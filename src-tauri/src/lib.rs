@@ -1,0 +1,562 @@
+pub mod acp;
+pub mod commands;
+pub mod context;
+pub mod drawer;
+pub mod error;
+pub mod handoff;
+pub mod mascot;
+pub mod notifications;
+pub mod platform;
+pub mod providers;
+pub mod storage;
+pub mod stt;
+
+use std::sync::Arc;
+
+use tauri::{Emitter, Manager};
+
+use crate::acp::{
+    AcpManager, AcpStreamEvent, ScreenCaptureBridge, SkillsMcpBridge, ACP_STREAM_EVENT,
+};
+use crate::drawer::AppState;
+use crate::notifications::{maybe_notify, NotificationEventKind};
+use crate::platform::{current_notifications, current_screenshot, PlatformOverlay};
+use crate::storage::{RoomieConfig, StoragePaths};
+
+struct FullscreenMonitorStop {
+    stop: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let overlay: Arc<dyn PlatformOverlay> = Arc::from(platform::current_overlay());
+    let custom_adapters = StoragePaths::resolve()
+        .ok()
+        .and_then(|paths| RoomieConfig::load(&paths.config_file).ok())
+        .map(|cfg| cfg.custom_adapters)
+        .unwrap_or_default();
+
+    let app_state = Arc::new(AppState::from_storage());
+    let acp_manager = Arc::new(AcpManager::with_custom_adapters(custom_adapters));
+    if let Ok(initial_mcps) = app_state.list_mcp_servers() {
+        acp_manager.set_user_mcp_servers(initial_mcps);
+    }
+
+    let state_for_perm = Arc::clone(&app_state);
+    acp_manager.set_permission_profile_provider(Arc::new(move || {
+        state_for_perm.get_permission_profile()
+    }));
+
+    let acp_for_setup = Arc::clone(&acp_manager);
+    let state_for_setup = Arc::clone(&app_state);
+    let overlay_for_setup = Arc::clone(&overlay);
+
+    let builder = tauri::Builder::default()
+        .manage(overlay)
+        .manage(app_state)
+        .manage(acp_manager)
+        .setup(move |app| {
+            let app_handle = app.handle().clone();
+            let state_notify = Arc::clone(&state_for_setup);
+
+            acp_for_setup.set_event_sink(Arc::new(move |event: AcpStreamEvent| {
+                let _ = app_handle.emit(ACP_STREAM_EVENT, &event);
+
+                let (kind, title, body, session_id) = match &event {
+                    AcpStreamEvent::PermissionRequested { request } => (
+                        Some(NotificationEventKind::PermissionRequested),
+                        request.title.clone(),
+                        request.description.clone(),
+                        Some(request.session_id.as_str()),
+                    ),
+                    AcpStreamEvent::PromptCompleted {
+                        session_id,
+                        stop_reason,
+                    } if stop_reason != "cancelled" => (
+                        Some(NotificationEventKind::TaskCompleted),
+                        String::new(),
+                        session_id.clone(),
+                        Some(session_id.as_str()),
+                    ),
+                    _ => (None, String::new(), String::new(), None),
+                };
+
+                if let Some(notif_kind) = kind {
+                    if let (Ok(settings), Ok(drawer)) =
+                        (state_notify.get_settings(), state_notify.get_drawer_state())
+                    {
+                        let (notif_title, notif_body) = match (notif_kind, settings.language) {
+                            (NotificationEventKind::TaskCompleted, crate::drawer::Language::En) => {
+                                (
+                                    "Response ready".to_string(),
+                                    format!("Session {body} completed."),
+                                )
+                            }
+                            (NotificationEventKind::TaskCompleted, crate::drawer::Language::It) => {
+                                (
+                                    "Risposta pronta".to_string(),
+                                    format!("Sessione {body} completata."),
+                                )
+                            }
+                            _ => (title, body),
+                        };
+                        let focused = app_handle
+                            .get_webview_window("main")
+                            .and_then(|w| w.is_focused().ok())
+                            .unwrap_or(false);
+                        let _ = maybe_notify(
+                            current_notifications().as_ref(),
+                            settings.notifications_enabled,
+                            drawer.is_open,
+                            focused,
+                            settings.language,
+                            notif_kind,
+                            &notif_title,
+                            &notif_body,
+                            session_id,
+                        );
+                    }
+                }
+            }));
+
+            let app_for_screen = app.handle().clone();
+            let overlay_for_screen = Arc::clone(&overlay_for_setup);
+            let screen_capture_fn = Arc::new(move || {
+                let window = app_for_screen.get_webview_window("main");
+                let was_visible = window
+                    .as_ref()
+                    .and_then(|w| w.is_visible().ok())
+                    .unwrap_or(false);
+                if was_visible {
+                    if let Some(ref w) = window {
+                        let _ = overlay_for_screen.hide_drawer(w);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(160));
+                }
+                let result = current_screenshot().capture_screen_png_base64();
+                if was_visible {
+                    if let Some(ref w) = window {
+                        let _ = overlay_for_screen.show_drawer(w);
+                    }
+                }
+                result
+            });
+            if let Ok(bridge) = ScreenCaptureBridge::start(screen_capture_fn) {
+                let bridge = Arc::new(bridge);
+                acp_for_setup.set_screen_bridge(Arc::clone(&bridge));
+                app.manage(bridge);
+            }
+
+            let state_for_skills = Arc::clone(&state_for_setup);
+            let default_skills_dir = state_for_setup.skills_dir().unwrap_or_default();
+            if let Ok(skills_bridge) = SkillsMcpBridge::start(
+                default_skills_dir.clone(),
+                Arc::new(move || {
+                    state_for_skills.skills_overview().unwrap_or(
+                        crate::acp::skills_mcp::SkillsOverview {
+                            skills_dir: default_skills_dir.to_string_lossy().into_owned(),
+                            extra_dirs: Vec::new(),
+                            skills: Vec::new(),
+                        },
+                    )
+                }),
+            ) {
+                let skills_bridge = Arc::new(skills_bridge);
+                let app_for_skills_changed = app.handle().clone();
+                let state_for_skills_changed = Arc::clone(&state_for_setup);
+                skills_bridge.set_skills_changed_hook(Arc::new(move || {
+                    if let Ok(overview) = state_for_skills_changed.skills_overview() {
+                        let _ = app_for_skills_changed.emit(
+                            crate::acp::skills_mcp::SKILLS_UPDATED_EVENT,
+                            overview,
+                        );
+                    }
+                }));
+                let app_for_confirm = app.handle().clone();
+                let overlay_for_confirm = Arc::clone(&overlay_for_setup);
+                let state_for_confirm = Arc::clone(&state_for_setup);
+                let bridge_for_confirm = Arc::clone(&skills_bridge);
+                let app_for_deleted = app.handle().clone();
+                let state_for_deleted = Arc::clone(&state_for_setup);
+                skills_bridge.set_delete_hooks(
+                    Arc::new(move |payload| {
+                        let rx = bridge_for_confirm
+                            .register_delete_confirmation(&payload.request_id)?;
+                        if let Ok(next_drawer) = state_for_confirm.set_drawer_open(true) {
+                            let _ = app_for_confirm.emit(
+                                crate::drawer::DRAWER_STATE_EVENT,
+                                &next_drawer,
+                            );
+                        }
+                        if let Some(window) = app_for_confirm.get_webview_window("main") {
+                            let _ = overlay_for_confirm.set_drawer_input_region(&window, true);
+                            let _ = overlay_for_confirm.show_drawer(&window);
+                            let _ = window.set_focus();
+                        }
+                        if let Err(e) = app_for_confirm.emit(
+                            crate::acp::skills_mcp::SKILL_DELETE_REQUEST_EVENT,
+                            payload,
+                        ) {
+                            bridge_for_confirm.cancel_delete_confirmation(&payload.request_id);
+                            return Err(format!(
+                                "Impossibile mostrare la conferma eliminazione: {e}"
+                            ));
+                        }
+                        bridge_for_confirm.await_delete_confirmation(
+                            &payload.request_id,
+                            rx,
+                            "skill",
+                        )
+                    }),
+                    Arc::new(move |deleted| {
+                        let _ = state_for_deleted.cleanup_disabled_skill(&deleted.id, &deleted.name);
+                        if let Ok(overview) = state_for_deleted.skills_overview() {
+                            let _ = app_for_deleted.emit(
+                                crate::acp::skills_mcp::SKILLS_UPDATED_EVENT,
+                                overview,
+                            );
+                        }
+                    }),
+                );
+                let state_for_mcp_list = Arc::clone(&state_for_setup);
+                let state_for_mcp_save = Arc::clone(&state_for_setup);
+                let acp_for_mcp_save = Arc::clone(&acp_for_setup);
+                let app_for_mcp_save = app.handle().clone();
+                let state_for_mcp_toggle = Arc::clone(&state_for_setup);
+                let acp_for_mcp_toggle = Arc::clone(&acp_for_setup);
+                let app_for_mcp_toggle = app.handle().clone();
+                let state_for_mcp_delete = Arc::clone(&state_for_setup);
+                let acp_for_mcp_delete = Arc::clone(&acp_for_setup);
+                let app_for_mcp_delete = app.handle().clone();
+                let app_for_mcp_save_confirm = app.handle().clone();
+                let overlay_for_mcp_save_confirm = Arc::clone(&overlay_for_setup);
+                let state_for_mcp_save_confirm = Arc::clone(&state_for_setup);
+                let bridge_for_mcp_save_confirm = Arc::clone(&skills_bridge);
+                let app_for_mcp_confirm = app.handle().clone();
+                let overlay_for_mcp_confirm = Arc::clone(&overlay_for_setup);
+                let state_for_mcp_confirm = Arc::clone(&state_for_setup);
+                let bridge_for_mcp_confirm = Arc::clone(&skills_bridge);
+                skills_bridge.set_mcp_hooks(crate::acp::skills_mcp::McpServerHooks {
+                    list: Arc::new(move || {
+                        state_for_mcp_list
+                            .list_mcp_servers()
+                            .map_err(|e| e.to_string())
+                    }),
+                    save: Arc::new(move |server| {
+                        let updated = state_for_mcp_save
+                            .upsert_mcp_server(server)
+                            .map_err(|e| e.to_string())?;
+                        acp_for_mcp_save.set_user_mcp_servers(updated.clone());
+                        acp_for_mcp_save.invalidate_adapter_when_idle("opencode");
+                        let _ = app_for_mcp_save.emit(
+                            crate::acp::skills_mcp::MCP_SERVERS_UPDATED_EVENT,
+                            &updated,
+                        );
+                        Ok(updated)
+                    }),
+                    set_enabled: Arc::new(move |id, enabled| {
+                        let updated = state_for_mcp_toggle
+                            .set_mcp_server_enabled(id, enabled)
+                            .map_err(|e| e.to_string())?;
+                        acp_for_mcp_toggle.set_user_mcp_servers(updated.clone());
+                        acp_for_mcp_toggle.invalidate_adapter_when_idle("opencode");
+                        let _ = app_for_mcp_toggle.emit(
+                            crate::acp::skills_mcp::MCP_SERVERS_UPDATED_EVENT,
+                            &updated,
+                        );
+                        Ok(updated)
+                    }),
+                    delete: Arc::new(move |id| {
+                        let updated = state_for_mcp_delete
+                            .delete_mcp_server(id)
+                            .map_err(|e| e.to_string())?;
+                        acp_for_mcp_delete.set_user_mcp_servers(updated.clone());
+                        acp_for_mcp_delete.invalidate_adapter_when_idle("opencode");
+                        let _ = app_for_mcp_delete.emit(
+                            crate::acp::skills_mcp::MCP_SERVERS_UPDATED_EVENT,
+                            &updated,
+                        );
+                        Ok(updated)
+                    }),
+                    confirm_save: Some(Arc::new(move |payload| {
+                        let rx = bridge_for_mcp_save_confirm
+                            .register_delete_confirmation(&payload.request_id)?;
+                        if let Ok(next_drawer) = state_for_mcp_save_confirm.set_drawer_open(true) {
+                            let _ = app_for_mcp_save_confirm.emit(
+                                crate::drawer::DRAWER_STATE_EVENT,
+                                &next_drawer,
+                            );
+                        }
+                        if let Some(window) = app_for_mcp_save_confirm.get_webview_window("main") {
+                            let _ = overlay_for_mcp_save_confirm
+                                .set_drawer_input_region(&window, true);
+                            let _ = overlay_for_mcp_save_confirm.show_drawer(&window);
+                            let _ = window.set_focus();
+                        }
+                        if let Err(e) = app_for_mcp_save_confirm
+                            .emit(crate::acp::skills_mcp::MCP_SAVE_REQUEST_EVENT, payload)
+                        {
+                            bridge_for_mcp_save_confirm
+                                .cancel_delete_confirmation(&payload.request_id);
+                            return Err(format!(
+                                "Impossibile mostrare la conferma salvataggio MCP: {e}"
+                            ));
+                        }
+                        bridge_for_mcp_save_confirm.await_confirmation(
+                            &payload.request_id,
+                            rx,
+                            "salvataggio server MCP",
+                        )
+                    })),
+                    confirm_delete: Some(Arc::new(move |payload| {
+                        let rx = bridge_for_mcp_confirm
+                            .register_delete_confirmation(&payload.request_id)?;
+                        if let Ok(next_drawer) = state_for_mcp_confirm.set_drawer_open(true) {
+                            let _ = app_for_mcp_confirm.emit(
+                                crate::drawer::DRAWER_STATE_EVENT,
+                                &next_drawer,
+                            );
+                        }
+                        if let Some(window) = app_for_mcp_confirm.get_webview_window("main") {
+                            let _ = overlay_for_mcp_confirm.set_drawer_input_region(&window, true);
+                            let _ = overlay_for_mcp_confirm.show_drawer(&window);
+                            let _ = window.set_focus();
+                        }
+                        if let Err(e) = app_for_mcp_confirm
+                            .emit(crate::acp::skills_mcp::MCP_DELETE_REQUEST_EVENT, payload)
+                        {
+                            bridge_for_mcp_confirm.cancel_delete_confirmation(&payload.request_id);
+                            return Err(format!(
+                                "Impossibile mostrare la conferma eliminazione MCP: {e}"
+                            ));
+                        }
+                        bridge_for_mcp_confirm.await_delete_confirmation(
+                            &payload.request_id,
+                            rx,
+                            "MCP",
+                        )
+                    })),
+                });
+                let state_for_mascot_list = Arc::clone(&state_for_setup);
+                let state_for_mascot_get = Arc::clone(&state_for_setup);
+                let state_for_mascot_save = Arc::clone(&state_for_setup);
+                let app_for_mascot_save = app.handle().clone();
+                let state_for_mascot_active = Arc::clone(&state_for_setup);
+                let app_for_mascot_active = app.handle().clone();
+                let state_for_mascot_delete = Arc::clone(&state_for_setup);
+                let app_for_mascot_delete = app.handle().clone();
+                let app_for_mascot_confirm = app.handle().clone();
+                let overlay_for_mascot_confirm = Arc::clone(&overlay_for_setup);
+                let state_for_mascot_confirm = Arc::clone(&state_for_setup);
+                let bridge_for_mascot_confirm = Arc::clone(&skills_bridge);
+                skills_bridge.set_mascot_hooks(crate::acp::skills_mcp::MascotHooks {
+                    list: Arc::new(move || {
+                        state_for_mascot_list
+                            .mascots_overview()
+                            .map_err(|e| e.to_string())
+                    }),
+                    get: Arc::new(move |id| {
+                        state_for_mascot_get
+                            .get_mascot(id)
+                            .map_err(|e| e.to_string())
+                    }),
+                    save: Arc::new(move |def, must_not_exist| {
+                        let updated = state_for_mascot_save
+                            .save_mascot(def, must_not_exist)
+                            .map_err(|e| e.to_string())?;
+                        let _ = app_for_mascot_save
+                            .emit(crate::mascot::MASCOTS_UPDATED_EVENT, &updated);
+                        Ok(updated)
+                    }),
+                    set_active: Arc::new(move |id| {
+                        let updated = state_for_mascot_active
+                            .set_active_mascot(id)
+                            .map_err(|e| e.to_string())?;
+                        let _ = app_for_mascot_active
+                            .emit(crate::mascot::MASCOTS_UPDATED_EVENT, &updated);
+                        Ok(updated)
+                    }),
+                    delete: Arc::new(move |id| {
+                        let updated = state_for_mascot_delete
+                            .delete_mascot(id)
+                            .map_err(|e| e.to_string())?;
+                        let _ = app_for_mascot_delete
+                            .emit(crate::mascot::MASCOTS_UPDATED_EVENT, &updated);
+                        Ok(updated)
+                    }),
+                    confirm_delete: Arc::new(move |payload| {
+                        let rx = bridge_for_mascot_confirm
+                            .register_delete_confirmation(&payload.request_id)?;
+                        if let Ok(next_drawer) = state_for_mascot_confirm.set_drawer_open(true) {
+                            let _ = app_for_mascot_confirm.emit(
+                                crate::drawer::DRAWER_STATE_EVENT,
+                                &next_drawer,
+                            );
+                        }
+                        if let Some(window) = app_for_mascot_confirm.get_webview_window("main") {
+                            let _ =
+                                overlay_for_mascot_confirm.set_drawer_input_region(&window, true);
+                            let _ = overlay_for_mascot_confirm.show_drawer(&window);
+                            let _ = window.set_focus();
+                        }
+                        if let Err(e) = app_for_mascot_confirm
+                            .emit(crate::mascot::MASCOT_DELETE_REQUEST_EVENT, payload)
+                        {
+                            bridge_for_mascot_confirm
+                                .cancel_delete_confirmation(&payload.request_id);
+                            return Err(format!(
+                                "Impossibile mostrare la conferma eliminazione mascotte: {e}"
+                            ));
+                        }
+                        bridge_for_mascot_confirm.await_delete_confirmation(
+                            &payload.request_id,
+                            rx,
+                            "mascotte",
+                        )
+                    }),
+                });
+                acp_for_setup.set_skills_bridge(Arc::clone(&skills_bridge));
+                app.manage(skills_bridge);
+            }
+
+            if let Some(window) = app.get_webview_window("main") {
+                let initial_height = state_for_setup
+                    .get_settings()
+                    .map(|s| s.height_px)
+                    .unwrap_or(540);
+                overlay_for_setup.configure_top_edge_window(&window, initial_height)?;
+            }
+
+            if let Ok(Some(initial_state)) =
+                state_for_setup.set_fullscreen_suppressed(overlay_for_setup.is_fullscreen_active())
+            {
+                let _ = app
+                    .handle()
+                    .emit(crate::drawer::DRAWER_STATE_EVENT, &initial_state);
+            }
+
+            let monitor_stop = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+            app.manage(FullscreenMonitorStop {
+                stop: Arc::clone(&monitor_stop),
+            });
+            let monitor_app = app.handle().clone();
+            let monitor_state = Arc::clone(&state_for_setup);
+            let monitor_overlay = Arc::clone(&overlay_for_setup);
+            let _ = std::thread::Builder::new()
+                .name("roomie-fullscreen-monitor".into())
+                .spawn(move || {
+                    let (lock, cvar) = &*monitor_stop;
+                    let interval = std::time::Duration::from_millis(750);
+                    loop {
+                        let Ok(guard) = lock.lock() else {
+                            break;
+                        };
+                        let (guard, _) = match cvar.wait_timeout_while(guard, interval, |stop| !*stop)
+                        {
+                            Ok(res) => res,
+                            Err(_) => break,
+                        };
+                        if *guard {
+                            break;
+                        }
+                        drop(guard);
+
+                        let is_fs = monitor_overlay.is_fullscreen_active();
+                        if let Ok(Some(next_state)) =
+                            monitor_state.set_fullscreen_suppressed(is_fs)
+                        {
+                            let _ =
+                                monitor_app.emit(crate::drawer::DRAWER_STATE_EVENT, &next_state);
+                        }
+                    }
+                });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::drawer::drawer_get_state,
+            commands::drawer::drawer_set_open,
+            commands::drawer::drawer_set_pinned,
+            commands::drawer::drawer_set_permission_profile,
+            commands::drawer::drawer_set_vertical_resize,
+            commands::drawer::drawer_open_external_url,
+            commands::drawer::drawer_load_history,
+            commands::drawer::drawer_save_history,
+            commands::drawer::drawer_search_history,
+            commands::settings::settings_get,
+            commands::settings::settings_update,
+            commands::settings::settings_runtime_info,
+            commands::settings::mcp_list,
+            commands::settings::mcp_save,
+            commands::settings::mcp_set_enabled,
+            commands::settings::mcp_delete,
+            commands::settings::skills_list,
+            commands::settings::skills_set_enabled,
+            commands::settings::skills_add_dir,
+            commands::settings::skills_remove_dir,
+            commands::settings::skills_delete,
+            commands::settings::skills_resolve_delete_request,
+            commands::settings::mcp_resolve_save_request,
+            commands::settings::mcp_resolve_delete_request,
+            commands::settings::mascots_list,
+            commands::settings::mascots_get,
+            commands::settings::mascots_save,
+            commands::settings::mascots_set_active,
+            commands::settings::mascots_delete,
+            commands::settings::mascots_resolve_delete_request,
+            commands::acp::acp_list_harnesses,
+            commands::acp::acp_list_sessions,
+            commands::acp::acp_close_session,
+            commands::acp::acp_initialize_harness,
+            commands::acp::acp_create_session,
+            commands::acp::acp_resume_session,
+            commands::acp::acp_set_chat_screen_capture,
+            commands::acp::acp_send_prompt,
+            commands::acp::acp_set_config_option,
+            commands::acp::acp_cancel_prompt,
+            commands::acp::acp_resolve_permission,
+            commands::providers::providers_list,
+            commands::providers::providers_save,
+            commands::providers::providers_refresh_models,
+            commands::providers::providers_set_models_enabled,
+            commands::providers::providers_delete,
+            commands::providers::providers_validate,
+            commands::providers::providers_set_secret,
+            commands::providers::providers_has_secret,
+            commands::providers::providers_delete_secret,
+            commands::providers::providers_discover_local,
+            commands::context::context_default_cwd,
+            commands::context::context_search_paths,
+            commands::context::context_resolve_file_in_cwd,
+            commands::context::context_scan_secrets,
+            commands::handoff::handoff_preview,
+            commands::handoff::handoff_open_terminal,
+            commands::handoff::handoff_open_ide,
+            commands::stt::stt_validate_config,
+        ]);
+
+    let app = match builder.build(tauri::generate_context!()) {
+        Ok(app) => app,
+        Err(err) => {
+            eprintln!("Errore durante la build di roomie: {err}");
+            return;
+        }
+    };
+
+    app.run(|handle, event| {
+        if let tauri::RunEvent::ExitRequested { .. } = event {
+            if let Some(acp) = handle.try_state::<Arc<AcpManager>>() {
+                acp.shutdown_all();
+            }
+            if let Some(monitor) = handle.try_state::<FullscreenMonitorStop>() {
+                let (lock, cvar) = &*monitor.stop;
+                if let Ok(mut stopped) = lock.lock() {
+                    *stopped = true;
+                    cvar.notify_all();
+                }
+            }
+            if let Some(overlay) = handle.try_state::<Arc<dyn PlatformOverlay>>() {
+                overlay.cleanup();
+            }
+        }
+    });
+}

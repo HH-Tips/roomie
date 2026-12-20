@@ -1,0 +1,210 @@
+use std::sync::Arc;
+
+use serde::Serialize;
+use tauri::State;
+
+use crate::acp::AcpManager;
+use crate::drawer::AppState;
+use crate::error::{AppError, AppResult};
+use crate::platform::current_keyring;
+use crate::providers::{
+    discover_local_candidates, fetch_remote_models, merge_remote_models, validate_provider,
+    CustomProviderConfig, CustomProviderView, LocalDiscoveryCandidate,
+};
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveProviderResponse {
+    pub providers: Vec<CustomProviderView>,
+    pub imported_count: usize,
+    pub fetch_warning: Option<String>,
+}
+
+fn to_provider_views(providers: Vec<CustomProviderConfig>) -> Vec<CustomProviderView> {
+    let kr = current_keyring();
+    providers
+        .into_iter()
+        .map(|config| {
+            let has_secret = kr.has_secret(&config.secret_ref).unwrap_or(false);
+            CustomProviderView { config, has_secret }
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn providers_list(state: State<'_, Arc<AppState>>) -> AppResult<Vec<CustomProviderView>> {
+    let providers = state.list_custom_providers()?;
+    Ok(to_provider_views(providers))
+}
+
+#[tauri::command]
+pub async fn providers_save(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    mut provider: CustomProviderConfig,
+    api_key: Option<String>,
+    auto_fetch_models: Option<bool>,
+) -> AppResult<SaveProviderResponse> {
+    validate_provider(&provider)?;
+
+    let provided_secret = api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    if let Some(ref secret) = provided_secret {
+        let kr = current_keyring();
+        kr.set_secret(&provider.secret_ref, secret)?;
+    }
+
+    let mut imported_count = 0usize;
+    let mut fetch_warning: Option<String> = None;
+
+    if auto_fetch_models.unwrap_or(true) {
+        let effective_key = match provided_secret {
+            Some(s) => Some(s),
+            None => current_keyring().get_secret(&provider.secret_ref).ok().flatten(),
+        };
+        let protocol = provider.protocol;
+        let base_url = provider.base_url.clone();
+
+        let fetch_result = tauri::async_runtime::spawn_blocking(move || {
+            fetch_remote_models(protocol, &base_url, effective_key.as_deref())
+        })
+        .await
+        .map_err(|e| AppError::Provider(format!("errore task fetch modelli: {e}")))?;
+
+        match fetch_result {
+            Ok(fetched) if !fetched.is_empty() => {
+                imported_count = fetched.len();
+                let mut merged = merge_remote_models(&provider.models, fetched);
+                for manual in &provider.models {
+                    if !merged.iter().any(|m| m.id == manual.id) {
+                        merged.push(manual.clone());
+                    }
+                }
+                provider.models = merged;
+            }
+            Ok(_) => {
+                fetch_warning = Some(
+                    "L'endpoint /models non ha restituito modelli; mantenuta la configurazione manuale."
+                        .into(),
+                );
+            }
+            Err(err) => {
+                fetch_warning = Some(format!(
+                    "Impossibile importare automaticamente da /models ({err}). Mantenuti eventuali modelli manuali."
+                ));
+            }
+        }
+    }
+
+    let updated = state.upsert_custom_provider(provider)?;
+    acp.invalidate_adapter("opencode");
+    Ok(SaveProviderResponse {
+        providers: to_provider_views(updated),
+        imported_count,
+        fetch_warning,
+    })
+}
+
+#[tauri::command]
+pub async fn providers_refresh_models(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    provider_id: String,
+) -> AppResult<SaveProviderResponse> {
+    let mut provider = state
+        .list_custom_providers()?
+        .into_iter()
+        .find(|p| p.id == provider_id)
+        .ok_or_else(|| AppError::NotFound(format!("provider remoto non trovato: {provider_id}")))?;
+
+    let api_key = current_keyring()
+        .get_secret(&provider.secret_ref)
+        .ok()
+        .flatten();
+    let protocol = provider.protocol;
+    let base_url = provider.base_url.clone();
+
+    let fetched = tauri::async_runtime::spawn_blocking(move || {
+        fetch_remote_models(protocol, &base_url, api_key.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::Provider(format!("errore task aggiornamento modelli: {e}")))??;
+
+    let imported_count = fetched.len();
+    let fetch_warning = if fetched.is_empty() {
+        Some("L'endpoint /models ha restituito 0 modelli.".into())
+    } else {
+        provider.models = merge_remote_models(&provider.models, fetched);
+        None
+    };
+
+    let updated = state.upsert_custom_provider(provider)?;
+    acp.invalidate_adapter("opencode");
+    Ok(SaveProviderResponse {
+        providers: to_provider_views(updated),
+        imported_count,
+        fetch_warning,
+    })
+}
+
+#[tauri::command]
+pub fn providers_set_models_enabled(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    provider_id: String,
+    model_ids: Vec<String>,
+    enabled: bool,
+) -> AppResult<Vec<CustomProviderView>> {
+    let updated = state.set_custom_provider_models_enabled(&provider_id, &model_ids, enabled)?;
+    acp.invalidate_adapter("opencode");
+    Ok(to_provider_views(updated))
+}
+
+#[tauri::command]
+pub fn providers_delete(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    provider_id: String,
+    secret_ref: String,
+) -> AppResult<Vec<CustomProviderView>> {
+    let kr = current_keyring();
+    let _ = kr.delete_secret(&secret_ref);
+    let updated = state.delete_custom_provider(&provider_id)?;
+    acp.invalidate_adapter("opencode");
+    Ok(to_provider_views(updated))
+}
+
+#[tauri::command]
+pub fn providers_validate(provider: CustomProviderConfig) -> AppResult<()> {
+    validate_provider(&provider)
+}
+
+#[tauri::command]
+pub fn providers_set_secret(account: String, secret: String) -> AppResult<()> {
+    let kr = current_keyring();
+    kr.set_secret(&account, &secret)
+}
+
+#[tauri::command]
+pub fn providers_has_secret(account: String) -> AppResult<bool> {
+    let kr = current_keyring();
+    kr.has_secret(&account)
+}
+
+#[tauri::command]
+pub fn providers_delete_secret(account: String) -> AppResult<()> {
+    let kr = current_keyring();
+    kr.delete_secret(&account)
+}
+
+#[tauri::command]
+pub async fn providers_discover_local() -> AppResult<Vec<LocalDiscoveryCandidate>> {
+    tauri::async_runtime::spawn_blocking(discover_local_candidates)
+        .await
+        .map_err(|e| AppError::Provider(format!("errore task discovery: {e}")))
+}
+
