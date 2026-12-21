@@ -81,6 +81,14 @@ export interface Translations {
     screenCaptureEnableTitle: string;
     screenCaptureEnabledNotice: string;
     screenCaptureDisabledNotice: string;
+    pttStartAriaLabel: string;
+    pttStartTitle: string;
+    pttStopAriaLabel: string;
+    pttStopTitle: string;
+    pttCancelAriaLabel: string;
+    pttRecordingLabel: string;
+    pttTranscribingLabel: string;
+    pttEmptyNotice: string;
     loadingOptions: string;
     selectModel: string;
     stopGenerationAriaLabel: string;
@@ -311,6 +319,28 @@ export interface Translations {
       widthAriaLabel: string;
       notificationsTitle: string;
       notificationsDesc: string;
+      hotkeyTitle: string;
+      hotkeyDesc: string;
+      hotkeyApply: string;
+      hotkeySaved: string;
+      autostartTitle: string;
+      autostartDesc: string;
+      sttGroup: string;
+      sttBackendTitle: string;
+      sttBackendDesc: string;
+      sttBackendLocal: string;
+      sttBackendOpenai: string;
+      sttBackendDisabled: string;
+      sttWhisperBinaryTitle: string;
+      sttEndpointTitle: string;
+      sttModelTitle: string;
+      sttLanguageTitle: string;
+      sttApiKeyTitle: string;
+      sttApiKeySaved: string;
+      sttApiKeyPlaceholder: string;
+      sttSaveKey: string;
+      sttDeleteKey: string;
+      sttSaved: string;
       sessionsGroup: string;
       permissionProfileTitle: string;
       permissionProfileDesc: string;
@@ -517,6 +547,14 @@ const en: Translations = {
     screenCaptureEnableTitle: "Allow the agent to capture the screen in this chat (opt-in)",
     screenCaptureEnabledNotice: "Screen capture enabled for this chat.",
     screenCaptureDisabledNotice: "Screen capture disabled for this chat.",
+    pttStartAriaLabel: "Start voice dictation (push-to-talk)",
+    pttStartTitle: "Dictate prompt (STT before send)",
+    pttStopAriaLabel: "Stop recording and transcribe",
+    pttStopTitle: "Stop & transcribe",
+    pttCancelAriaLabel: "Cancel voice recording",
+    pttRecordingLabel: "Recording…",
+    pttTranscribingLabel: "Transcribing…",
+    pttEmptyNotice: "No speech detected in the recording.",
     loadingOptions: "Loading options…",
     selectModel: "Select model",
     stopGenerationAriaLabel: "Stop generation",
@@ -773,6 +811,28 @@ const en: Translations = {
       widthAriaLabel: "Drawer width (screen percentage)",
       notificationsTitle: "System notifications",
       notificationsDesc: "Only when the drawer is collapsed or unfocused.",
+      hotkeyTitle: "Global hotkey",
+      hotkeyDesc: "System shortcut to toggle the drawer (e.g. Ctrl+Alt+Space).",
+      hotkeyApply: "Apply",
+      hotkeySaved: "Global hotkey updated.",
+      autostartTitle: "Launch at login",
+      autostartDesc: "Start silently collapsed on the top edge when you sign in.",
+      sttGroup: "Voice input (STT)",
+      sttBackendTitle: "Transcription backend",
+      sttBackendDesc: "Audio is transcribed inside roomie before sending the prompt.",
+      sttBackendLocal: "Local Whisper",
+      sttBackendOpenai: "OpenAI-compatible API",
+      sttBackendDisabled: "Disabled",
+      sttWhisperBinaryTitle: "Whisper CLI binary",
+      sttEndpointTitle: "STT API endpoint",
+      sttModelTitle: "Model",
+      sttLanguageTitle: "Language (or auto)",
+      sttApiKeyTitle: "API key (OS keyring)",
+      sttApiKeySaved: "Saved in keyring",
+      sttApiKeyPlaceholder: "sk-...",
+      sttSaveKey: "Save key",
+      sttDeleteKey: "Remove key",
+      sttSaved: "STT settings saved.",
       sessionsGroup: "Sessions",
       permissionProfileTitle: "Default permission profile",
       permissionProfileDesc: "ACP v1 is a cooperative protocol, not an operating system sandbox.",
@@ -991,6 +1051,14 @@ const it: Translations = {
     screenCaptureEnableTitle: "Consenti all'agente di catturare lo schermo in questa chat (opt-in)",
     screenCaptureEnabledNotice: "Cattura schermo abilitata per questa chat.",
     screenCaptureDisabledNotice: "Cattura schermo disabilitata per questa chat.",
+    pttStartAriaLabel: "Avvia dettatura vocale (push-to-talk)",
+    pttStartTitle: "Detta prompt (STT prima dell'invio)",
+    pttStopAriaLabel: "Ferma registrazione e trascrivi",
+    pttStopTitle: "Ferma e trascrivi",
+    pttCancelAriaLabel: "Annulla registrazione vocale",
+    pttRecordingLabel: "Registrazione…",
+    pttTranscribingLabel: "Trascrizione…",
+    pttEmptyNotice: "Nessun parlato rilevato nella registrazione.",
     loadingOptions: "Caricamento opzioni…",
     selectModel: "Seleziona modello",
     stopGenerationAriaLabel: "Interrompi generazione",
@@ -1247,6 +1315,28 @@ const it: Translations = {
       widthAriaLabel: "Larghezza del drawer (percentuale schermo)",
       notificationsTitle: "Notifiche di sistema",
       notificationsDesc: "Solo quando il drawer è collassato o senza focus.",
+      hotkeyTitle: "Scorciatoia globale",
+      hotkeyDesc: "Hotkey di sistema per aprire/chiudere il drawer (es. Ctrl+Alt+Space).",
+      hotkeyApply: "Applica",
+      hotkeySaved: "Scorciatoia globale aggiornata.",
+      autostartTitle: "Avvio al login",
+      autostartDesc: "Avvia silenziosamente collassato sul bordo superiore all'accesso.",
+      sttGroup: "Input vocale (STT)",
+      sttBackendTitle: "Backend di trascrizione",
+      sttBackendDesc: "L'audio viene trascritto dentro roomie prima di inviare il prompt.",
+      sttBackendLocal: "Whisper locale",
+      sttBackendOpenai: "API OpenAI-compatibile",
+      sttBackendDisabled: "Disabilitato",
+      sttWhisperBinaryTitle: "Binario Whisper CLI",
+      sttEndpointTitle: "Endpoint API STT",
+      sttModelTitle: "Modello",
+      sttLanguageTitle: "Lingua (o auto)",
+      sttApiKeyTitle: "API key (keyring OS)",
+      sttApiKeySaved: "Salvata nel keyring",
+      sttApiKeyPlaceholder: "sk-...",
+      sttSaveKey: "Salva chiave",
+      sttDeleteKey: "Rimuovi chiave",
+      sttSaved: "Impostazioni STT salvate.",
       sessionsGroup: "Sessioni",
       permissionProfileTitle: "Profilo permessi predefinito",
       permissionProfileDesc: "ACP v1 è un protocollo cooperativo, non una sandbox del sistema operativo.",

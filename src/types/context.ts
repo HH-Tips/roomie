@@ -37,3 +37,9 @@ export interface SttConfig {
   model?: string;
   language?: string;
 }
+
+export interface TranscriptionResult {
+  text: string;
+  backend: SttBackendKind;
+  durationMs: number;
+}

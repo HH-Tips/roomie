@@ -53,6 +53,183 @@ pub(crate) fn is_rect_covering_monitor(
         && win.3 >= mon.3
 }
 
+/// Scorciatoia globale normalizzata (cross-platform).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedHotkey {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub super_key: bool,
+    pub key: String,
+}
+
+/// Analizza una specifica hotkey (es. `"Ctrl+Alt+Space"`, `"Super+Shift+R"`, `"Alt+F2"`).
+pub fn parse_hotkey_spec(raw: &str) -> AppResult<ParsedHotkey> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(crate::error::AppError::Validation(
+            "Hotkey vuota".into(),
+        ));
+    }
+    let mut ctrl = false;
+    let mut alt = false;
+    let mut shift = false;
+    let mut super_key = false;
+    let mut key: Option<String> = None;
+
+    for part in trimmed.split('+') {
+        let token = part.trim();
+        if token.is_empty() {
+            return Err(crate::error::AppError::Validation(format!(
+                "Hotkey non valida: '{trimmed}'"
+            )));
+        }
+        match token.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => ctrl = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            "super" | "meta" | "win" | "cmd" => super_key = true,
+            other => {
+                if key.is_some() {
+                    return Err(crate::error::AppError::Validation(format!(
+                        "Troppi tasti principali nella hotkey: '{trimmed}'"
+                    )));
+                }
+                let normalized = match other {
+                    "space" => "Space".to_string(),
+                    "tab" => "Tab".to_string(),
+                    "enter" | "return" => "Enter".to_string(),
+                    "esc" | "escape" => "Escape".to_string(),
+                    "backspace" => "Backspace".to_string(),
+                    "up" => "Up".to_string(),
+                    "down" => "Down".to_string(),
+                    "left" => "Left".to_string(),
+                    "right" => "Right".to_string(),
+                    s if s.len() == 1 && s.as_bytes()[0].is_ascii_alphanumeric() => {
+                        s.to_ascii_uppercase()
+                    }
+                    s if s.starts_with('f') && s.len() >= 2 && s.len() <= 3 => {
+                        let num = s[1..].parse::<u8>().ok().filter(|n| (1..=12).contains(n));
+                        match num {
+                            Some(n) => format!("F{n}"),
+                            None => {
+                                return Err(crate::error::AppError::Validation(format!(
+                                    "Tasto non supportato nella hotkey: '{token}'"
+                                )));
+                            }
+                        }
+                    }
+                    _ => {
+                        return Err(crate::error::AppError::Validation(format!(
+                            "Tasto non supportato nella hotkey: '{token}'"
+                        )));
+                    }
+                };
+                key = Some(normalized);
+            }
+        }
+    }
+
+    if !(ctrl || alt || shift || super_key) {
+        return Err(crate::error::AppError::Validation(
+            "La hotkey deve includere almeno un modificatore (Ctrl, Alt, Shift o Super)".into(),
+        ));
+    }
+    let Some(key) = key else {
+        return Err(crate::error::AppError::Validation(
+            "La hotkey deve includere un tasto principale".into(),
+        ));
+    };
+
+    Ok(ParsedHotkey {
+        ctrl,
+        alt,
+        shift,
+        super_key,
+        key,
+    })
+}
+
+/// Formatta una hotkey nella sintassi XDG GlobalShortcuts (`preferred_trigger`).
+#[allow(dead_code)]
+pub(crate) fn format_xdg_shortcut_trigger(hk: &ParsedHotkey) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    if hk.ctrl {
+        parts.push("CTRL");
+    }
+    if hk.alt {
+        parts.push("ALT");
+    }
+    if hk.shift {
+        parts.push("SHIFT");
+    }
+    if hk.super_key {
+        parts.push("LOGO");
+    }
+    let key_part = match hk.key.as_str() {
+        "Space" => "space".to_string(),
+        "Enter" => "Return".to_string(),
+        "Escape" => "Escape".to_string(),
+        "Tab" => "Tab".to_string(),
+        "Backspace" => "BackSpace".to_string(),
+        "Up" | "Down" | "Left" | "Right" => hk.key.clone(),
+        other if other.starts_with('F') && other.len() >= 2 => other.to_string(),
+        other => other.to_ascii_lowercase(),
+    };
+    let mut out = parts.join("+");
+    out.push('+');
+    out.push_str(&key_part);
+    out
+}
+
+/// Mappa il tasto normalizzato al nome keysym X11 per `XStringToKeysym`.
+#[allow(dead_code)]
+pub(crate) fn x11_keysym_name(key: &str) -> String {
+    match key {
+        "Space" => "space".to_string(),
+        "Enter" => "Return".to_string(),
+        "Escape" => "Escape".to_string(),
+        "Tab" => "Tab".to_string(),
+        "Backspace" => "BackSpace".to_string(),
+        "Up" | "Down" | "Left" | "Right" => key.to_string(),
+        other if other.starts_with('F') && other.len() >= 2 => other.to_string(),
+        other => other.to_ascii_lowercase(),
+    }
+}
+
+/// Mappa il tasto normalizzato al codice virtual-key Win32 (`VK_*`).
+#[allow(dead_code)]
+pub(crate) fn win32_virtual_key(key: &str) -> Option<u32> {
+    match key {
+        "Space" => Some(0x20),
+        "Tab" => Some(0x09),
+        "Enter" => Some(0x0D),
+        "Escape" => Some(0x1B),
+        "Backspace" => Some(0x08),
+        "Left" => Some(0x25),
+        "Up" => Some(0x26),
+        "Right" => Some(0x27),
+        "Down" => Some(0x28),
+        other if other.len() == 1 => {
+            let b = other.as_bytes()[0].to_ascii_uppercase();
+            if b.is_ascii_alphanumeric() {
+                Some(u32::from(b))
+            } else {
+                None
+            }
+        }
+        other if other.starts_with('F') && other.len() >= 2 => {
+            let n = other[1..].parse::<u32>().ok()?;
+            if (1..=12).contains(&n) {
+                Some(0x70 + (n - 1))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Calcola l'altezza massima logica utilizzabile per la finestra top-edge su un dato monitor.
 pub(crate) fn compute_max_window_height(mon_logical_h: f64) -> f64 {
     (mon_logical_h - 24.0).max(400.0).round()
@@ -436,6 +613,29 @@ pub trait TerminalLauncher: Send + Sync {
     ) -> AppResult<()>;
 }
 
+/// Avvio automatico al login (silenzioso, drawer collassato).
+pub trait AutostartBackend: Send + Sync {
+    fn is_enabled(&self) -> AppResult<bool>;
+    fn set_enabled(&self, enabled: bool) -> AppResult<()>;
+}
+
+/// Registrazione di una scorciatoia globale di sistema per aprire/chiudere il drawer.
+pub trait GlobalHotkeyBackend: Send + Sync {
+    fn register_hotkey(
+        &self,
+        spec: &str,
+        on_trigger: std::sync::Arc<dyn Fn() + Send + Sync>,
+    ) -> AppResult<String>;
+    fn unregister(&self);
+}
+
+/// Cattura audio push-to-talk (restituisce byte WAV PCM 16 kHz mono s16le).
+pub trait AudioRecorderBackend: Send + Sync {
+    fn start_recording(&self) -> AppResult<()>;
+    fn stop_recording(&self) -> AppResult<Vec<u8>>;
+    fn cancel_recording(&self);
+}
+
 /// Bundle factory per tutti i servizi OS astratti.
 pub fn current_overlay() -> Box<dyn PlatformOverlay> {
     #[cfg(target_os = "linux")]
@@ -535,6 +735,51 @@ pub fn current_launcher() -> Box<dyn TerminalLauncher> {
     #[cfg(target_os = "windows")]
     {
         Box::new(windows::WindowsLauncher)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Box::new(UnsupportedPlatform)
+    }
+}
+
+pub fn current_autostart() -> Box<dyn AutostartBackend> {
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxAutostart)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsAutostart)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Box::new(UnsupportedPlatform)
+    }
+}
+
+pub fn current_global_hotkey() -> Box<dyn GlobalHotkeyBackend> {
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxGlobalHotkey::default())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsGlobalHotkey::default())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Box::new(UnsupportedPlatform)
+    }
+}
+
+pub fn current_audio_recorder() -> Box<dyn AudioRecorderBackend> {
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxAudioRecorder::default())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsAudioRecorder::default())
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
@@ -665,6 +910,51 @@ impl TerminalLauncher for UnsupportedPlatform {
     }
 }
 
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+impl AutostartBackend for UnsupportedPlatform {
+    fn is_enabled(&self) -> AppResult<bool> {
+        Ok(false)
+    }
+
+    fn set_enabled(&self, _enabled: bool) -> AppResult<()> {
+        Err(crate::error::AppError::Platform(
+            "autostart non supportato su questa piattaforma".into(),
+        ))
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+impl GlobalHotkeyBackend for UnsupportedPlatform {
+    fn register_hotkey(
+        &self,
+        _spec: &str,
+        _on_trigger: std::sync::Arc<dyn Fn() + Send + Sync>,
+    ) -> AppResult<String> {
+        Err(crate::error::AppError::Platform(
+            "hotkey globale non supportata su questa piattaforma".into(),
+        ))
+    }
+
+    fn unregister(&self) {}
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+impl AudioRecorderBackend for UnsupportedPlatform {
+    fn start_recording(&self) -> AppResult<()> {
+        Err(crate::error::AppError::Stt(
+            "registrazione audio non supportata su questa piattaforma".into(),
+        ))
+    }
+
+    fn stop_recording(&self) -> AppResult<Vec<u8>> {
+        Err(crate::error::AppError::Stt(
+            "registrazione audio non supportata su questa piattaforma".into(),
+        ))
+    }
+
+    fn cancel_recording(&self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -720,5 +1010,29 @@ mod tests {
             (0, 0, 1920, 1080)
         ));
         assert!(!is_rect_covering_monitor((0, 0, 1920, 1080), (0, 0, 0, 0)));
+    }
+
+    #[test]
+    fn parse_hotkey_spec_and_mappings() {
+        let hk = parse_hotkey_spec("Ctrl+Alt+Space").expect("valid hotkey");
+        assert!(hk.ctrl && hk.alt && !hk.shift && !hk.super_key);
+        assert_eq!(hk.key, "Space");
+        assert_eq!(format_xdg_shortcut_trigger(&hk), "CTRL+ALT+space");
+        assert_eq!(x11_keysym_name(&hk.key), "space");
+        assert_eq!(win32_virtual_key(&hk.key), Some(0x20));
+
+        let super_hk = parse_hotkey_spec("meta + shift + r").expect("valid super hotkey");
+        assert_eq!(format_xdg_shortcut_trigger(&super_hk), "SHIFT+LOGO+r");
+        assert_eq!(win32_virtual_key(&super_hk.key), Some(u32::from(b'R')));
+
+        let fn_hk = parse_hotkey_spec("Alt+F12").expect("valid F12 hotkey");
+        assert_eq!(format_xdg_shortcut_trigger(&fn_hk), "ALT+F12");
+        assert_eq!(win32_virtual_key(&fn_hk.key), Some(0x7B));
+
+        assert!(parse_hotkey_spec("").is_err());
+        assert!(parse_hotkey_spec("Space").is_err());
+        assert!(parse_hotkey_spec("Ctrl+Alt").is_err());
+        assert!(parse_hotkey_spec("Ctrl+F13").is_err());
+        assert!(parse_hotkey_spec("Ctrl+A+B").is_err());
     }
 }

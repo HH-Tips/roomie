@@ -27,6 +27,8 @@ import type {
   SecretFinding,
   SkillDeleteRequest,
   SkillsOverview,
+  SttConfig,
+  TranscriptionResult,
 } from "@/types";
 
 export const DEFAULT_DRAWER_SETTINGS: DrawerSettings = {
@@ -617,5 +619,94 @@ export const ipc = {
       return () => undefined;
     }
     return getCurrentWebview().onDragDropEvent(handler);
+  },
+
+  async getSttConfig(): Promise<SttConfig> {
+    if (!isTauriRuntime()) {
+      return {
+        backend: "local_whisper",
+        whisperBinary: "whisper-cli",
+        model: "base",
+        language: "auto",
+      };
+    }
+    return invoke<SttConfig>("stt_get_config");
+  },
+
+  async updateSttConfig(config: SttConfig): Promise<SttConfig> {
+    requireTauri();
+    return invoke<SttConfig>("stt_update_config", { config });
+  },
+
+  async setSttApiKey(secret: string): Promise<void> {
+    requireTauri();
+    await invoke<void>("stt_set_api_key", { secret });
+  },
+
+  async hasSttApiKey(): Promise<boolean> {
+    if (!isTauriRuntime()) {
+      return false;
+    }
+    return invoke<boolean>("stt_has_api_key");
+  },
+
+  async deleteSttApiKey(): Promise<void> {
+    requireTauri();
+    await invoke<void>("stt_delete_api_key");
+  },
+
+  async sttStartRecording(): Promise<void> {
+    requireTauri();
+    await invoke<void>("stt_start_recording");
+  },
+
+  async sttStopAndTranscribe(): Promise<TranscriptionResult> {
+    requireTauri();
+    return invoke<TranscriptionResult>("stt_stop_and_transcribe");
+  },
+
+  async sttCancelRecording(): Promise<void> {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    await invoke<void>("stt_cancel_recording");
+  },
+
+  async onFocusComposer(handler: () => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<void>("roomie://focus-composer", () => {
+      handler();
+    });
+  },
+
+  async onOpenSettings(handler: () => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<void>("roomie://open-settings", () => {
+      handler();
+    });
+  },
+
+  async onSettingsUpdated(
+    handler: (settings: DrawerSettings) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<DrawerSettings>("roomie://settings-updated", (event) => {
+      handler(event.payload);
+    });
+  },
+
+  async onAdaptersRestarted(handler: () => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<void>("roomie://adapters-restarted", () => {
+      handler();
+    });
   },
 };

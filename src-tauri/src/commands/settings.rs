@@ -9,7 +9,7 @@ use crate::context::default_cwd;
 use crate::drawer::{AppState, DrawerSettings};
 use crate::error::AppResult;
 use crate::mascot::{MascotDefinition, MascotsOverview, MASCOTS_UPDATED_EVENT};
-use crate::platform::PlatformOverlay;
+use crate::platform::{current_autostart, parse_hotkey_spec, GlobalHotkeyBackend, PlatformOverlay};
 
 #[tauri::command]
 pub fn settings_get(state: State<'_, Arc<AppState>>) -> AppResult<DrawerSettings> {
@@ -21,11 +21,39 @@ pub fn settings_update(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
     overlay: State<'_, Arc<dyn PlatformOverlay>>,
+    hotkey: State<'_, Arc<dyn GlobalHotkeyBackend>>,
     settings: DrawerSettings,
 ) -> AppResult<DrawerSettings> {
+    let previous = state.get_settings()?;
+    if settings.autostart_enabled != previous.autostart_enabled {
+        current_autostart().set_enabled(settings.autostart_enabled)?;
+    }
+
+    let prev_hk = previous.hotkey.trim();
+    let next_hk = settings.hotkey.trim();
+    if next_hk != prev_hk {
+        if next_hk.is_empty() {
+            hotkey.unregister();
+        } else {
+            let _ = parse_hotkey_spec(next_hk)?;
+            let app_cb = app.clone();
+            let state_cb = Arc::clone(&state);
+            let overlay_cb = Arc::clone(&overlay);
+            hotkey.register_hotkey(
+                next_hk,
+                Arc::new(move || {
+                    crate::toggle_drawer_from_system(&app_cb, &state_cb, &overlay_cb);
+                }),
+            )?;
+        }
+    }
+
     let updated = state.update_settings(settings)?;
     if let Some(window) = app.get_webview_window("main") {
         let _ = overlay.sync_window_geometry(&window, updated.height_px);
+    }
+    if let Some(tray_handles) = app.try_state::<crate::TrayMenuHandles>() {
+        let _ = tray_handles.pause_hover.set_checked(updated.pause_hover);
     }
     Ok(updated)
 }

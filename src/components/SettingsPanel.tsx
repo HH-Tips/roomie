@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
@@ -45,6 +45,8 @@ import type {
   SaveProviderResponse,
   SkillEntry,
   SkillsOverview,
+  SttBackendKind,
+  SttConfig,
   ThemeMode,
 } from "@/types";
 
@@ -58,6 +60,8 @@ type SettingsSection =
 
 interface SettingsPanelProps {
   settings: DrawerSettings;
+  sttConfig: SttConfig;
+  sttHasApiKey: boolean;
   activeHarnessId: string;
   opencodeDbPath: string;
   harnesses: HarnessDescriptor[];
@@ -65,7 +69,10 @@ interface SettingsPanelProps {
   mcpServers: McpServerConfig[];
   skillsOverview: SkillsOverview;
   mascotsOverview: MascotsOverview;
-  onUpdate: (patch: Partial<DrawerSettings>) => void;
+  onUpdate: (patch: Partial<DrawerSettings>) => Promise<void> | void;
+  onUpdateSttConfig: (config: SttConfig) => Promise<void>;
+  onSetSttApiKey: (secret: string) => Promise<void>;
+  onDeleteSttApiKey: () => Promise<void>;
   onInitializeHarness: (harnessId: string) => Promise<void>;
   onAddProvider: (
     provider: CustomProviderConfig,
@@ -231,6 +238,8 @@ function SettingsRow({
 
 export function SettingsPanel({
   settings,
+  sttConfig,
+  sttHasApiKey,
   activeHarnessId,
   opencodeDbPath,
   harnesses,
@@ -239,6 +248,9 @@ export function SettingsPanel({
   skillsOverview,
   mascotsOverview,
   onUpdate,
+  onUpdateSttConfig,
+  onSetSttApiKey,
+  onDeleteSttApiKey,
   onInitializeHarness,
   onAddProvider,
   onRefreshProviderModels,
@@ -274,6 +286,94 @@ export function SettingsPanel({
     { id: "skills", label: t.settings.sections.skills },
     { id: "mascot", label: t.settings.sections.mascot },
   ];
+
+  const [hotkeyDraft, setHotkeyDraft] = useState(settings.hotkey);
+  const [hotkeySaving, setHotkeySaving] = useState(false);
+  const [hotkeyNotice, setHotkeyNotice] = useState<string | null>(null);
+  const [hotkeyError, setHotkeyError] = useState<string | null>(null);
+  const [autostartError, setAutostartError] = useState<string | null>(null);
+
+  const [sttDraft, setSttDraft] = useState<SttConfig>(sttConfig);
+  const [sttApiKeyDraft, setSttApiKeyDraft] = useState("");
+  const [sttSaving, setSttSaving] = useState(false);
+  const [sttNotice, setSttNotice] = useState<string | null>(null);
+  const [sttError, setSttError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHotkeyDraft(settings.hotkey);
+  }, [settings.hotkey]);
+
+  useEffect(() => {
+    setSttDraft(sttConfig);
+  }, [sttConfig]);
+
+  const handleApplyHotkey = async () => {
+    setHotkeySaving(true);
+    setHotkeyNotice(null);
+    setHotkeyError(null);
+    try {
+      await onUpdate({ hotkey: hotkeyDraft.trim() });
+      setHotkeyNotice(t.settings.general.hotkeySaved);
+    } catch (err) {
+      setHotkeyError(formatIpcError(err));
+    } finally {
+      setHotkeySaving(false);
+    }
+  };
+
+  const handleToggleAutostart = async (next: boolean) => {
+    setAutostartError(null);
+    try {
+      await onUpdate({ autostartEnabled: next });
+    } catch (err) {
+      setAutostartError(formatIpcError(err));
+    }
+  };
+
+  const handleSaveStt = async (override?: SttConfig) => {
+    const target = override ?? sttDraft;
+    setSttSaving(true);
+    setSttNotice(null);
+    setSttError(null);
+    try {
+      await onUpdateSttConfig(target);
+      setSttNotice(t.settings.general.sttSaved);
+    } catch (err) {
+      setSttError(formatIpcError(err));
+    } finally {
+      setSttSaving(false);
+    }
+  };
+
+  const handleSaveSttKey = async () => {
+    const trimmed = sttApiKeyDraft.trim();
+    if (!trimmed) return;
+    setSttSaving(true);
+    setSttNotice(null);
+    setSttError(null);
+    try {
+      await onSetSttApiKey(trimmed);
+      setSttApiKeyDraft("");
+      setSttNotice(t.settings.general.sttApiKeySaved);
+    } catch (err) {
+      setSttError(formatIpcError(err));
+    } finally {
+      setSttSaving(false);
+    }
+  };
+
+  const handleDeleteSttKey = async () => {
+    setSttSaving(true);
+    setSttNotice(null);
+    setSttError(null);
+    try {
+      await onDeleteSttApiKey();
+    } catch (err) {
+      setSttError(formatIpcError(err));
+    } finally {
+      setSttSaving(false);
+    }
+  };
 
   // Stato form Provider Remoti
   const [pId, setPId] = useState("");
@@ -827,6 +927,253 @@ export function SettingsPanel({
                   onChange={(next) => onUpdate({ notificationsEnabled: next })}
                 />
               </SettingsRow>
+
+              <SettingsRow
+                stacked
+                title={t.settings.general.hotkeyTitle}
+                desc={t.settings.general.hotkeyDesc}
+              >
+                <div className="settings-inline-row">
+                  <input
+                    type="text"
+                    className="text-input mono"
+                    value={hotkeyDraft}
+                    placeholder="Ctrl+Alt+Space"
+                    aria-label={t.settings.general.hotkeyTitle}
+                    onChange={(e) => setHotkeyDraft(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={hotkeySaving}
+                    onClick={() => void handleApplyHotkey()}
+                  >
+                    {t.settings.general.hotkeyApply}
+                  </button>
+                </div>
+                {hotkeyError && <div className="form-error">{hotkeyError}</div>}
+                {hotkeyNotice && (
+                  <div className="form-notice">{hotkeyNotice}</div>
+                )}
+              </SettingsRow>
+
+              <SettingsRow
+                title={t.settings.general.autostartTitle}
+                desc={
+                  autostartError ? (
+                    <span className="form-error">{autostartError}</span>
+                  ) : (
+                    t.settings.general.autostartDesc
+                  )
+                }
+              >
+                <Toggle
+                  label={t.settings.general.autostartTitle}
+                  checked={settings.autostartEnabled}
+                  onChange={(next) => void handleToggleAutostart(next)}
+                />
+              </SettingsRow>
+            </SettingsGroup>
+
+            <SettingsGroup title={t.settings.general.sttGroup}>
+              <SettingsRow
+                stacked
+                title={t.settings.general.sttBackendTitle}
+                desc={t.settings.general.sttBackendDesc}
+              >
+                <div
+                  role="radiogroup"
+                  aria-label={t.settings.general.sttBackendTitle}
+                  className="theme-grid"
+                >
+                  {(
+                    [
+                      { id: "local_whisper", label: t.settings.general.sttBackendLocal },
+                      {
+                        id: "openai_compatible_api",
+                        label: t.settings.general.sttBackendOpenai,
+                      },
+                      { id: "disabled", label: t.settings.general.sttBackendDisabled },
+                    ] as Array<{ id: SttBackendKind; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={sttDraft.backend === opt.id}
+                      className="theme-btn"
+                      onClick={() => {
+                        const next = { ...sttDraft, backend: opt.id };
+                        setSttDraft(next);
+                        void handleSaveStt(next);
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </SettingsRow>
+
+              {sttDraft.backend === "local_whisper" && (
+                <>
+                  <SettingsRow stacked title={t.settings.general.sttWhisperBinaryTitle}>
+                    <input
+                      type="text"
+                      className="text-input mono"
+                      value={sttDraft.whisperBinary ?? ""}
+                      placeholder="whisper-cli"
+                      aria-label={t.settings.general.sttWhisperBinaryTitle}
+                      onChange={(e) =>
+                        setSttDraft((prev) => ({
+                          ...prev,
+                          whisperBinary: e.target.value,
+                        }))
+                      }
+                    />
+                  </SettingsRow>
+                  <SettingsRow stacked title={t.settings.general.sttModelTitle}>
+                    <input
+                      type="text"
+                      className="text-input mono"
+                      value={sttDraft.model ?? ""}
+                      placeholder="base"
+                      aria-label={t.settings.general.sttModelTitle}
+                      onChange={(e) =>
+                        setSttDraft((prev) => ({ ...prev, model: e.target.value }))
+                      }
+                    />
+                  </SettingsRow>
+                  <SettingsRow stacked title={t.settings.general.sttLanguageTitle}>
+                    <div className="settings-inline-row">
+                      <input
+                        type="text"
+                        className="text-input mono"
+                        value={sttDraft.language ?? ""}
+                        placeholder="auto"
+                        aria-label={t.settings.general.sttLanguageTitle}
+                        onChange={(e) =>
+                          setSttDraft((prev) => ({
+                            ...prev,
+                            language: e.target.value,
+                          }))
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={sttSaving}
+                        onClick={() => void handleSaveStt()}
+                      >
+                        {t.common.save}
+                      </button>
+                    </div>
+                  </SettingsRow>
+                </>
+              )}
+
+              {sttDraft.backend === "openai_compatible_api" && (
+                <>
+                  <SettingsRow stacked title={t.settings.general.sttEndpointTitle}>
+                    <input
+                      type="text"
+                      className="text-input mono"
+                      value={sttDraft.apiEndpoint ?? ""}
+                      placeholder="https://api.openai.com/v1"
+                      aria-label={t.settings.general.sttEndpointTitle}
+                      onChange={(e) =>
+                        setSttDraft((prev) => ({
+                          ...prev,
+                          apiEndpoint: e.target.value,
+                        }))
+                      }
+                    />
+                  </SettingsRow>
+                  <SettingsRow stacked title={t.settings.general.sttModelTitle}>
+                    <input
+                      type="text"
+                      className="text-input mono"
+                      value={sttDraft.model ?? ""}
+                      placeholder="whisper-1"
+                      aria-label={t.settings.general.sttModelTitle}
+                      onChange={(e) =>
+                        setSttDraft((prev) => ({ ...prev, model: e.target.value }))
+                      }
+                    />
+                  </SettingsRow>
+                  <SettingsRow stacked title={t.settings.general.sttLanguageTitle}>
+                    <div className="settings-inline-row">
+                      <input
+                        type="text"
+                        className="text-input mono"
+                        value={sttDraft.language ?? ""}
+                        placeholder="auto"
+                        aria-label={t.settings.general.sttLanguageTitle}
+                        onChange={(e) =>
+                          setSttDraft((prev) => ({
+                            ...prev,
+                            language: e.target.value,
+                          }))
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={sttSaving}
+                        onClick={() => void handleSaveStt()}
+                      >
+                        {t.common.save}
+                      </button>
+                    </div>
+                  </SettingsRow>
+                  <SettingsRow
+                    stacked
+                    title={t.settings.general.sttApiKeyTitle}
+                    desc={
+                      sttHasApiKey ? (
+                        <span className="mono-muted">
+                          {t.settings.general.sttApiKeySaved}
+                        </span>
+                      ) : undefined
+                    }
+                  >
+                    <div className="settings-inline-row">
+                      <input
+                        type="password"
+                        className="text-input mono"
+                        value={sttApiKeyDraft}
+                        placeholder={t.settings.general.sttApiKeyPlaceholder}
+                        aria-label={t.settings.general.sttApiKeyTitle}
+                        onChange={(e) => setSttApiKeyDraft(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={sttSaving || !sttApiKeyDraft.trim()}
+                        onClick={() => void handleSaveSttKey()}
+                      >
+                        {t.settings.general.sttSaveKey}
+                      </button>
+                      {sttHasApiKey && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={sttSaving}
+                          onClick={() => void handleDeleteSttKey()}
+                        >
+                          {t.settings.general.sttDeleteKey}
+                        </button>
+                      )}
+                    </div>
+                  </SettingsRow>
+                </>
+              )}
+
+              {(sttError || sttNotice) && (
+                <div className="settings-row">
+                  {sttError && <div className="form-error">{sttError}</div>}
+                  {sttNotice && <div className="form-notice">{sttNotice}</div>}
+                </div>
+              )}
             </SettingsGroup>
 
             <SettingsGroup title={t.settings.general.sessionsGroup}>

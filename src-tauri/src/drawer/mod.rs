@@ -15,6 +15,7 @@ use crate::mascot::{
 };
 use crate::providers::{validate_provider, CustomProviderConfig};
 use crate::storage::{RoomieConfig, StoragePaths};
+use crate::stt::SttConfig;
 
 pub const DRAWER_STATE_EVENT: &str = "roomie://drawer-state";
 pub const MIN_DRAWER_WIDTH_PERCENT: u8 = 35;
@@ -193,6 +194,7 @@ pub struct AppState {
     pub mcp_servers: Mutex<Vec<McpServerConfig>>,
     pub disabled_skills: Mutex<Vec<String>>,
     pub extra_skill_dirs: Mutex<Vec<String>>,
+    pub stt_config: Mutex<SttConfig>,
     config_io_lock: Mutex<()>,
     history_io_lock: Mutex<()>,
     config_file: Option<PathBuf>,
@@ -230,6 +232,7 @@ impl AppState {
             mcp_servers: Mutex::new(loaded.mcp_servers),
             disabled_skills: Mutex::new(loaded.disabled_skills),
             extra_skill_dirs: Mutex::new(loaded.extra_skill_dirs),
+            stt_config: Mutex::new(loaded.stt),
             config_io_lock: Mutex::new(()),
             history_io_lock: Mutex::new(()),
             config_file: Some(paths.config_file),
@@ -787,6 +790,38 @@ impl AppState {
         self.update_config_file(|cfg| {
             cfg.mcp_servers = servers.to_vec();
         })
+    }
+
+    pub fn get_stt_config(&self) -> AppResult<SttConfig> {
+        self.stt_config
+            .lock()
+            .map(|g| g.clone())
+            .map_err(|_| AppError::State("mutex stt_config corrotto".into()))
+    }
+
+    pub fn update_stt_config(&self, config: SttConfig) -> AppResult<SttConfig> {
+        if config.backend != crate::stt::SttBackendKind::Disabled {
+            crate::stt::validate_stt_config(&config)?;
+        }
+        let next = {
+            let mut guard = self
+                .stt_config
+                .lock()
+                .map_err(|_| AppError::State("mutex stt_config corrotto".into()))?;
+            *guard = config.clone();
+            guard.clone()
+        };
+        let to_save = next.clone();
+        self.update_config_file(|cfg| {
+            cfg.stt = to_save;
+        })?;
+        Ok(next)
+    }
+
+    pub fn toggle_pause_hover(&self) -> AppResult<DrawerSettings> {
+        let mut next = self.get_settings()?;
+        next.pause_hover = !next.pause_hover;
+        self.update_settings(next)
     }
 }
 

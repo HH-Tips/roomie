@@ -20,16 +20,57 @@ use crate::acp::{
 };
 use crate::drawer::AppState;
 use crate::notifications::{maybe_notify, NotificationEventKind};
-use crate::platform::{current_notifications, current_screenshot, PlatformOverlay};
+use crate::platform::{
+    current_audio_recorder, current_global_hotkey, current_notifications, current_screenshot,
+    GlobalHotkeyBackend, PlatformOverlay,
+};
 use crate::storage::{RoomieConfig, StoragePaths};
+use crate::stt::SttManager;
+
+pub const FOCUS_COMPOSER_EVENT: &str = "roomie://focus-composer";
+pub const OPEN_SETTINGS_EVENT: &str = "roomie://open-settings";
+pub const SETTINGS_UPDATED_EVENT: &str = "roomie://settings-updated";
+pub const ADAPTERS_RESTARTED_EVENT: &str = "roomie://adapters-restarted";
+
+pub struct TrayMenuHandles {
+    pub pin: tauri::menu::CheckMenuItem<tauri::Wry>,
+    pub pause_hover: tauri::menu::CheckMenuItem<tauri::Wry>,
+}
 
 struct FullscreenMonitorStop {
     stop: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
 }
 
+/// Apre o chiude il drawer su trigger di sistema (hotkey globale o system tray).
+pub fn toggle_drawer_from_system(
+    app: &tauri::AppHandle,
+    state: &Arc<AppState>,
+    overlay: &Arc<dyn PlatformOverlay>,
+) {
+    let currently_open = state
+        .get_drawer_state()
+        .map(|s| s.is_open)
+        .unwrap_or(false);
+    let next_open = !currently_open;
+    if let Ok(next_drawer) = state.set_drawer_open(next_open) {
+        let _ = app.emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = overlay.set_drawer_input_region(&window, next_open);
+        if next_open {
+            let _ = overlay.show_drawer(&window);
+            let _ = window.set_focus();
+            let _ = app.emit(FOCUS_COMPOSER_EVENT, ());
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let start_collapsed = std::env::args().any(|arg| arg == "--autostart");
     let overlay: Arc<dyn PlatformOverlay> = Arc::from(platform::current_overlay());
+    let hotkey_backend: Arc<dyn GlobalHotkeyBackend> = Arc::from(current_global_hotkey());
+    let stt_manager = Arc::new(SttManager::new(current_audio_recorder()));
     let custom_adapters = StoragePaths::resolve()
         .ok()
         .and_then(|paths| RoomieConfig::load(&paths.config_file).ok())
@@ -50,9 +91,12 @@ pub fn run() {
     let acp_for_setup = Arc::clone(&acp_manager);
     let state_for_setup = Arc::clone(&app_state);
     let overlay_for_setup = Arc::clone(&overlay);
+    let hotkey_for_setup = Arc::clone(&hotkey_backend);
 
     let builder = tauri::Builder::default()
         .manage(overlay)
+        .manage(hotkey_backend)
+        .manage(stt_manager)
         .manage(app_state)
         .manage(acp_manager)
         .setup(move |app| {
@@ -425,6 +469,161 @@ pub fn run() {
                     .map(|s| s.height_px)
                     .unwrap_or(540);
                 overlay_for_setup.configure_top_edge_window(&window, initial_height)?;
+                if start_collapsed {
+                    if let Ok(next_drawer) = state_for_setup.set_drawer_open(false) {
+                        let _ = app
+                            .handle()
+                            .emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
+                    }
+                    let _ = overlay_for_setup.set_drawer_input_region(&window, false);
+                }
+            }
+
+            if let Ok(initial_settings) = state_for_setup.get_settings() {
+                let hk = initial_settings.hotkey.trim();
+                if !hk.is_empty() {
+                    let app_hk = app.handle().clone();
+                    let state_hk = Arc::clone(&state_for_setup);
+                    let overlay_hk = Arc::clone(&overlay_for_setup);
+                    if let Err(err) = hotkey_for_setup.register_hotkey(
+                        hk,
+                        Arc::new(move || {
+                            toggle_drawer_from_system(&app_hk, &state_hk, &overlay_hk);
+                        }),
+                    ) {
+                        eprintln!("roomie: hotkey globale '{hk}' non registrata: {err}");
+                    }
+                }
+
+                let is_it = matches!(initial_settings.language, crate::drawer::Language::It);
+                let is_pinned = state_for_setup
+                    .get_drawer_state()
+                    .map(|s| s.is_pinned)
+                    .unwrap_or(false);
+                let lbl_toggle = if is_it { "Mostra / Nascondi" } else { "Show / Hide" };
+                let lbl_pin = if is_it { "Mantieni aperto (Pin)" } else { "Pin open" };
+                let lbl_pause = if is_it { "Sospendi hover" } else { "Pause hover" };
+                let lbl_settings = if is_it { "Impostazioni" } else { "Settings" };
+                let lbl_restart = if is_it {
+                    "Riavvia adapter"
+                } else {
+                    "Restart adapters"
+                };
+                let lbl_quit = if is_it { "Esci" } else { "Quit" };
+
+                if let (Ok(item_toggle), Ok(item_pin), Ok(item_pause), Ok(sep1), Ok(item_settings), Ok(item_restart), Ok(sep2), Ok(item_quit)) = (
+                    tauri::menu::MenuItem::with_id(app, "tray_toggle", lbl_toggle, true, None::<&str>),
+                    tauri::menu::CheckMenuItem::with_id(app, "tray_pin", lbl_pin, true, is_pinned, None::<&str>),
+                    tauri::menu::CheckMenuItem::with_id(app, "tray_pause_hover", lbl_pause, true, initial_settings.pause_hover, None::<&str>),
+                    tauri::menu::PredefinedMenuItem::separator(app),
+                    tauri::menu::MenuItem::with_id(app, "tray_settings", lbl_settings, true, None::<&str>),
+                    tauri::menu::MenuItem::with_id(app, "tray_restart", lbl_restart, true, None::<&str>),
+                    tauri::menu::PredefinedMenuItem::separator(app),
+                    tauri::menu::MenuItem::with_id(app, "tray_quit", lbl_quit, true, None::<&str>),
+                ) {
+                    app.manage(TrayMenuHandles {
+                        pin: item_pin.clone(),
+                        pause_hover: item_pause.clone(),
+                    });
+                    if let Ok(menu) = tauri::menu::Menu::with_items(
+                        app,
+                        &[
+                            &item_toggle,
+                            &item_pin,
+                            &item_pause,
+                            &sep1,
+                            &item_settings,
+                            &item_restart,
+                            &sep2,
+                            &item_quit,
+                        ],
+                    ) {
+                        let tray_icon = app.default_window_icon().cloned().or_else(|| {
+                            tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png")).ok()
+                        });
+                        let app_menu = app.handle().clone();
+                        let state_menu = Arc::clone(&state_for_setup);
+                        let overlay_menu = Arc::clone(&overlay_for_setup);
+                        let acp_menu = Arc::clone(&acp_for_setup);
+                        let pin_handle = item_pin.clone();
+                        let pause_handle = item_pause.clone();
+
+                        let app_click = app.handle().clone();
+                        let state_click = Arc::clone(&state_for_setup);
+                        let overlay_click = Arc::clone(&overlay_for_setup);
+
+                        let mut builder = tauri::tray::TrayIconBuilder::with_id("roomie-tray")
+                            .menu(&menu)
+                            .tooltip("roomie")
+                            .show_menu_on_left_click(false)
+                            .on_tray_icon_event(move |_tray, event| {
+                                if let tauri::tray::TrayIconEvent::Click {
+                                    button: tauri::tray::MouseButton::Left,
+                                    button_state: tauri::tray::MouseButtonState::Up,
+                                    ..
+                                } = event
+                                {
+                                    toggle_drawer_from_system(
+                                        &app_click,
+                                        &state_click,
+                                        &overlay_click,
+                                    );
+                                }
+                            })
+                            .on_menu_event(move |_app, event| match event.id().as_ref() {
+                                "tray_toggle" => {
+                                    toggle_drawer_from_system(
+                                        &app_menu,
+                                        &state_menu,
+                                        &overlay_menu,
+                                    );
+                                }
+                                "tray_pin" => {
+                                    let current = state_menu
+                                        .get_drawer_state()
+                                        .map(|s| s.is_pinned)
+                                        .unwrap_or(false);
+                                    if let Ok(next) = state_menu.set_drawer_pinned(!current) {
+                                        let _ = pin_handle.set_checked(next.is_pinned);
+                                        let _ = app_menu
+                                            .emit(crate::drawer::DRAWER_STATE_EVENT, &next);
+                                    }
+                                }
+                                "tray_pause_hover" => {
+                                    if let Ok(updated) = state_menu.toggle_pause_hover() {
+                                        let _ = pause_handle.set_checked(updated.pause_hover);
+                                        let _ = app_menu.emit(SETTINGS_UPDATED_EVENT, &updated);
+                                    }
+                                }
+                                "tray_settings" => {
+                                    if let Ok(next) = state_menu.set_drawer_open(true) {
+                                        let _ = app_menu
+                                            .emit(crate::drawer::DRAWER_STATE_EVENT, &next);
+                                    }
+                                    if let Some(win) = app_menu.get_webview_window("main") {
+                                        let _ = overlay_menu.set_drawer_input_region(&win, true);
+                                        let _ = overlay_menu.show_drawer(&win);
+                                        let _ = win.set_focus();
+                                    }
+                                    let _ = app_menu.emit(OPEN_SETTINGS_EVENT, ());
+                                }
+                                "tray_restart" => {
+                                    acp_menu.shutdown_all();
+                                    let _ = app_menu.emit(ADAPTERS_RESTARTED_EVENT, ());
+                                }
+                                "tray_quit" => {
+                                    app_menu.exit(0);
+                                }
+                                _ => {}
+                            });
+                        if let Some(icon) = tray_icon {
+                            builder = builder.icon(icon);
+                        }
+                        if let Err(err) = builder.build(app) {
+                            eprintln!("roomie: impossibile creare system tray: {err}");
+                        }
+                    }
+                }
             }
 
             if let Ok(Some(initial_state)) =
@@ -532,6 +731,14 @@ pub fn run() {
             commands::handoff::handoff_open_terminal,
             commands::handoff::handoff_open_ide,
             commands::stt::stt_validate_config,
+            commands::stt::stt_get_config,
+            commands::stt::stt_update_config,
+            commands::stt::stt_set_api_key,
+            commands::stt::stt_has_api_key,
+            commands::stt::stt_delete_api_key,
+            commands::stt::stt_start_recording,
+            commands::stt::stt_stop_and_transcribe,
+            commands::stt::stt_cancel_recording,
         ]);
 
     let app = match builder.build(tauri::generate_context!()) {
@@ -544,6 +751,12 @@ pub fn run() {
 
     app.run(|handle, event| {
         if let tauri::RunEvent::ExitRequested { .. } = event {
+            if let Some(stt) = handle.try_state::<Arc<SttManager>>() {
+                stt.cancel_recording();
+            }
+            if let Some(hotkey) = handle.try_state::<Arc<dyn GlobalHotkeyBackend>>() {
+                hotkey.unregister();
+            }
             if let Some(acp) = handle.try_state::<Arc<AcpManager>>() {
                 acp.shutdown_all();
             }

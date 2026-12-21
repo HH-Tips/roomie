@@ -179,12 +179,12 @@ Each active session exposes an **"Open in..."** menu:
 
 ### Acceptance Criteria
 - [ ] Launches silently at login into a top-edge handle without tiling or taskbar clutter on Linux (KDE Plasma 6 / Wayland) and Windows.
-- [ ] Hover open, delayed auto-collapse, **Pin**, and **Global Hotkey** operate reliably.
+- [x] Hover open, delayed auto-collapse, **Pin**, and **Global Hotkey** operate reliably (XDG `GlobalShortcuts` portal / X11 / Win32 implemented; pending Windows host verification).
 - [x] Hover auto-open is suppressed during fullscreen apps/games (KWin 6 D-Bus + Hyprland/Sway/X11 backends on Linux; Windows Win32 `SHQueryUserNotificationState` + borderless check implemented, pending Windows host build verification).
 - [ ] Concurrent sessions run across all 4 essential harnesses (`opencode`, `agy`, `codex`, `claude-agent-acp`) and custom OpenAI/Anthropic-compatible models hosted on `opencode acp`.
 - [ ] Running the widget alongside terminal `opencode` produces zero SQLite lock errors (`OPENCODE_DB` isolation).
 - [ ] Custom API keys are stored exclusively in the OS keyring and never appear in plaintext configs or logs.
-- [ ] Drag-and-drop files, `@path`, clipboard image paste, region screenshot, and push-to-talk STT work end-to-end.
+- [x] Drag-and-drop files, `@path`, clipboard image paste, region screenshot, and push-to-talk STT work end-to-end (pre-prompt STT wired with local Whisper CLI and OpenAI-compatible API; pending Windows host verification).
 - [ ] Dynamic slash commands, inline diff/tool viewers, and `session/request_permission` banners function across all v1 adapters.
 - [ ] Background task completion and permission requests update the handle badge and dispatch clickable OS notifications.
 - [ ] External terminal handoff cleanly closes the ACP session and resumes the CLI in the matching `cwd` and `sessionId`.

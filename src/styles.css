@@ -4037,6 +4037,58 @@ button:disabled {
   margin-top: 1px;
 }
 
+/* Push-to-talk (STT) & inline settings rows */
+.composer-icon-btn.is-recording {
+  color: var(--dot-coral);
+  background: rgba(251, 113, 133, 0.16);
+  animation: ptt-pulse 1.2s ease-in-out infinite;
+}
+
+.composer-ptt-cancel {
+  width: 24px;
+  height: 24px;
+  color: var(--ink-muted);
+}
+
+.composer-ptt-cancel:hover {
+  color: var(--dot-coral);
+}
+
+.composer-ptt-spin {
+  animation: ptt-spin 0.9s linear infinite;
+}
+
+@keyframes ptt-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(251, 113, 133, 0.42);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(251, 113, 133, 0);
+  }
+}
+
+@keyframes ptt-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.settings-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.settings-inline-row .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

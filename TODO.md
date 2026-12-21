@@ -10,7 +10,7 @@ Backlog di miglioramenti e attività rimandate dopo la revisione tecnica del pro
 
 ## Piattaforma e parità OS
 - [x] **Rilevazione fullscreen nativa su KWin / Wayland e parità Windows** (`src-tauri/src/platform/linux.rs`, `src-tauri/src/platform/windows.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/drawer/mod.rs`, `src/App.tsx`): implementato probe D-Bus KWin 6 (con fallback Hyprland/Sway/X11), monitor in background con `drawer://state` e implementazioni Win32 native in `windows.rs` (resta pendente la compilazione/verifica runtime su host Windows).
-- [ ] **Completare le feature v1 non ancora cablate end-to-end** (`src-tauri/src/stt/`, `src-tauri/src/platform/`, `src-tauri/src/lib.rs`): hotkey globale di sistema, tray icon (`ksni` / Windows tray), autostart al login e trascrizione vocale push-to-talk (STT) prima dell'invio del prompt.
+- [x] **Completare le feature v1 non ancora cablate end-to-end** (`src-tauri/src/stt/`, `src-tauri/src/platform/`, `src-tauri/src/lib.rs`, `src/components/SettingsPanel.tsx`, `src/App.tsx`): cablate hotkey globale di sistema (XDG GlobalShortcuts portal / X11 / Win32), system tray (`ksni` / Windows tray), autostart silenzioso al login (`--autostart`) e trascrizione vocale push-to-talk (STT pre-prompt); resta pendente la verifica runtime/build su host Windows.
 
 ## Performance e UX / Accessibilità
 - [ ] **Code-splitting frontend** (`src/App.tsx`, `vite.config.ts`): caricare con `React.lazy()` `SettingsPanel`, le modali e il parser Markdown per ridurre il bundle JS iniziale (> 500 kB).

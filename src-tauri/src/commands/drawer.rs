@@ -33,6 +33,9 @@ pub fn drawer_set_pinned(
     pinned: bool,
 ) -> AppResult<DrawerState> {
     let next = state.set_drawer_pinned(pinned)?;
+    if let Some(tray_handles) = app.try_state::<crate::TrayMenuHandles>() {
+        let _ = tray_handles.pin.set_checked(next.is_pinned);
+    }
     let _ = app.emit(DRAWER_STATE_EVENT, &next);
     Ok(next)
 }

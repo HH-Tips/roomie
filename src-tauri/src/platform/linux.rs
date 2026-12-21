@@ -10,10 +10,12 @@ use gtk::prelude::{GtkWindowExt, WidgetExt};
 
 use crate::error::{AppError, AppResult};
 use crate::platform::{
-    compute_collapsed_handle_rect, compute_top_drawer_size, position_top_center_with_width,
-    resize_and_center_top_edge, resolve_target_monitor, safe_scale_factor, ActiveWindowBackend,
-    ClipboardBackend, KeyringBackend, NotificationBackend, OverlayBackend, PlatformOverlay,
-    ScreenshotBackend, TerminalLauncher, COLLAPSED_HANDLE_WIDTH_PX, KEYRING_SERVICE,
+    compute_collapsed_handle_rect, compute_top_drawer_size, format_xdg_shortcut_trigger,
+    parse_hotkey_spec, position_top_center_with_width, resize_and_center_top_edge,
+    resolve_target_monitor, safe_scale_factor, x11_keysym_name, ActiveWindowBackend,
+    AudioRecorderBackend, AutostartBackend, ClipboardBackend, GlobalHotkeyBackend, KeyringBackend,
+    NotificationBackend, OverlayBackend, ParsedHotkey, PlatformOverlay, ScreenshotBackend,
+    TerminalLauncher, COLLAPSED_HANDLE_WIDTH_PX, KEYRING_SERVICE,
 };
 
 const KWIN_ANCHOR_SCRIPT_NAME: &str = "roomie_top_anchor";
@@ -1638,6 +1640,725 @@ impl ScreenshotBackend for LinuxScreenshot {
     }
 }
 
+fn xdg_autostart_desktop_path() -> AppResult<PathBuf> {
+    let config_home = if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+        let p = PathBuf::from(xdg);
+        if p.is_absolute() {
+            p
+        } else {
+            PathBuf::from(std::env::var_os("HOME").ok_or_else(|| {
+                AppError::Platform("variabile HOME non impostata per autostart".into())
+            })?)
+            .join(".config")
+        }
+    } else {
+        PathBuf::from(std::env::var_os("HOME").ok_or_else(|| {
+            AppError::Platform("variabile HOME non impostata per autostart".into())
+        })?)
+        .join(".config")
+    };
+    Ok(config_home.join("autostart").join("roomie.desktop"))
+}
+
+fn escape_desktop_exec_path(exe: &Path) -> String {
+    let s = exe.to_string_lossy();
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if matches!(ch, '\\' | '"' | '`' | '$') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn render_xdg_autostart_desktop_entry(exe: &Path) -> String {
+    let escaped = escape_desktop_exec_path(exe);
+    format!(
+        "[Desktop Entry]\nType=Application\nVersion=1.0\nName=roomie\nComment=Desktop AI Assistant Drawer\nExec=\"{escaped}\" --autostart\nTerminal=false\nCategories=Utility;\nX-GNOME-Autostart-enabled=true\n"
+    )
+}
+
+/// Avvio automatico al login su Linux tramite XDG autostart (`~/.config/autostart/roomie.desktop`).
+pub struct LinuxAutostart;
+
+impl AutostartBackend for LinuxAutostart {
+    fn is_enabled(&self) -> AppResult<bool> {
+        let path = xdg_autostart_desktop_path()?;
+        Ok(path.is_file())
+    }
+
+    fn set_enabled(&self, enabled: bool) -> AppResult<()> {
+        let path = xdg_autostart_desktop_path()?;
+        if !enabled {
+            if path.exists() {
+                std::fs::remove_file(&path)?;
+            }
+            return Ok(());
+        }
+        let exe = std::env::current_exe()
+            .map_err(|e| AppError::Platform(format!("impossibile determinare il binario: {e}")))?;
+        let content = render_xdg_autostart_desktop_entry(&exe);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_file_name(format!(".roomie.desktop.tmp.{}", uuid::Uuid::new_v4()));
+        if let Err(err) = std::fs::write(&tmp, content) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err.into());
+        }
+        if let Err(err) = std::fs::rename(&tmp, &path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err.into());
+        }
+        Ok(())
+    }
+}
+
+struct HotkeyHandle {
+    stop: Box<dyn FnOnce() + Send>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for HotkeyHandle {
+    fn drop(&mut self) {
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+fn try_register_portal_global_shortcut(
+    parsed: &ParsedHotkey,
+    on_trigger: Arc<dyn Fn() + Send + Sync>,
+) -> AppResult<HotkeyHandle> {
+    let trigger = format_xdg_shortcut_trigger(parsed);
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<AppResult<gtk::glib::MainLoop>>(1);
+
+    let join = std::thread::Builder::new()
+        .name("roomie-portal-hotkey".into())
+        .spawn(move || {
+            let ctx = gtk::glib::MainContext::new();
+            let main_loop = gtk::glib::MainLoop::new(Some(&ctx), false);
+            let _ = ctx.with_thread_default(|| {
+                let conn = match gtk::gio::bus_get_sync(
+                    gtk::gio::BusType::Session,
+                    gtk::gio::Cancellable::NONE,
+                ) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(AppError::Platform(format!(
+                            "D-Bus sessione non disponibile per GlobalShortcuts: {e}"
+                        ))));
+                        return;
+                    }
+                };
+
+                let req_token = format!("roomie_{}", uuid::Uuid::new_v4().simple());
+                let sess_token = format!("roomie_s_{}", uuid::Uuid::new_v4().simple());
+                let opts = gtk::glib::VariantDict::new(None);
+                opts.insert("handle_token", req_token.as_str());
+                opts.insert("session_handle_token", sess_token.as_str());
+                let create_params = (opts.end(),).to_variant();
+
+                let create_res = conn.call_sync(
+                    Some("org.freedesktop.portal.Desktop"),
+                    "/org/freedesktop/portal/desktop",
+                    "org.freedesktop.portal.GlobalShortcuts",
+                    "CreateSession",
+                    Some(&create_params),
+                    Some(gtk::glib::VariantTy::new("(o)").expect("valid variant signature")),
+                    gtk::gio::DBusCallFlags::NONE,
+                    2000,
+                    gtk::gio::Cancellable::NONE,
+                );
+                let Ok(reply) = create_res else {
+                    let _ = ready_tx.send(Err(AppError::Platform(
+                        "portal GlobalShortcuts non disponibile".into(),
+                    )));
+                    return;
+                };
+                let Some((request_path,)) = reply.get::<(String,)>() else {
+                    let _ = ready_tx.send(Err(AppError::Platform(
+                        "risposta CreateSession GlobalShortcuts non valida".into(),
+                    )));
+                    return;
+                };
+
+                let session_handle_cell: std::rc::Rc<std::cell::RefCell<Option<String>>> =
+                    std::rc::Rc::new(std::cell::RefCell::new(None));
+                let resp_code_cell: std::rc::Rc<std::cell::RefCell<Option<u32>>> =
+                    std::rc::Rc::new(std::cell::RefCell::new(None));
+                let wait_loop = gtk::glib::MainLoop::new(Some(&ctx), false);
+                let sh_clone = std::rc::Rc::clone(&session_handle_cell);
+                let rc_clone = std::rc::Rc::clone(&resp_code_cell);
+                let wl_clone = wait_loop.clone();
+
+                let _resp_sub = conn.subscribe_to_signal(
+                    Some("org.freedesktop.portal.Desktop"),
+                    Some("org.freedesktop.portal.Request"),
+                    Some("Response"),
+                    Some(&request_path),
+                    None,
+                    gtk::gio::DBusSignalFlags::NONE,
+                    move |sig| {
+                        if let Some((code, results)) = sig.parameters.get::<(
+                            u32,
+                            std::collections::HashMap<String, gtk::glib::Variant>,
+                        )>() {
+                            *rc_clone.borrow_mut() = Some(code);
+                            if let Some(val) = results.get("session_handle") {
+                                if let Some(sh) = val.get::<String>() {
+                                    *sh_clone.borrow_mut() = Some(sh);
+                                }
+                            }
+                        }
+                        wl_clone.quit();
+                    },
+                );
+
+                let timeout_wl = wait_loop.clone();
+                let timeout_src = gtk::glib::timeout_source_new(
+                    std::time::Duration::from_secs(2),
+                    None,
+                    gtk::glib::Priority::DEFAULT,
+                    move || {
+                        timeout_wl.quit();
+                        gtk::glib::ControlFlow::Break
+                    },
+                );
+                timeout_src.attach(Some(&ctx));
+                wait_loop.run();
+                timeout_src.destroy();
+                drop(_resp_sub);
+
+                let resp_code = *resp_code_cell.borrow();
+                let session_handle = session_handle_cell.borrow().clone();
+                let (Some(0), Some(session_handle)) = (resp_code, session_handle) else {
+                    let _ = ready_tx.send(Err(AppError::Platform(
+                        "sessione portal GlobalShortcuts rifiutata o scaduta".into(),
+                    )));
+                    return;
+                };
+
+                let bind_token = format!("roomie_b_{}", uuid::Uuid::new_v4().simple());
+                let bind_opts = gtk::glib::VariantDict::new(None);
+                bind_opts.insert("handle_token", bind_token.as_str());
+
+                let shortcut_props = gtk::glib::VariantDict::new(None);
+                shortcut_props.insert("description", "Toggle roomie drawer");
+                shortcut_props.insert("preferred_trigger", trigger.as_str());
+                let shortcuts = vec![("toggle_drawer", shortcut_props.end())];
+                let bind_params =
+                    (session_handle.as_str(), shortcuts, "", bind_opts.end()).to_variant();
+
+                if conn
+                    .call_sync(
+                        Some("org.freedesktop.portal.Desktop"),
+                        "/org/freedesktop/portal/desktop",
+                        "org.freedesktop.portal.GlobalShortcuts",
+                        "BindShortcuts",
+                        Some(&bind_params),
+                        None,
+                        gtk::gio::DBusCallFlags::NONE,
+                        2000,
+                        gtk::gio::Cancellable::NONE,
+                    )
+                    .is_err()
+                {
+                    let _ = conn.call_sync(
+                        Some("org.freedesktop.portal.Desktop"),
+                        &session_handle,
+                        "org.freedesktop.portal.Session",
+                        "Close",
+                        None,
+                        None,
+                        gtk::gio::DBusCallFlags::NONE,
+                        1000,
+                        gtk::gio::Cancellable::NONE,
+                    );
+                    let _ = ready_tx.send(Err(AppError::Platform(
+                        "BindShortcuts su portal GlobalShortcuts fallito".into(),
+                    )));
+                    return;
+                }
+
+                let session_for_sig = session_handle.clone();
+                let trigger_cb = Arc::clone(&on_trigger);
+                let _act_sub = conn.subscribe_to_signal(
+                    Some("org.freedesktop.portal.Desktop"),
+                    Some("org.freedesktop.portal.GlobalShortcuts"),
+                    Some("Activated"),
+                    Some("/org/freedesktop/portal/desktop"),
+                    None,
+                    gtk::gio::DBusSignalFlags::NONE,
+                    move |sig| {
+                        if let Some((sh, id, _ts, _opts)) = sig.parameters.get::<(
+                            String,
+                            String,
+                            u64,
+                            std::collections::HashMap<String, gtk::glib::Variant>,
+                        )>() {
+                            if sh == session_for_sig && id == "toggle_drawer" {
+                                trigger_cb();
+                            }
+                        }
+                    },
+                );
+
+                let _ = ready_tx.send(Ok(main_loop.clone()));
+                main_loop.run();
+                drop(_act_sub);
+
+                let _ = conn.call_sync(
+                    Some("org.freedesktop.portal.Desktop"),
+                    &session_handle,
+                    "org.freedesktop.portal.Session",
+                    "Close",
+                    None,
+                    None,
+                    gtk::gio::DBusCallFlags::NONE,
+                    1000,
+                    gtk::gio::Cancellable::NONE,
+                );
+            });
+        })
+        .map_err(|e| AppError::Platform(format!("impossibile avviare thread hotkey portal: {e}")))?;
+
+    match ready_rx.recv_timeout(std::time::Duration::from_secs(4)) {
+        Ok(Ok(main_loop)) => Ok(HotkeyHandle {
+            stop: Box::new(move || {
+                main_loop.quit();
+            }),
+            join: Some(join),
+        }),
+        Ok(Err(err)) => {
+            let _ = join.join();
+            Err(err)
+        }
+        Err(_) => {
+            let _ = join.join();
+            Err(AppError::Platform(
+                "timeout inizializzazione hotkey portal GlobalShortcuts".into(),
+            ))
+        }
+    }
+}
+
+fn try_register_x11_global_hotkey(
+    parsed: &ParsedHotkey,
+    on_trigger: Arc<dyn Fn() + Send + Sync>,
+) -> AppResult<HotkeyHandle> {
+    if std::env::var_os("DISPLAY").is_none() {
+        return Err(AppError::Platform(
+            "DISPLAY non impostato per hotkey X11".into(),
+        ));
+    }
+
+    type FnXOpenDisplay = unsafe extern "C" fn(*const libc::c_char) -> *mut c_void;
+    type FnXCloseDisplay = unsafe extern "C" fn(*mut c_void) -> libc::c_int;
+    type FnXDefaultRootWindow = unsafe extern "C" fn(*mut c_void) -> libc::c_ulong;
+    type FnXStringToKeysym = unsafe extern "C" fn(*const libc::c_char) -> libc::c_ulong;
+    type FnXKeysymToKeycode = unsafe extern "C" fn(*mut c_void, libc::c_ulong) -> libc::c_uchar;
+    type FnXGrabKey = unsafe extern "C" fn(
+        *mut c_void,
+        libc::c_int,
+        libc::c_uint,
+        libc::c_ulong,
+        libc::c_int,
+        libc::c_int,
+        libc::c_int,
+    ) -> libc::c_int;
+    type FnXUngrabKey =
+        unsafe extern "C" fn(*mut c_void, libc::c_int, libc::c_uint, libc::c_ulong) -> libc::c_int;
+    type FnXSync = unsafe extern "C" fn(*mut c_void, libc::c_int) -> libc::c_int;
+    type FnXConnectionNumber = unsafe extern "C" fn(*mut c_void) -> libc::c_int;
+    type FnXPending = unsafe extern "C" fn(*mut c_void) -> libc::c_int;
+    type FnXNextEvent = unsafe extern "C" fn(*mut c_void, *mut u8) -> libc::c_int;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct XKeyEventHeader {
+        ev_type: libc::c_int,
+        _pad: [u8; std::mem::size_of::<usize>() * 7],
+        state: libc::c_uint,
+        keycode: libc::c_uint,
+    }
+
+    let keysym_name = x11_keysym_name(&parsed.key);
+    let mut base_mods: libc::c_uint = 0;
+    if parsed.shift {
+        base_mods |= 1; // ShiftMask
+    }
+    if parsed.ctrl {
+        base_mods |= 4; // ControlMask
+    }
+    if parsed.alt {
+        base_mods |= 8; // Mod1Mask
+    }
+    if parsed.super_key {
+        base_mods |= 64; // Mod4Mask
+    }
+
+    let mut pipe_fds = [0 as libc::c_int; 2];
+    if unsafe { libc::pipe(pipe_fds.as_mut_ptr()) } != 0 {
+        return Err(AppError::Platform(
+            "impossibile creare pipe wakeup per hotkey X11".into(),
+        ));
+    }
+    let read_fd = pipe_fds[0];
+    let write_fd = pipe_fds[1];
+
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<AppResult<()>>(1);
+    let join = std::thread::Builder::new()
+        .name("roomie-x11-hotkey".into())
+        .spawn(move || unsafe {
+            let handle = libc::dlopen(c"libX11.so.6".as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+            if handle.is_null() {
+                let _ = ready_tx.send(Err(AppError::Platform(
+                    "libX11.so.6 non disponibile per hotkey globale".into(),
+                )));
+                libc::close(read_fd);
+                return;
+            }
+            let (
+                Some(x_open_display),
+                Some(x_close_display),
+                Some(x_default_root_window),
+                Some(x_string_to_keysym),
+                Some(x_keysym_to_keycode),
+                Some(x_grab_key),
+                Some(x_ungrab_key),
+                Some(x_sync),
+                Some(x_conn_num),
+                Some(x_pending),
+                Some(x_next_event),
+            ) = (
+                load_sym::<FnXOpenDisplay>(handle, b"XOpenDisplay\0"),
+                load_sym::<FnXCloseDisplay>(handle, b"XCloseDisplay\0"),
+                load_sym::<FnXDefaultRootWindow>(handle, b"XDefaultRootWindow\0"),
+                load_sym::<FnXStringToKeysym>(handle, b"XStringToKeysym\0"),
+                load_sym::<FnXKeysymToKeycode>(handle, b"XKeysymToKeycode\0"),
+                load_sym::<FnXGrabKey>(handle, b"XGrabKey\0"),
+                load_sym::<FnXUngrabKey>(handle, b"XUngrabKey\0"),
+                load_sym::<FnXSync>(handle, b"XSync\0"),
+                load_sym::<FnXConnectionNumber>(handle, b"XConnectionNumber\0"),
+                load_sym::<FnXPending>(handle, b"XPending\0"),
+                load_sym::<FnXNextEvent>(handle, b"XNextEvent\0"),
+            )
+            else {
+                let _ = ready_tx.send(Err(AppError::Platform(
+                    "simboli X11 mancanti per hotkey globale".into(),
+                )));
+                libc::close(read_fd);
+                return;
+            };
+
+            let dpy = x_open_display(std::ptr::null());
+            if dpy.is_null() {
+                let _ = ready_tx.send(Err(AppError::Platform(
+                    "impossibile aprire display X11".into(),
+                )));
+                libc::close(read_fd);
+                return;
+            }
+
+            let Ok(c_sym) = std::ffi::CString::new(keysym_name) else {
+                x_close_display(dpy);
+                let _ = ready_tx.send(Err(AppError::Validation("keysym X11 non valido".into())));
+                libc::close(read_fd);
+                return;
+            };
+            let keysym = x_string_to_keysym(c_sym.as_ptr());
+            let keycode = x_keysym_to_keycode(dpy, keysym);
+            if keysym == 0 || keycode == 0 {
+                x_close_display(dpy);
+                let _ = ready_tx.send(Err(AppError::Validation(
+                    "impossibile mappare il tasto X11 per la hotkey".into(),
+                )));
+                libc::close(read_fd);
+                return;
+            }
+
+            let root = x_default_root_window(dpy);
+            let lock_masks: [libc::c_uint; 4] = [0, 2, 16, 18]; // none, CapsLock, NumLock, both
+            for extra in lock_masks {
+                x_grab_key(dpy, libc::c_int::from(keycode), base_mods | extra, root, 0, 1, 1);
+            }
+            x_sync(dpy, 0);
+            let _ = ready_tx.send(Ok(()));
+
+            let x11_fd = x_conn_num(dpy);
+            let mut pfds = [
+                libc::pollfd {
+                    fd: x11_fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: read_fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+            ];
+            let mut ev_buf = [0u8; 192];
+            loop {
+                if libc::poll(pfds.as_mut_ptr(), 2, -1) < 0 {
+                    continue;
+                }
+                if (pfds[1].revents & libc::POLLIN) != 0 {
+                    break;
+                }
+                while x_pending(dpy) > 0 {
+                    x_next_event(dpy, ev_buf.as_mut_ptr());
+                    let header = std::ptr::read_unaligned(ev_buf.as_ptr().cast::<XKeyEventHeader>());
+                    // KeyPress == 2
+                    if header.ev_type == 2 && header.keycode == libc::c_uint::from(keycode) {
+                        let masked = header.state & !18;
+                        if masked == base_mods {
+                            on_trigger();
+                        }
+                    }
+                }
+            }
+
+            for extra in lock_masks {
+                x_ungrab_key(dpy, libc::c_int::from(keycode), base_mods | extra, root);
+            }
+            x_sync(dpy, 0);
+            x_close_display(dpy);
+            libc::close(read_fd);
+        })
+        .map_err(|e| AppError::Platform(format!("impossibile avviare thread hotkey X11: {e}")))?;
+
+    match ready_rx.recv_timeout(std::time::Duration::from_secs(2)) {
+        Ok(Ok(())) => Ok(HotkeyHandle {
+            stop: Box::new(move || unsafe {
+                let b: u8 = 1;
+                let _ = libc::write(write_fd, (&b as *const u8).cast(), 1);
+                libc::close(write_fd);
+            }),
+            join: Some(join),
+        }),
+        Ok(Err(err)) => {
+            unsafe {
+                libc::close(write_fd);
+            }
+            let _ = join.join();
+            Err(err)
+        }
+        Err(_) => {
+            unsafe {
+                libc::close(write_fd);
+            }
+            let _ = join.join();
+            Err(AppError::Platform(
+                "timeout registrazione hotkey X11".into(),
+            ))
+        }
+    }
+}
+
+/// Scorciatoia globale di sistema su Linux (XDG GlobalShortcuts portal su Wayland, fallback X11).
+#[derive(Default)]
+pub struct LinuxGlobalHotkey {
+    active: Mutex<Option<HotkeyHandle>>,
+}
+
+impl GlobalHotkeyBackend for LinuxGlobalHotkey {
+    fn register_hotkey(
+        &self,
+        spec: &str,
+        on_trigger: Arc<dyn Fn() + Send + Sync>,
+    ) -> AppResult<String> {
+        let parsed = parse_hotkey_spec(spec)?;
+        self.unregister();
+
+        let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let handle = if is_wayland {
+            match try_register_portal_global_shortcut(&parsed, Arc::clone(&on_trigger)) {
+                Ok(h) => h,
+                Err(portal_err) => {
+                    if std::env::var_os("DISPLAY").is_some() {
+                        try_register_x11_global_hotkey(&parsed, on_trigger)?
+                    } else {
+                        return Err(portal_err);
+                    }
+                }
+            }
+        } else {
+            try_register_x11_global_hotkey(&parsed, on_trigger)?
+        };
+
+        if let Ok(mut guard) = self.active.lock() {
+            *guard = Some(handle);
+        }
+        Ok(spec.trim().to_string())
+    }
+
+    fn unregister(&self) {
+        let handle = self.active.lock().ok().and_then(|mut g| g.take());
+        if let Some(mut h) = handle {
+            let stop = std::mem::replace(&mut h.stop, Box::new(|| {}));
+            stop();
+            if let Some(join) = h.join.take() {
+                let _ = join.join();
+            }
+        }
+    }
+}
+
+impl Drop for LinuxGlobalHotkey {
+    fn drop(&mut self) {
+        self.unregister();
+    }
+}
+
+struct ActiveLinuxRecording {
+    child: std::process::Child,
+    wav_path: PathBuf,
+}
+
+/// Registrazione audio PCM 16 kHz mono WAV su Linux (PipeWire -> PulseAudio -> ALSA -> ffmpeg).
+#[derive(Default)]
+pub struct LinuxAudioRecorder {
+    active: Mutex<Option<ActiveLinuxRecording>>,
+}
+
+impl AudioRecorderBackend for LinuxAudioRecorder {
+    fn start_recording(&self) -> AppResult<()> {
+        use std::process::Stdio;
+
+        let mut guard = self
+            .active
+            .lock()
+            .map_err(|_| AppError::Stt("mutex registratore audio corrotto".into()))?;
+        if guard.is_some() {
+            return Err(AppError::Stt("registrazione già in corso".into()));
+        }
+
+        let wav_path = private_runtime_dir().join(format!("roomie-ptt-{}.wav", uuid::Uuid::new_v4()));
+        let wav_str = wav_path.to_string_lossy().into_owned();
+        let candidates: Vec<(&str, Vec<String>)> = vec![
+            (
+                "pw-record",
+                vec![
+                    "--format=s16".into(),
+                    "--rate=16000".into(),
+                    "--channels=1".into(),
+                    wav_str.clone(),
+                ],
+            ),
+            (
+                "parecord",
+                vec![
+                    "--file-format=wav".into(),
+                    "--format=s16le".into(),
+                    "--rate=16000".into(),
+                    "--channels=1".into(),
+                    wav_str.clone(),
+                ],
+            ),
+            (
+                "arecord",
+                vec![
+                    "-q".into(),
+                    "-f".into(),
+                    "S16_LE".into(),
+                    "-r".into(),
+                    "16000".into(),
+                    "-c".into(),
+                    "1".into(),
+                    "-t".into(),
+                    "wav".into(),
+                    wav_str.clone(),
+                ],
+            ),
+            (
+                "ffmpeg",
+                vec![
+                    "-nostdin".into(),
+                    "-loglevel".into(),
+                    "error".into(),
+                    "-f".into(),
+                    "pulse".into(),
+                    "-i".into(),
+                    "default".into(),
+                    "-ar".into(),
+                    "16000".into(),
+                    "-ac".into(),
+                    "1".into(),
+                    "-y".into(),
+                    wav_str,
+                ],
+            ),
+        ];
+
+        for (bin, args) in candidates {
+            if let Ok(child) = Command::new(bin)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                *guard = Some(ActiveLinuxRecording { child, wav_path });
+                return Ok(());
+            }
+        }
+
+        let _ = std::fs::remove_file(&wav_path);
+        Err(AppError::Stt(
+            "nessun registratore audio disponibile (installare pw-record, parecord, arecord o ffmpeg)"
+                .into(),
+        ))
+    }
+
+    fn stop_recording(&self) -> AppResult<Vec<u8>> {
+        let mut active = self
+            .active
+            .lock()
+            .map_err(|_| AppError::Stt("mutex registratore audio corrotto".into()))?
+            .take()
+            .ok_or_else(|| AppError::Stt("nessuna registrazione attiva".into()))?;
+        let _cleanup = TempScreenshotFile(active.wav_path.clone());
+
+        // SIGINT consente a pw-record/parecord/arecord/ffmpeg di chiudere correttamente l'header WAV.
+        unsafe {
+            libc::kill(active.child.id() as libc::pid_t, libc::SIGINT);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            match active.child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+                Err(_) => break,
+            }
+        }
+        if matches!(active.child.try_wait(), Ok(None)) {
+            let _ = active.child.kill();
+            let _ = active.child.wait();
+        }
+
+        let bytes = std::fs::read(&active.wav_path).map_err(|e| {
+            AppError::Stt(format!("lettura file audio registrato fallita: {e}"))
+        })?;
+        if bytes.is_empty() {
+            return Err(AppError::Stt("registrazione audio vuota".into()));
+        }
+        Ok(bytes)
+    }
+
+    fn cancel_recording(&self) {
+        let active = self.active.lock().ok().and_then(|mut g| g.take());
+        if let Some(mut rec) = active {
+            let _ = rec.child.kill();
+            let _ = rec.child.wait();
+            let _ = std::fs::remove_file(rec.wav_path);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1650,6 +2371,14 @@ mod tests {
         assert!(render_kwin_fullscreen_script("").is_none());
         assert!(render_kwin_fullscreen_script("org.kde.KWin").is_none());
         assert!(render_kwin_fullscreen_script(":1.42\"; alert(1); //").is_none());
+    }
+
+    #[test]
+    fn render_xdg_autostart_desktop_entry_escapes_exec_path() {
+        let entry = render_xdg_autostart_desktop_entry(Path::new("/opt/my \"roomie\"/roomie"));
+        assert!(entry.contains("[Desktop Entry]"));
+        assert!(entry.contains("Exec=\"/opt/my \\\"roomie\\\"/roomie\" --autostart"));
+        assert!(entry.contains("X-GNOME-Autostart-enabled=true"));
     }
 
     #[test]

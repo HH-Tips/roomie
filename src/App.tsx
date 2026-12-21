@@ -19,7 +19,9 @@ import {
   Copy,
   ExternalLink,
   FolderOpen,
+  Loader2,
   MessageSquare,
+  Mic,
   Monitor,
   MonitorOff,
   PanelRight,
@@ -108,6 +110,7 @@ import type {
   ReplyQuote,
   SaveProviderResponse,
   SkillDeleteRequest,
+  SttConfig,
   SkillsOverview,
   ToolCallRecord,
 } from "@/types";
@@ -420,6 +423,14 @@ export function App() {
   const [resolvingMcpSave, setResolvingMcpSave] = useState(false);
   const [pendingMascotDeletes, setPendingMascotDeletes] = useState<MascotDeleteRequest[]>([]);
   const [resolvingMascotDelete, setResolvingMascotDelete] = useState(false);
+  const [sttConfig, setSttConfig] = useState<SttConfig>({
+    backend: "local_whisper",
+    whisperBinary: "whisper-cli",
+    model: "base",
+    language: "auto",
+  });
+  const [sttHasApiKey, setSttHasApiKey] = useState(false);
+  const [pttState, setPttState] = useState<"idle" | "recording" | "transcribing">("idle");
   const [activeTab, setActiveTab] = useState<DrawerTab>("chat");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyQuery, setHistoryQuery] = useState("");
@@ -830,6 +841,10 @@ export function App() {
     let unlistenMcpSave: (() => void) | undefined;
     let unlistenMascotsUpdated: (() => void) | undefined;
     let unlistenMascotDelete: (() => void) | undefined;
+    let unlistenFocusComposer: (() => void) | undefined;
+    let unlistenOpenSettings: (() => void) | undefined;
+    let unlistenSettingsUpdated: (() => void) | undefined;
+    let unlistenAdaptersRestarted: (() => void) | undefined;
 
     Promise.all([
       ipc.getDrawerState(),
@@ -841,6 +856,8 @@ export function App() {
       ipc.listSkills(),
       ipc.listMascots(),
       ipc.loadHistory(),
+      ipc.getSttConfig().catch(() => null),
+      ipc.hasSttApiKey().catch(() => false),
     ])
       .then(
         ([
@@ -853,8 +870,14 @@ export function App() {
           loadedSkills,
           loadedMascots,
           loadedHistory,
+          loadedSttConfig,
+          loadedSttHasKey,
         ]) => {
           if (!mounted) return;
+          if (loadedSttConfig) {
+            setSttConfig(loadedSttConfig);
+          }
+          setSttHasApiKey(Boolean(loadedSttHasKey));
           const clampedSettings: DrawerSettings = {
             ...loadedSettings,
             lastModels: loadedSettings.lastModels ?? {},
@@ -1469,6 +1492,74 @@ export function App() {
       })
       .catch(() => undefined);
 
+    ipc
+      .onFocusComposer(() => {
+        if (!mounted) return;
+        setActiveTab("chat");
+        window.setTimeout(() => inputRef.current?.focus(), 40);
+      })
+      .then((fn) => {
+        if (!mounted) {
+          fn();
+        } else {
+          unlistenFocusComposer = fn;
+        }
+      })
+      .catch(() => undefined);
+
+    ipc
+      .onOpenSettings(() => {
+        if (!mounted) return;
+        setActiveTab("settings");
+      })
+      .then((fn) => {
+        if (!mounted) {
+          fn();
+        } else {
+          unlistenOpenSettings = fn;
+        }
+      })
+      .catch(() => undefined);
+
+    ipc
+      .onSettingsUpdated((next) => {
+        if (!mounted) return;
+        const clamped: DrawerSettings = {
+          ...next,
+          lastModels: next.lastModels ?? {},
+          lastConfigOptions: next.lastConfigOptions ?? {},
+          widthPercent: clampWidthPercent(next.widthPercent),
+        };
+        latestSettingsRef.current = clamped;
+        setSettings(clamped);
+      })
+      .then((fn) => {
+        if (!mounted) {
+          fn();
+        } else {
+          unlistenSettingsUpdated = fn;
+        }
+      })
+      .catch(() => undefined);
+
+    ipc
+      .onAdaptersRestarted(() => {
+        if (!mounted) return;
+        acpSessionIdsRef.current = {};
+        liveToThreadRef.current = {};
+        void ipc.listHarnesses().then((list) => {
+          if (mounted) setHarnesses(list);
+        }).catch(() => undefined);
+      })
+      .then((fn) => {
+        if (!mounted) {
+          fn();
+        } else {
+          unlistenAdaptersRestarted = fn;
+        }
+      })
+      .catch(() => undefined);
+
     return () => {
       mounted = false;
       unlistenDrawer?.();
@@ -1480,6 +1571,10 @@ export function App() {
       unlistenMcpSave?.();
       unlistenMascotsUpdated?.();
       unlistenMascotDelete?.();
+      unlistenFocusComposer?.();
+      unlistenOpenSettings?.();
+      unlistenSettingsUpdated?.();
+      unlistenAdaptersRestarted?.();
       for (const timer of Object.values(reconnectTimersRef.current)) {
         window.clearTimeout(timer);
       }
@@ -1800,6 +1895,10 @@ export function App() {
         setHistoryOpen(false);
         return;
       }
+      if (pttState === "recording") {
+        void handleCancelPtt();
+        return;
+      }
       if (!drawerState.isPinned) {
         void handleCollapse();
       }
@@ -1813,6 +1912,7 @@ export function App() {
     contextMenu,
     handoffState,
     historyOpen,
+    pttState,
   ]);
 
   useEffect(() => {
@@ -1908,15 +2008,81 @@ export function App() {
     setSettings(merged);
     latestSettingsRef.current = merged;
     if (!tauriConnected) return;
-    if (patch.permissionProfile) {
-      const next = await ipc.setPermissionProfile(patch.permissionProfile);
-      setDrawerState((prev) => ({
-        ...prev,
-        ...next,
-        permissionProfile: patch.permissionProfile ?? prev.permissionProfile,
-      }));
+    try {
+      if (patch.permissionProfile) {
+        const next = await ipc.setPermissionProfile(patch.permissionProfile);
+        setDrawerState((prev) => ({
+          ...prev,
+          ...next,
+          permissionProfile: patch.permissionProfile ?? prev.permissionProfile,
+        }));
+      }
+      await ipc.updateSettings(merged);
+    } catch (err) {
+      setSettings(base);
+      latestSettingsRef.current = base;
+      setStatusNotice(formatIpcError(err));
+      throw err;
     }
-    await ipc.updateSettings(merged);
+  };
+
+  const handleUpdateSttConfig = async (next: SttConfig) => {
+    const saved = tauriConnected ? await ipc.updateSttConfig(next) : next;
+    setSttConfig(saved);
+  };
+
+  const handleSetSttApiKey = async (secret: string) => {
+    if (!tauriConnected) return;
+    await ipc.setSttApiKey(secret);
+    setSttHasApiKey(true);
+  };
+
+  const handleDeleteSttApiKey = async () => {
+    if (!tauriConnected) return;
+    await ipc.deleteSttApiKey();
+    setSttHasApiKey(false);
+  };
+
+  const handleStartPtt = async () => {
+    if (!tauriConnected || pttState !== "idle") return;
+    try {
+      await ipc.sttStartRecording();
+      setPttState("recording");
+    } catch (err) {
+      setStatusNotice(formatIpcError(err));
+    }
+  };
+
+  const handleStopPtt = async () => {
+    if (!tauriConnected || pttState !== "recording") return;
+    setPttState("transcribing");
+    try {
+      const result = await ipc.sttStopAndTranscribe();
+      const transcribed = result.text.trim();
+      if (!transcribed) {
+        flashNotice(t.app.pttEmptyNotice);
+      } else {
+        setComposerText((prev) => {
+          const base = prev.trimEnd();
+          return base ? `${base} ${transcribed}` : transcribed;
+        });
+        window.setTimeout(() => inputRef.current?.focus(), 20);
+      }
+    } catch (err) {
+      setStatusNotice(formatIpcError(err));
+    } finally {
+      setPttState("idle");
+    }
+  };
+
+  const handleCancelPtt = async () => {
+    try {
+      await ipc.sttCancelRecording();
+    } catch {
+      // ignore cleanup error
+    } finally {
+      setPttState("idle");
+    }
   };
 
   const rememberLastConfigOptions = (
@@ -2018,6 +2184,7 @@ export function App() {
       drawerState.isPinned ||
       !settings.autoHide ||
       historyOpen ||
+      pttState !== "idle" ||
       isResizing ||
       isDragging ||
       Boolean(handoffState) ||
@@ -4097,6 +4264,59 @@ export function App() {
                           )}
                         </button>
 
+                        {sttConfig.backend !== "disabled" && (
+                          <>
+                            <button
+                              type="button"
+                              className={`composer-icon-btn${pttState === "recording" ? " is-recording" : ""}`}
+                              disabled={pttState === "transcribing"}
+                              aria-pressed={pttState === "recording"}
+                              aria-label={
+                                pttState === "recording"
+                                  ? t.app.pttStopAriaLabel
+                                  : pttState === "transcribing"
+                                    ? t.app.pttTranscribingLabel
+                                    : t.app.pttStartAriaLabel
+                              }
+                              title={
+                                pttState === "recording"
+                                  ? t.app.pttStopTitle
+                                  : pttState === "transcribing"
+                                    ? t.app.pttTranscribingLabel
+                                    : t.app.pttStartTitle
+                              }
+                              onClick={() => {
+                                if (pttState === "recording") {
+                                  void handleStopPtt();
+                                } else if (pttState === "idle") {
+                                  void handleStartPtt();
+                                }
+                              }}
+                            >
+                              {pttState === "transcribing" ? (
+                                <Loader2
+                                  size={15}
+                                  className="composer-ptt-spin"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <Mic size={15} aria-hidden="true" />
+                              )}
+                            </button>
+                            {pttState === "recording" && (
+                              <button
+                                type="button"
+                                className="composer-icon-btn composer-ptt-cancel"
+                                aria-label={t.app.pttCancelAriaLabel}
+                                title={t.app.pttCancelAriaLabel}
+                                onClick={() => void handleCancelPtt()}
+                              >
+                                <X size={13} aria-hidden="true" />
+                              </button>
+                            )}
+                          </>
+                        )}
+
                         {(activeThread.configOptions ?? []).length > 0 ? (
                           <div className="composer-selectors">
                             {(activeThread.configOptions ?? []).map((opt) => {
@@ -4212,6 +4432,8 @@ export function App() {
           ) : (
             <SettingsPanel
               settings={settings}
+              sttConfig={sttConfig}
+              sttHasApiKey={sttHasApiKey}
               activeHarnessId={activeThread.harnessId}
               opencodeDbPath={opencodeDbPath}
               harnesses={orderedHarnesses}
@@ -4219,7 +4441,10 @@ export function App() {
               mcpServers={mcpServers}
               skillsOverview={skillsOverview}
               mascotsOverview={mascotsOverview}
-              onUpdate={(patch) => void handleSettingsUpdate(patch)}
+              onUpdate={(patch) => handleSettingsUpdate(patch)}
+              onUpdateSttConfig={handleUpdateSttConfig}
+              onSetSttApiKey={handleSetSttApiKey}
+              onDeleteSttApiKey={handleDeleteSttApiKey}
               onInitializeHarness={handleInitializeHarness}
               onAddProvider={handleAddProvider}
               onRefreshProviderModels={handleRefreshProviderModels}

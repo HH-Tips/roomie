@@ -30,7 +30,7 @@ tauri-build = { version = "2", features = [] }
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 thiserror = "2"
 toml = "0.8"
 ureq = { version = "2.12", default-features = false, features = ["json", "tls"] }
@@ -58,6 +58,7 @@ full = ["sqlite", "native-keyring", "acp-runtime"]
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 libc = "0.2"
+tauri = { version = "2", features = ["linux-ksni"] }
 keyring = { version = "3", optional = true, features = ["sync-secret-service"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -65,10 +66,13 @@ keyring = { version = "3", optional = true, features = ["windows-native"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Media_Multimedia",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

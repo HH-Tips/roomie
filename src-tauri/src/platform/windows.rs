@@ -1,9 +1,10 @@
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL, HWND, RECT};
@@ -11,6 +12,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromWindow, MONITORINFO,
     MONITOR_DEFAULTTONEAREST,
 };
+use windows_sys::Win32::Media::Multimedia::mciSendStringW;
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     SetClipboardData,
@@ -19,22 +21,31 @@ use windows_sys::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
 };
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
-use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
+};
+use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+};
 use windows_sys::Win32::UI::Shell::SHQueryUserNotificationState;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowLongW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, SetWindowLongW, SetWindowPos,
-    GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    GetDesktopWindow, GetForegroundWindow, GetMessageW, GetShellWindow, GetWindowLongW,
+    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    PostThreadMessageW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, MSG,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_HOTKEY, WM_QUIT, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW,
 };
 
 use crate::error::{AppError, AppResult};
 use crate::platform::{
     compute_collapsed_handle_rect, compute_top_drawer_size, is_quns_fullscreen_state,
-    is_rect_covering_monitor, position_top_center_with_width, resize_and_center_top_edge,
-    resolve_target_monitor, safe_scale_factor, ActiveWindowBackend, ClipboardBackend,
-    KeyringBackend, NotificationBackend, OverlayBackend, PlatformOverlay, ScreenshotBackend,
-    TerminalLauncher, KEYRING_SERVICE,
+    is_rect_covering_monitor, parse_hotkey_spec, position_top_center_with_width,
+    resize_and_center_top_edge, resolve_target_monitor, safe_scale_factor, win32_virtual_key,
+    ActiveWindowBackend, AudioRecorderBackend, AutostartBackend, ClipboardBackend,
+    GlobalHotkeyBackend, KeyringBackend, NotificationBackend, OverlayBackend, PlatformOverlay,
+    ScreenshotBackend, TerminalLauncher, KEYRING_SERVICE,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -624,3 +635,313 @@ $ms.Dispose()
         Ok(encoded)
     }
 }
+
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(core::iter::once(0)).collect()
+}
+
+struct RegKeyGuard(HKEY);
+
+impl Drop for RegKeyGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: handle aperto con successo da `RegOpenKeyExW` / `RegCreateKeyExW`.
+            unsafe {
+                RegCloseKey(self.0);
+            }
+        }
+    }
+}
+
+const AUTOSTART_RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const AUTOSTART_VALUE_NAME: &str = "roomie";
+
+/// Avvio automatico al login su Windows tramite `HKCU\...\Run`.
+pub struct WindowsAutostart;
+
+impl AutostartBackend for WindowsAutostart {
+    fn is_enabled(&self) -> AppResult<bool> {
+        let subkey = to_wide_null(AUTOSTART_RUN_SUBKEY);
+        let value_name = to_wide_null(AUTOSTART_VALUE_NAME);
+        let mut hkey: HKEY = core::ptr::null_mut();
+        // SAFETY: lettura sola chiavi registro utente corrente.
+        unsafe {
+            let status = RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                KEY_QUERY_VALUE,
+                &mut hkey,
+            );
+            if status != 0 {
+                return Ok(false);
+            }
+            let _guard = RegKeyGuard(hkey);
+            let mut data_len: u32 = 0;
+            let q = RegQueryValueExW(
+                hkey,
+                value_name.as_ptr(),
+                core::ptr::null(),
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+                &mut data_len,
+            );
+            Ok(q == 0 && data_len > 0)
+        }
+    }
+
+    fn set_enabled(&self, enabled: bool) -> AppResult<()> {
+        let subkey = to_wide_null(AUTOSTART_RUN_SUBKEY);
+        let value_name = to_wide_null(AUTOSTART_VALUE_NAME);
+        let mut hkey: HKEY = core::ptr::null_mut();
+
+        // SAFETY: modifica del solo valore `roomie` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+        unsafe {
+            if !enabled {
+                let status = RegOpenKeyExW(
+                    HKEY_CURRENT_USER,
+                    subkey.as_ptr(),
+                    0,
+                    KEY_SET_VALUE,
+                    &mut hkey,
+                );
+                if status != 0 {
+                    return Ok(());
+                }
+                let _guard = RegKeyGuard(hkey);
+                let _ = RegDeleteValueW(hkey, value_name.as_ptr());
+                return Ok(());
+            }
+
+            let exe = std::env::current_exe().map_err(|e| {
+                AppError::Platform(format!("impossibile determinare l'eseguibile Windows: {e}"))
+            })?;
+            let command_value = format!("\"{}\" --autostart", exe.display());
+            let wide_val = to_wide_null(&command_value);
+            let byte_len = (wide_val.len() * size_of::<u16>()) as u32;
+
+            let status = RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                core::ptr::null(),
+                0,
+                KEY_SET_VALUE,
+                core::ptr::null(),
+                &mut hkey,
+                core::ptr::null_mut(),
+            );
+            if status != 0 {
+                return Err(AppError::Platform(format!(
+                    "RegCreateKeyExW autostart fallito (codice {status})"
+                )));
+            }
+            let _guard = RegKeyGuard(hkey);
+            let set_status = RegSetValueExW(
+                hkey,
+                value_name.as_ptr(),
+                0,
+                REG_SZ,
+                wide_val.as_ptr().cast(),
+                byte_len,
+            );
+            if set_status != 0 {
+                return Err(AppError::Platform(format!(
+                    "RegSetValueExW autostart fallito (codice {set_status})"
+                )));
+            }
+            Ok(())
+        }
+    }
+}
+
+struct Win32HotkeyState {
+    thread_id: u32,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Scorciatoia globale su Windows via `RegisterHotKey` + thread message loop dedicato.
+#[derive(Default)]
+pub struct WindowsGlobalHotkey {
+    active: Mutex<Option<Win32HotkeyState>>,
+}
+
+impl GlobalHotkeyBackend for WindowsGlobalHotkey {
+    fn register_hotkey(
+        &self,
+        spec: &str,
+        on_trigger: Arc<dyn Fn() + Send + Sync>,
+    ) -> AppResult<String> {
+        let parsed = parse_hotkey_spec(spec)?;
+        let vk = win32_virtual_key(&parsed.key).ok_or_else(|| {
+            AppError::Validation(format!(
+                "Tasto non supportato su Windows: '{}'",
+                parsed.key
+            ))
+        })?;
+        self.unregister();
+
+        let mut mods: u32 = MOD_NOREPEAT;
+        if parsed.ctrl {
+            mods |= MOD_CONTROL;
+        }
+        if parsed.alt {
+            mods |= MOD_ALT;
+        }
+        if parsed.shift {
+            mods |= MOD_SHIFT;
+        }
+        if parsed.super_key {
+            mods |= MOD_WIN;
+        }
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<AppResult<u32>>(1);
+        let join = std::thread::Builder::new()
+            .name("roomie-win32-hotkey".into())
+            .spawn(move || unsafe {
+                let tid = GetCurrentThreadId();
+                const HOTKEY_ID: i32 = 1;
+                if RegisterHotKey(core::ptr::null_mut(), HOTKEY_ID, mods, vk) == 0 {
+                    let _ = ready_tx.send(Err(AppError::Platform(
+                        "RegisterHotKey fallito (scorciatoia già occupata?)".into(),
+                    )));
+                    return;
+                }
+                let _ = ready_tx.send(Ok(tid));
+                let mut msg: MSG = core::mem::zeroed();
+                while GetMessageW(&mut msg, core::ptr::null_mut(), 0, 0) > 0 {
+                    if msg.message == WM_HOTKEY && msg.wParam == (HOTKEY_ID as usize) {
+                        on_trigger();
+                    }
+                }
+                UnregisterHotKey(core::ptr::null_mut(), HOTKEY_ID);
+            })
+            .map_err(|e| {
+                AppError::Platform(format!("impossibile avviare thread hotkey Windows: {e}"))
+            })?;
+
+        match ready_rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(Ok(thread_id)) => {
+                if let Ok(mut guard) = self.active.lock() {
+                    *guard = Some(Win32HotkeyState {
+                        thread_id,
+                        join: Some(join),
+                    });
+                }
+                Ok(spec.trim().to_string())
+            }
+            Ok(Err(err)) => {
+                let _ = join.join();
+                Err(err)
+            }
+            Err(_) => {
+                let _ = join.join();
+                Err(AppError::Platform(
+                    "timeout registrazione hotkey Windows".into(),
+                ))
+            }
+        }
+    }
+
+    fn unregister(&self) {
+        let state = self.active.lock().ok().and_then(|mut g| g.take());
+        if let Some(mut st) = state {
+            // SAFETY: invia `WM_QUIT` al thread loop hotkey registrato in precedenza.
+            unsafe {
+                PostThreadMessageW(st.thread_id, WM_QUIT, 0, 0);
+            }
+            if let Some(join) = st.join.take() {
+                let _ = join.join();
+            }
+        }
+    }
+}
+
+impl Drop for WindowsGlobalHotkey {
+    fn drop(&mut self) {
+        self.unregister();
+    }
+}
+
+struct TempAudioFile(PathBuf);
+
+impl Drop for TempAudioFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn mci_exec(cmd: &str) -> AppResult<()> {
+    let wide = to_wide_null(cmd);
+    // SAFETY: chiamata sincrona WinMM `mciSendStringW` con buffer null-terminated.
+    let rc = unsafe { mciSendStringW(wide.as_ptr(), core::ptr::null_mut(), 0, core::ptr::null_mut()) };
+    if rc != 0 {
+        return Err(AppError::Stt(format!("mciSendStringW fallito (codice {rc})")));
+    }
+    Ok(())
+}
+
+/// Registrazione audio PCM 16 kHz mono WAV su Windows via `mciSendStringW` (`winmm.dll`).
+#[derive(Default)]
+pub struct WindowsAudioRecorder {
+    active_wav: Mutex<Option<PathBuf>>,
+}
+
+impl AudioRecorderBackend for WindowsAudioRecorder {
+    fn start_recording(&self) -> AppResult<()> {
+        let mut guard = self
+            .active_wav
+            .lock()
+            .map_err(|_| AppError::Stt("mutex registratore audio corrotto".into()))?;
+        if guard.is_some() {
+            return Err(AppError::Stt("registrazione già in corso".into()));
+        }
+        let wav_path = std::env::temp_dir().join(format!("roomie-ptt-{}.wav", uuid::Uuid::new_v4()));
+        let _ = mci_exec("close roomie_ptt");
+        mci_exec("open new type waveaudio alias roomie_ptt")?;
+        if let Err(err) = mci_exec("set roomie_ptt bitspersample 16 samplespersec 16000 channels 1")
+        {
+            let _ = mci_exec("close roomie_ptt");
+            return Err(err);
+        }
+        if let Err(err) = mci_exec("record roomie_ptt") {
+            let _ = mci_exec("close roomie_ptt");
+            return Err(err);
+        }
+        *guard = Some(wav_path);
+        Ok(())
+    }
+
+    fn stop_recording(&self) -> AppResult<Vec<u8>> {
+        let wav_path = self
+            .active_wav
+            .lock()
+            .map_err(|_| AppError::Stt("mutex registratore audio corrotto".into()))?
+            .take()
+            .ok_or_else(|| AppError::Stt("nessuna registrazione attiva".into()))?;
+        let _cleanup = TempAudioFile(wav_path.clone());
+
+        let _ = mci_exec("stop roomie_ptt");
+        let save_cmd = format!("save roomie_ptt \"{}\"", wav_path.display());
+        let save_res = mci_exec(&save_cmd);
+        let _ = mci_exec("close roomie_ptt");
+        save_res?;
+
+        let bytes = std::fs::read(&wav_path)
+            .map_err(|e| AppError::Stt(format!("lettura WAV Windows fallita: {e}")))?;
+        if bytes.is_empty() {
+            return Err(AppError::Stt("registrazione audio vuota".into()));
+        }
+        Ok(bytes)
+    }
+
+    fn cancel_recording(&self) {
+        let wav_path = self.active_wav.lock().ok().and_then(|mut g| g.take());
+        let _ = mci_exec("stop roomie_ptt");
+        let _ = mci_exec("close roomie_ptt");
+        if let Some(p) = wav_path {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+

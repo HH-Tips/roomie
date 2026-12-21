@@ -31,6 +31,7 @@ export type {
   SecretFinding,
   SttBackendKind,
   SttConfig,
+  TranscriptionResult,
 } from "./context";
 
 export type {
