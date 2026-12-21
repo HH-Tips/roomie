@@ -6,6 +6,7 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 ## [Unreleased]
 
 ### Added
+- **Workflow GitHub Actions per installer Windows e `icon.ico` (`.github/workflows/build-windows.yml`, `src-tauri/icons/icon.ico`, `src-tauri/tauri.conf.json`):** aggiunto il workflow `Build Windows Installer` su `windows-latest` (`workflow_dispatch` e tag `v*`) che compila `roomie.exe` e gli installer NSIS/MSI con `--features full` caricandoli come artifact, più icona multi-size `icon.ico` generata da `icon.png`.
 - **Hotkey globale, System Tray, Autostart al login e STT push-to-talk pre-prompt (`src-tauri/Cargo.toml`, `src-tauri/src/platform/`, `src-tauri/src/stt/mod.rs`, `src-tauri/src/commands/`, `src-tauri/src/drawer/mod.rs`, `src-tauri/src/lib.rs`, `src/components/SettingsPanel.tsx`, `src/App.tsx`, `src/lib/ipc.ts`, `src/lib/i18n.tsx`, `src/styles.css`):**
   - **System Tray (`tray-icon` + `linux-ksni`):** icona nella barra di sistema con click sinistro per toggle del drawer e menu localizzato (*Mostra / Nascondi*, *Mantieni aperto*, *Sospendi hover*, *Impostazioni*, *Riavvia adapter*, *Esci*) sincronizzato con `Pin` e `pauseHover`.
   - **Hotkey globale (`GlobalHotkeyBackend`):** su Linux usa `org.freedesktop.portal.GlobalShortcuts` via GIO D-Bus (fallback X11 `libX11.so.6` con `XGrabKey`), su Windows `RegisterHotKey` su thread dedicato; configurabile live in **Impostazioni → Generale** con validazione e pulizia alla chiusura.
