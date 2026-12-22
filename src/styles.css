@@ -164,11 +164,16 @@ textarea:focus-visible {
 
 .collapsed-handle-bar.is-hidden {
   opacity: 0;
+  visibility: hidden;
   transform: translateY(-6px);
   pointer-events: none;
+  transition: opacity 260ms var(--ease-state), transform 260ms var(--ease-state),
+    visibility 0s linear 260ms;
 }
 
 .hover-zone:hover .collapsed-handle-bar.is-hidden {
+  visibility: visible;
+  transition-delay: 0s;
   opacity: 1;
   transform: translateY(0);
 }

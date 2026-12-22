@@ -185,6 +185,7 @@ pub fn transcribe_wav_bytes(
             let _cleanup = TempWavFile(wav_path.clone());
 
             let mut cmd = Command::new(bin);
+            crate::platform::hide_console_window(&mut cmd);
             cmd.arg("-f").arg(&wav_path).arg("-np").arg("-nt");
             if let Some(model) = config
                 .model

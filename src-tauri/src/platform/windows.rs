@@ -609,6 +609,7 @@ impl TerminalLauncher for WindowsLauncher {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("code");
         let mut cmd = Command::new(bin);
+        crate::platform::hide_console_window(&mut cmd);
         cmd.arg(cwd);
         if let Some(target_file) = file {
             if let Some(l) = line {

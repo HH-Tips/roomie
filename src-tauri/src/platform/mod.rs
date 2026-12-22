@@ -326,6 +326,18 @@ pub fn format_opencode_resume_command(db_path: &str, session_id: &str) -> String
     }
 }
 
+/// Evita che i subprocess in background (adapter ACP, STT, IDE) aprano una finestra console su Windows.
+/// No-op sulle altre piattaforme.
+pub(crate) fn hide_console_window(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// Posiziona la finestra al centro del bordo superiore del monitor corrente (o primario).
 pub(crate) fn position_top_center_with_width(
     window: &tauri::WebviewWindow,

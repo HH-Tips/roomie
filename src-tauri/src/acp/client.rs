@@ -159,6 +159,7 @@ impl AcpSubprocessClient {
             .unwrap_or_else(|| Path::new(&spec.command).to_path_buf());
 
         let mut cmd = Command::new(&resolved_program);
+        crate::platform::hide_console_window(&mut cmd);
         cmd.args(&spec.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
