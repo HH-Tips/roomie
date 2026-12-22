@@ -5,6 +5,9 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Fixed
+- **Windows: bordo/ombra di sistema attorno al widget (`src-tauri/tauri.conf.json`, `src-tauri/src/platform/windows.rs`, `src-tauri/Cargo.toml`):** disattivata l'ombra nativa della finestra (`shadow: false`) e rimossi via DWM bordo e angoli arrotondati di sistema, che producevano un riquadro visibile attorno al drawer trasparente. *Non compilato/verificato su host Windows.*
+
 ### Added
 - **Workflow GitHub Actions per installer Windows e `icon.ico` (`.github/workflows/build-windows.yml`, `src-tauri/icons/icon.ico`, `src-tauri/tauri.conf.json`):** aggiunto il workflow `Build Windows Installer` su `windows-latest` (`workflow_dispatch` e tag `v*`) che compila `roomie.exe` e gli installer NSIS/MSI con `--features full` caricandoli come artifact, più icona multi-size `icon.ico` generata da `icon.png`.
 - **Hotkey globale, System Tray, Autostart al login e STT push-to-talk pre-prompt (`src-tauri/Cargo.toml`, `src-tauri/src/platform/`, `src-tauri/src/stt/mod.rs`, `src-tauri/src/commands/`, `src-tauri/src/drawer/mod.rs`, `src-tauri/src/lib.rs`, `src/components/SettingsPanel.tsx`, `src/App.tsx`, `src/lib/ipc.ts`, `src/lib/i18n.tsx`, `src/styles.css`):**

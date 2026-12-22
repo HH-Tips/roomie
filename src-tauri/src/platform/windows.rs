@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL, HWND, RECT};
+use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::{
     CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromWindow, MONITORINFO,
     MONITOR_DEFAULTTONEAREST,
@@ -75,6 +76,36 @@ fn apply_win32_overlay_styles(hwnd: HWND, is_open: bool) {
             0,
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+/// Rimuove ombra DWM, bordo sottile e angoli arrotondati di sistema: il widget è
+/// flottante e disegna da sé bordi/ombre nel frontend (finestra trasparente).
+fn strip_win32_window_chrome(hwnd: HWND) {
+    if hwnd.is_null() {
+        return;
+    }
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWCP_DONOTROUND: i32 = 1;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+    // SAFETY: `hwnd` valido; i puntatori riferiscono variabili locali di dimensione corretta.
+    // Gli errori (es. Windows 10 senza questi attributi) sono ignorati intenzionalmente.
+    unsafe {
+        let corner = DWMWCP_DONOTROUND;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const i32 as *const c_void,
+            size_of::<i32>() as u32,
+        );
+        let color = DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &color as *const u32 as *const c_void,
+            size_of::<u32>() as u32,
         );
     }
 }
@@ -203,6 +234,10 @@ impl PlatformOverlay for WindowsOverlay {
         initial_height_px: u16,
     ) -> AppResult<()> {
         let sized = resize_and_center_top_edge(window, initial_height_px)?;
+        let _ = window.set_shadow(false);
+        if let Ok(h) = window.hwnd() {
+            strip_win32_window_chrome(h.0 as HWND);
+        }
         window
             .set_always_on_top(true)
             .map_err(|e| AppError::Platform(e.to_string()))?;
