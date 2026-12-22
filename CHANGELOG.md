@@ -80,6 +80,7 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 - Dalle Impostazioni: card informativa sulla cattura schermo (si attiva per chat dal composer), badge delle capability ACP sulle card harness, riga duplicata del binario, footer con nota `config.toml` e pulsante **Torna alla chat** (ridondante con la tab `Chat` nell'header).
 
 ### Fixed
+- **Alone scuro semitrasparente attorno alla finestra (Linux e Windows) (`src/styles.css`):** rimosso il `box-shadow` esterno di `.drawer-chassis`: essendo la finestra Tauri trasparente e ritagliata alle dimensioni del webview, l'ombra restava visibile come riquadro scuro e causava glitch grafici su Windows (WebView2).
 - **Robustezza client/manager ACP e adapter (`src-tauri/src/acp/client.rs`, `src-tauri/src/acp/manager.rs`, `src-tauri/src/acp/adapters/`, `src-tauri/src/platform/mod.rs`):**
   - Timeout per-richiesta (`send_request_with_timeout`: nessun timeout su `session/prompt`, `3 s` su `session/close`) con rimozione degli ID scaduti da `pending_requests`, detection più precisa di `AuthRequired` e graceful shutdown con `try_wait()` prima del `kill()`.
   - Lock di spawn per singolo harness al posto del mutex globale, invalidazione differita degli adapter durante i prompt in corso (`invalidate_adapter_when_idle`), pulizia completa di `session_to_chat`/`session_meta` e chiusura ordinata in `shutdown_all()`.
