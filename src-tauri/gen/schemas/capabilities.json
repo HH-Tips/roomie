@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Capability minime per la finestra principale del drawer roomie","local":true,"windows":["main"],"permissions":["core:default","core:event:default","core:window:default"]}}
+{"default":{"identifier":"default","description":"Capability minime per la finestra principale del drawer roomie","local":true,"windows":["main","main-*"],"permissions":["core:default","core:event:default","core:window:default"]}}
