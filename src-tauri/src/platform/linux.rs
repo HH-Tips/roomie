@@ -1091,12 +1091,10 @@ impl PlatformOverlay for LinuxOverlay {
             .map_err(|e| AppError::Platform(e.to_string()))?;
         let _ = window.set_visible_on_all_workspaces(true);
 
-        if !is_kde_session() {
-            if let Some(set_keyboard_mode) = try_attach_gtk_layer_shell(window) {
-                self.layer_set_keyboard_mode
-                    .store(set_keyboard_mode as usize, Ordering::Relaxed);
-                self.layer_shell_active.store(true, Ordering::Relaxed);
-            }
+        if let Some(set_keyboard_mode) = try_attach_gtk_layer_shell(window) {
+            self.layer_set_keyboard_mode
+                .store(set_keyboard_mode as usize, Ordering::Relaxed);
+            self.layer_shell_active.store(true, Ordering::Relaxed);
         }
         if is_kde_session() {
             let _ = self.install_kwin_fullscreen_probe();
