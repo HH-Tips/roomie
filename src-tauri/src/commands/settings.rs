@@ -49,19 +49,30 @@ pub fn settings_update(
     }
 
     let updated = state.update_settings(settings)?;
-    if let Some(window) = app.get_webview_window("main") {
-        if updated.window_mode != previous.window_mode {
-            let prefer_normal = updated.window_mode == crate::drawer::WindowMode::Window;
-            if overlay.apply_window_mode(&window, prefer_normal, updated.height_px)? {
-                let next_drawer = state.set_window_capabilities(
-                    overlay.is_normal_window(),
-                    overlay.supports_anchored_drawer(),
-                )?;
-                let _ = app.emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
-            }
-        } else {
-            let _ = overlay.sync_window_geometry(&window, updated.height_px);
-        }
+    if updated.window_mode != previous.window_mode {
+        let prefer_normal = updated.window_mode == crate::drawer::WindowMode::Window;
+        let height_px = updated.height_px;
+        let app_cb = app.clone();
+        let state_cb = Arc::clone(&state);
+        let overlay_cb = Arc::clone(&overlay);
+        // Lascia completare la risposta IPC verso la vecchia WebView prima di distruggerla.
+        let _ = std::thread::Builder::new()
+            .name("roomie-window-mode-switch".into())
+            .spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                if let Err(err) = crate::create_or_replace_main_window(
+                    &app_cb,
+                    &overlay_cb,
+                    &state_cb,
+                    height_px,
+                    prefer_normal,
+                    false,
+                ) {
+                    eprintln!("roomie: impossibile ricreare la finestra in nuova modalità: {err}");
+                }
+            });
+    } else if let Some(window) = crate::get_main_window(&app) {
+        let _ = overlay.sync_window_geometry(&window, updated.height_px);
     }
     if let Some(tray_handles) = app.try_state::<crate::TrayMenuHandles>() {
         let _ = tray_handles.pause_hover.set_checked(updated.pause_hover);

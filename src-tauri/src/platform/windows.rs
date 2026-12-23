@@ -40,7 +40,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::error::{AppError, AppResult};
 use crate::platform::{
-    compute_collapsed_handle_rect, compute_normal_window_size, compute_top_drawer_size,
+    compute_collapsed_handle_rect, compute_top_drawer_size,
     is_quns_fullscreen_state, is_rect_covering_monitor, parse_hotkey_spec,
     position_top_center_with_width, resize_and_center_top_edge, resolve_target_monitor,
     safe_scale_factor, win32_virtual_key, ActiveWindowBackend, AudioRecorderBackend,
@@ -328,57 +328,13 @@ impl WindowsOverlay {
     fn configure_as_normal_window(
         &self,
         window: &tauri::WebviewWindow,
-        initial_height_px: u16,
+        _initial_height_px: u16,
     ) -> AppResult<()> {
         self.normal_window_active.store(true, Ordering::Release);
         let _ = window.set_ignore_cursor_events(false);
         self.hot.ignoring.store(false, Ordering::Relaxed);
         if let Ok(mut guard) = self.hot.hot_rect.lock() {
             *guard = None;
-        }
-        let _ = window.set_decorations(true);
-        let _ = window.set_resizable(true);
-        let _ = window.set_always_on_top(false);
-        let _ = window.set_skip_taskbar(false);
-        let _ = window.set_visible_on_all_workspaces(false);
-        let _ = window.set_shadow(true);
-        if let Ok(h) = window.hwnd() {
-            let hwnd = h.0 as HWND;
-            if !hwnd.is_null() {
-                // SAFETY: `hwnd` valido; ripristina una finestra normale rimuovendo `WS_EX_TOOLWINDOW`/`WS_EX_NOACTIVATE`.
-                unsafe {
-                    let current = GetWindowLongW(hwnd, GWL_EXSTYLE);
-                    let next = current
-                        & !(WS_EX_TOOLWINDOW as i32)
-                        & !(WS_EX_NOACTIVATE as i32);
-                    if next != current {
-                        SetWindowLongW(hwnd, GWL_EXSTYLE, next);
-                    }
-                    SetWindowPos(
-                        hwnd,
-                        windows_sys::Win32::UI::WindowsAndMessaging::HWND_NOTOPMOST,
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                    );
-                }
-            }
-        }
-        if let Some(monitor) = resolve_target_monitor(window) {
-            let scale = safe_scale_factor(monitor.scale_factor());
-            let mon_size = monitor.size();
-            let (w, h) = compute_normal_window_size(
-                mon_size.width as f64 / scale,
-                mon_size.height as f64 / scale,
-                initial_height_px,
-            );
-            let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)));
-        }
-        let _ = window.center();
-        if !window.is_visible().unwrap_or(false) {
-            window.show().map_err(|e| AppError::Platform(e.to_string()))?;
         }
         Ok(())
     }
@@ -395,6 +351,19 @@ impl PlatformOverlay for WindowsOverlay {
 
     fn supports_anchored_drawer(&self) -> bool {
         true
+    }
+
+    fn can_anchor_drawer(&self) -> bool {
+        true
+    }
+
+    fn prepare_window_recreate(&self, prefer_normal_window: bool) {
+        self.normal_window_active
+            .store(prefer_normal_window, Ordering::Release);
+        self.hot.ignoring.store(false, Ordering::Relaxed);
+        if let Ok(mut guard) = self.hot.hot_rect.lock() {
+            *guard = None;
+        }
     }
 
     fn configure_window(

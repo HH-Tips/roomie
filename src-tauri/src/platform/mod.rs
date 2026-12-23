@@ -521,6 +521,29 @@ pub(crate) fn compute_normal_window_size(
     (target_w.round(), target_h)
 }
 
+/// Calcola una dimensione iniziale logica `(width, height)` comoda per la modalità finestra standard
+/// interrogando il monitor primario dell'app (fallback sicuro `1040×(height_px+60)`).
+pub(crate) fn compute_normal_window_size_for_app(
+    app: &tauri::AppHandle,
+    height_px: u16,
+) -> (f64, f64) {
+    let monitor = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.available_monitors().ok().and_then(|v| v.into_iter().next()));
+    if let Some(m) = monitor {
+        let scale = safe_scale_factor(m.scale_factor());
+        let sz = m.size();
+        return compute_normal_window_size(
+            sz.width as f64 / scale,
+            sz.height as f64 / scale,
+            height_px,
+        );
+    }
+    (1040.0, (f64::from(height_px) + 60.0).max(640.0))
+}
+
 /// Astratto cross-platform per la shell overlay sul bordo superiore.
 pub trait PlatformOverlay: Send + Sync {
     fn backend(&self) -> OverlayBackend;
@@ -541,6 +564,15 @@ pub trait PlatformOverlay: Send + Sync {
             OverlayBackend::NormalWindow | OverlayBackend::Unsupported
         )
     }
+
+    /// Verifica (prima della creazione della finestra) se la modalità drawer ancorato è supportata.
+    fn can_anchor_drawer(&self) -> bool {
+        self.supports_anchored_drawer()
+    }
+
+    /// Prepara il backend OS prima della creazione/ricreazione della finestra principale
+    /// (es. scaricamento script KWin della modalità precedente).
+    fn prepare_window_recreate(&self, _prefer_normal_window: bool) {}
 
     /// Applica il comportamento overlay (o finestra normale se `prefer_normal_window` è `true`
     /// o se l'ancoraggio non è supportato) prima della prima `show()`.

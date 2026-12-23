@@ -41,6 +41,182 @@ struct FullscreenMonitorStop {
     stop: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
 }
 
+pub struct MainWindowSlot {
+    label: std::sync::Mutex<String>,
+    counter: std::sync::atomic::AtomicU64,
+}
+
+impl MainWindowSlot {
+    fn new() -> Self {
+        Self {
+            label: std::sync::Mutex::new("main".to_string()),
+            counter: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    fn next_label(&self) -> String {
+        let n = self
+            .counter
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if n == 0 {
+            "main".to_string()
+        } else {
+            format!("main-{n}")
+        }
+    }
+
+    fn set_current(&self, label: String) {
+        if let Ok(mut guard) = self.label.lock() {
+            *guard = label;
+        }
+    }
+
+    fn current(&self) -> String {
+        self.label
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "main".to_string())
+    }
+}
+
+pub(crate) fn get_main_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+    let label = app
+        .try_state::<MainWindowSlot>()
+        .map(|slot| slot.current())
+        .unwrap_or_else(|| "main".to_string());
+    app.get_webview_window(&label)
+}
+
+fn build_main_window_with_mode(
+    app: &tauri::AppHandle,
+    label: &str,
+    height_px: u16,
+    use_normal: bool,
+    start_collapsed: bool,
+) -> crate::error::AppResult<tauri::WebviewWindow> {
+    let mut builder = tauri::WebviewWindowBuilder::new(
+        app,
+        label,
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("roomie");
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder
+            .icon(icon.clone())
+            .map_err(|e| crate::error::AppError::Platform(e.to_string()))?;
+    }
+
+    builder = if use_normal {
+        let (target_w, target_h) =
+            platform::compute_normal_window_size_for_app(app, height_px);
+        builder
+            .inner_size(target_w, target_h)
+            .min_inner_size(640.0, 420.0)
+            .resizable(true)
+            .decorations(true)
+            .transparent(false)
+            .shadow(true)
+            .always_on_top(false)
+            .skip_taskbar(false)
+            .visible_on_all_workspaces(false)
+            .center()
+            .visible(!start_collapsed)
+    } else {
+        builder
+            .inner_size(960.0, 600.0)
+            .resizable(false)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .visible_on_all_workspaces(true)
+            .visible(false)
+    };
+
+    builder
+        .build()
+        .map_err(|e| crate::error::AppError::Platform(e.to_string()))
+}
+
+pub(crate) fn create_or_replace_main_window(
+    app: &tauri::AppHandle,
+    overlay: &Arc<dyn PlatformOverlay>,
+    state: &Arc<AppState>,
+    height_px: u16,
+    prefer_normal_window: bool,
+    start_collapsed: bool,
+) -> crate::error::AppResult<tauri::WebviewWindow> {
+    let use_normal = prefer_normal_window || !overlay.can_anchor_drawer();
+    overlay.prepare_window_recreate(use_normal);
+
+    let old_win = get_main_window(app);
+    let slot = app.try_state::<MainWindowSlot>();
+    let next_label = slot
+        .as_ref()
+        .map(|s| s.next_label())
+        .unwrap_or_else(|| "main".to_string());
+
+    let mut active_win =
+        build_main_window_with_mode(app, &next_label, height_px, use_normal, start_collapsed)?;
+    let mut active_label = next_label;
+
+    overlay.configure_window(&active_win, height_px, use_normal)?;
+
+    // Se in modalità drawer l'ancoraggio è fallito a runtime (es. script KWin o layer-shell
+    // non disponibile), costruiamo subito una nuova finestra nativa OS prima di distruggere quella vecchia.
+    if !use_normal && overlay.is_normal_window() {
+        let failed_win = active_win;
+        let fallback_label = slot
+            .as_ref()
+            .map(|s| s.next_label())
+            .unwrap_or_else(|| "main-fallback".to_string());
+        overlay.prepare_window_recreate(true);
+        let fallback_win = build_main_window_with_mode(
+            app,
+            &fallback_label,
+            height_px,
+            true,
+            start_collapsed,
+        )?;
+        overlay.configure_window(&fallback_win, height_px, true)?;
+        let _ = failed_win.destroy();
+        active_win = fallback_win;
+        active_label = fallback_label;
+    }
+
+    if let Some(s) = slot {
+        s.set_current(active_label);
+    }
+
+    if let Ok(next_drawer) = state.set_window_capabilities(
+        overlay.is_normal_window(),
+        overlay.supports_anchored_drawer(),
+    ) {
+        let _ = app.emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
+    }
+
+    if start_collapsed {
+        if let Ok(next_drawer) = state.set_drawer_open(false) {
+            let _ = app.emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
+        }
+        if !overlay.is_normal_window() {
+            let _ = overlay.set_drawer_input_region(&active_win, false);
+        }
+    } else if overlay.is_normal_window() {
+        let _ = active_win.set_focus();
+    }
+
+    // Distruggi la finestra precedente solo DOPO che quella nuova esiste già,
+    // così Tauri non emette `RunEvent::ExitRequested`.
+    if let Some(old) = old_win {
+        let _ = old.destroy();
+    }
+
+    Ok(active_win)
+}
+
 /// Apre o chiude il drawer su trigger di sistema (hotkey globale o system tray).
 pub fn toggle_drawer_from_system(
     app: &tauri::AppHandle,
@@ -55,7 +231,7 @@ pub fn toggle_drawer_from_system(
     if let Ok(next_drawer) = state.set_drawer_open(next_open) {
         let _ = app.emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
     }
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = get_main_window(app) {
         let _ = overlay.set_drawer_input_region(&window, next_open);
         if next_open {
             let _ = overlay.show_drawer(&window);
@@ -146,8 +322,7 @@ pub fn run() {
                             }
                             _ => (title, body),
                         };
-                        let focused = app_handle
-                            .get_webview_window("main")
+                        let focused = get_main_window(&app_handle)
                             .and_then(|w| w.is_focused().ok())
                             .unwrap_or(false);
                         let _ = maybe_notify(
@@ -168,7 +343,7 @@ pub fn run() {
             let app_for_screen = app.handle().clone();
             let overlay_for_screen = Arc::clone(&overlay_for_setup);
             let screen_capture_fn = Arc::new(move || {
-                let window = app_for_screen.get_webview_window("main");
+                let window = get_main_window(&app_for_screen);
                 let was_visible = window
                     .as_ref()
                     .and_then(|w| w.is_visible().ok())
@@ -234,7 +409,7 @@ pub fn run() {
                                 &next_drawer,
                             );
                         }
-                        if let Some(window) = app_for_confirm.get_webview_window("main") {
+                        if let Some(window) = get_main_window(&app_for_confirm) {
                             let _ = overlay_for_confirm.set_drawer_input_region(&window, true);
                             let _ = overlay_for_confirm.show_drawer(&window);
                             let _ = window.set_focus();
@@ -333,7 +508,7 @@ pub fn run() {
                                 &next_drawer,
                             );
                         }
-                        if let Some(window) = app_for_mcp_save_confirm.get_webview_window("main") {
+                        if let Some(window) = get_main_window(&app_for_mcp_save_confirm) {
                             let _ = overlay_for_mcp_save_confirm
                                 .set_drawer_input_region(&window, true);
                             let _ = overlay_for_mcp_save_confirm.show_drawer(&window);
@@ -363,7 +538,7 @@ pub fn run() {
                                 &next_drawer,
                             );
                         }
-                        if let Some(window) = app_for_mcp_confirm.get_webview_window("main") {
+                        if let Some(window) = get_main_window(&app_for_mcp_confirm) {
                             let _ = overlay_for_mcp_confirm.set_drawer_input_region(&window, true);
                             let _ = overlay_for_mcp_confirm.show_drawer(&window);
                             let _ = window.set_focus();
@@ -439,7 +614,7 @@ pub fn run() {
                                 &next_drawer,
                             );
                         }
-                        if let Some(window) = app_for_mascot_confirm.get_webview_window("main") {
+                        if let Some(window) = get_main_window(&app_for_mascot_confirm) {
                             let _ =
                                 overlay_for_mascot_confirm.set_drawer_input_region(&window, true);
                             let _ = overlay_for_mascot_confirm.show_drawer(&window);
@@ -465,33 +640,19 @@ pub fn run() {
                 app.manage(skills_bridge);
             }
 
-            if let Some(window) = app.get_webview_window("main") {
-                let (initial_height, prefer_normal_window) = state_for_setup
-                    .get_settings()
-                    .map(|s| (s.height_px, s.window_mode == crate::drawer::WindowMode::Window))
-                    .unwrap_or((540, false));
-                overlay_for_setup.configure_window(&window, initial_height, prefer_normal_window)?;
-                if let Ok(next_drawer) = state_for_setup.set_window_capabilities(
-                    overlay_for_setup.is_normal_window(),
-                    overlay_for_setup.supports_anchored_drawer(),
-                ) {
-                    let _ = app
-                        .handle()
-                        .emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
-                }
-                if start_collapsed {
-                    if let Ok(next_drawer) = state_for_setup.set_drawer_open(false) {
-                        let _ = app
-                            .handle()
-                            .emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
-                    }
-                    if overlay_for_setup.is_normal_window() {
-                        let _ = overlay_for_setup.hide_drawer(&window);
-                    } else {
-                        let _ = overlay_for_setup.set_drawer_input_region(&window, false);
-                    }
-                }
-            }
+            app.manage(MainWindowSlot::new());
+            let (initial_height, prefer_normal_window) = state_for_setup
+                .get_settings()
+                .map(|s| (s.height_px, s.window_mode == crate::drawer::WindowMode::Window))
+                .unwrap_or((540, false));
+            create_or_replace_main_window(
+                app.handle(),
+                &overlay_for_setup,
+                &state_for_setup,
+                initial_height,
+                prefer_normal_window,
+                start_collapsed,
+            )?;
 
             if let Ok(initial_settings) = state_for_setup.get_settings() {
                 let hk = initial_settings.hotkey.trim();
@@ -614,7 +775,7 @@ pub fn run() {
                                         let _ = app_menu
                                             .emit(crate::drawer::DRAWER_STATE_EVENT, &next);
                                     }
-                                    if let Some(win) = app_menu.get_webview_window("main") {
+                                    if let Some(win) = get_main_window(&app_menu) {
                                         let _ = overlay_menu.set_drawer_input_region(&win, true);
                                         let _ = overlay_menu.show_drawer(&win);
                                         let _ = win.set_focus();

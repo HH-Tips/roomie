@@ -19,7 +19,7 @@ pub fn drawer_set_open(
     open: bool,
 ) -> AppResult<DrawerState> {
     let next = state.set_drawer_open(open)?;
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = crate::get_main_window(&app) {
         let _ = overlay.set_drawer_input_region(&window, open);
         if overlay.is_normal_window() {
             if open {
@@ -66,7 +66,7 @@ pub fn drawer_set_vertical_resize(
     active: bool,
     height_px: u16,
 ) -> AppResult<Option<u16>> {
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = crate::get_main_window(&app) else {
         return Ok(None);
     };
     overlay.set_vertical_resize_active(&window, active, height_px)
