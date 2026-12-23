@@ -118,7 +118,7 @@ sudo dnf install -y gcc pkg-config openssl-devel \
 sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayatana-appindicator gtk-layer-shell
 ```
 
-> **Note (Linux Wayland):** `gtk-layer-shell` (`libgtk-layer-shell0`) enables native `zwlr_layer_shell_v1` top-edge anchoring (loaded dynamically at runtime without recompiling). On **KDE Plasma 6**, if the library is not installed, `roomie` automatically falls back to a KWin 6 script (`qdbus6`).
+> **Note (Linux Wayland):** `gtk-layer-shell` (`libgtk-layer-shell0`) enables native `zwlr_layer_shell_v1` top-edge anchoring (loaded dynamically at runtime without recompiling) on wlroots-based compositors (e.g. Sway, Hyprland). On **KDE Plasma 6**, `roomie` uses the automatic KWin 6 script (`qdbus6`) because `gtk-layer-shell` vertical anchoring can be ignored by KWin (verified on KWin 6.8.4 with `gtk-layer-shell` 0.10.1).
 
 ##### Windows 10/11
 
@@ -414,7 +414,7 @@ sudo dnf install -y gcc pkg-config openssl-devel \
 sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayatana-appindicator gtk-layer-shell
 ```
 
-> **Nota (Linux Wayland):** `gtk-layer-shell` (`libgtk-layer-shell0`) abilita l'ancoraggio nativo `zwlr_layer_shell_v1` sul bordo superiore (caricata dinamicamente a runtime senza ricompilare). Su **KDE Plasma 6**, se la libreria non è installata, `roomie` usa automaticamente il fallback via script KWin 6 (`qdbus6`).
+> **Nota (Linux Wayland):** `gtk-layer-shell` (`libgtk-layer-shell0`) abilita l'ancoraggio nativo `zwlr_layer_shell_v1` sul bordo superiore (caricata dinamicamente a runtime senza ricompilare) sui compositor basati su wlroots (es. Sway, Hyprland). Su **KDE Plasma 6**, `roomie` usa lo script KWin 6 (`qdbus6`) perché l'ancoraggio verticale di `gtk-layer-shell` può essere ignorato da KWin (verificato su KWin 6.8.4 con `gtk-layer-shell` 0.10.1).
 
 ##### Windows 10/11
 
