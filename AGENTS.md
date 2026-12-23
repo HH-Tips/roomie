@@ -124,6 +124,16 @@ Mantienilo secondo **Keep a Changelog** (`Added`, `Changed`, `Deprecated`, `Remo
 ### `SPECS.md`
 - Se una modifica altera un requisito, un vincolo di sicurezza, un percorso runtime o un contratto ACP descritto in `SPECS.md`, aggiorna la sezione corrispondente (o segnala chiaramente il disallineamento nel riepilogo finale).
 
+### Versionamento (SemVer)
+
+Ogni task che modifica il comportamento del software deve valutare e, se necessario, incrementare la versione in base alle modifiche effettuate:
+
+- **Criteri SemVer:** `MAJOR` per modifiche incompatibili (breaking change a config, percorsi runtime, schema DB o contratti IPC/ACP); `MINOR` per nuove funzionalità retrocompatibili; `PATCH` per bug fix, sicurezza o miglioramenti senza nuove feature. Finché la versione è `0.y.z`, le breaking change incrementano `MINOR` e le feature/fix `PATCH`, salvo diversa indicazione dell'utente.
+- **Nessun incremento** per task di sola documentazione, test, commenti o refactor interni senza impatto osservabile.
+- **File da tenere allineati** (stessa versione ovunque): `package.json` (e `package-lock.json`), `src-tauri/Cargo.toml` (e `src-tauri/Cargo.lock`), `src-tauri/tauri.conf.json`.
+- **Un solo incremento per task**, calcolato rispetto all'ultima versione rilasciata/committata; non incrementare più volte se la versione è già stata alzata nello stesso task o con modifiche non ancora rilasciate dello stesso livello (o inferiore).
+- **Changelog:** le voci restano sotto `## [Unreleased]` (vedi sopra); non creare la sezione versionata né il tag Git `vX.Y.Z` salvo richiesta esplicita di release. Indica nel riepilogo finale la versione precedente, la nuova e la motivazione dell'incremento.
+
 ## 10. Commit Git a fine task
 
 Al termine di ogni task che introduce modifiche al repository, l'agente deve creare una commit Git con un messaggio chiaro e coerente con quanto effettivamente svolto:
@@ -142,5 +152,6 @@ Prima di chiudere l'intervento verifica:
 - [ ] Build/typecheck/test pertinenti eseguiti (o dichiarato chiaramente cosa non è stato possibile eseguire).
 - [ ] `README.md` aggiornato se setup, uso, config o stato feature sono cambiati.
 - [ ] `CHANGELOG.md` aggiornato sotto `[Unreleased]` se la modifica ha impatto rilevante.
+- [ ] Versione incrementata secondo SemVer (se la modifica ha impatto) e allineata in `package.json`, `Cargo.toml`, `tauri.conf.json` e lockfile.
 - [ ] Commit Git creata con un messaggio che rispecchia fedelmente le modifiche effettuate (su **Antigravity Web**, eseguire anche `git push`; in locale solo se richiesto).
 - [ ] Riepilogo finale sintetico con file toccati, controlli eseguiti ed eventuali limiti o verifiche pendenti.

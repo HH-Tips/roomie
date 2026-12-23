@@ -308,7 +308,7 @@ textarea:focus-visible {
   border-left: 1px solid var(--border-subtle);
   border-right: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-widget);
+  box-shadow: none; /* finestra trasparente: un’ombra esterna resterebbe come alone scuro */
   overflow: hidden;
   display: flex;
   flex-direction: column;
