@@ -495,17 +495,44 @@ pub fn home_env_var() -> &'static str {
 pub enum OverlayBackend {
     /// Linux Wayland con `gtk-layer-shell` (ancoraggio bordo superiore, no tiling).
     LayerShell,
-    /// Linux fallback standard (finestra borderless always-on-top).
+    /// Linux fallback ancorato al bordo superiore (X11 o KDE Plasma con script KWin).
     LinuxFallback,
+    /// Finestra standard decorata dal sistema (spostabile/ridimensionabile dall'utente),
+    /// usata sui compositor che non supportano l'ancoraggio al bordo superiore (es. GNOME Wayland).
+    NormalWindow,
     /// Windows topmost + tool window.
     WindowsTopmost,
-    /// Piattaforma generica non ancora implementata.
+    /// Piattaforma generica non ancora implementata (si comporta come finestra standard).
     Unsupported,
+}
+
+/// Calcola una dimensione iniziale logica `(width, height)` comoda per la modalità finestra standard.
+#[allow(dead_code)]
+pub(crate) fn compute_normal_window_size(
+    mon_logical_w: f64,
+    mon_logical_h: f64,
+    height_px: u16,
+) -> (f64, f64) {
+    let min_w = MIN_WINDOW_WIDTH_PX.min(mon_logical_w);
+    let target_w = 1040.0_f64.min((mon_logical_w - 80.0).max(min_w)).clamp(min_w, mon_logical_w);
+    let desired_h = (f64::from(height_px) + 60.0).max(640.0);
+    let max_h = (mon_logical_h - 96.0).max(480.0);
+    let target_h = desired_h.min(max_h).round();
+    (target_w.round(), target_h)
 }
 
 /// Astratto cross-platform per la shell overlay sul bordo superiore.
 pub trait PlatformOverlay: Send + Sync {
     fn backend(&self) -> OverlayBackend;
+
+    /// Ritorna `true` quando la finestra è in modalità normale decorata dal sistema
+    /// anziché ancorata al bordo superiore come drawer a scomparsa.
+    fn is_normal_window(&self) -> bool {
+        matches!(
+            self.backend(),
+            OverlayBackend::NormalWindow | OverlayBackend::Unsupported
+        )
+    }
 
     /// Applica il comportamento overlay prima della prima `show()`.
     fn configure_top_edge_window(
@@ -810,10 +837,29 @@ impl PlatformOverlay for UnsupportedPlatform {
 
     fn configure_top_edge_window(
         &self,
-        _window: &tauri::WebviewWindow,
-        _initial_height_px: u16,
+        window: &tauri::WebviewWindow,
+        initial_height_px: u16,
     ) -> AppResult<()> {
-        Ok(())
+        let _ = window.set_decorations(true);
+        let _ = window.set_resizable(true);
+        let _ = window.set_always_on_top(false);
+        let _ = window.set_skip_taskbar(false);
+        let _ = window.set_visible_on_all_workspaces(false);
+        let _ = window.set_shadow(true);
+        if let Some(monitor) = resolve_target_monitor(window) {
+            let scale = safe_scale_factor(monitor.scale_factor());
+            let mon_size = monitor.size();
+            let (w, h) = compute_normal_window_size(
+                mon_size.width as f64 / scale,
+                mon_size.height as f64 / scale,
+                initial_height_px,
+            );
+            let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)));
+        }
+        let _ = window.center();
+        window
+            .show()
+            .map_err(|e| crate::error::AppError::Platform(e.to_string()))
     }
 
     fn sync_window_geometry(
@@ -978,6 +1024,14 @@ mod tests {
         assert_eq!(compute_top_drawer_size(1024.0, 768.0, 540), (717.0, 600.0));
         assert_eq!(compute_top_drawer_size(800.0, 600.0, 540), (640.0, 576.0));
         assert_eq!(compute_top_drawer_size(1920.0, 1080.0, 1400), (1344.0, 1056.0));
+    }
+
+    #[test]
+    fn compute_normal_window_size_clamps_to_monitor() {
+        assert_eq!(compute_normal_window_size(1920.0, 1080.0, 540), (1040.0, 640.0));
+        assert_eq!(compute_normal_window_size(1024.0, 768.0, 540), (944.0, 640.0));
+        assert_eq!(compute_normal_window_size(800.0, 600.0, 540), (720.0, 504.0));
+        assert_eq!(compute_normal_window_size(1920.0, 1080.0, 1400), (1040.0, 984.0));
     }
 
     #[test]

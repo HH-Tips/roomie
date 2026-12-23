@@ -61,6 +61,8 @@ pub fn toggle_drawer_from_system(
             let _ = overlay.show_drawer(&window);
             let _ = window.set_focus();
             let _ = app.emit(FOCUS_COMPOSER_EVENT, ());
+        } else if overlay.is_normal_window() {
+            let _ = overlay.hide_drawer(&window);
         }
     }
 }
@@ -469,13 +471,24 @@ pub fn run() {
                     .map(|s| s.height_px)
                     .unwrap_or(540);
                 overlay_for_setup.configure_top_edge_window(&window, initial_height)?;
+                if overlay_for_setup.is_normal_window() {
+                    if let Ok(next_drawer) = state_for_setup.set_normal_window(true) {
+                        let _ = app
+                            .handle()
+                            .emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
+                    }
+                }
                 if start_collapsed {
                     if let Ok(next_drawer) = state_for_setup.set_drawer_open(false) {
                         let _ = app
                             .handle()
                             .emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
                     }
-                    let _ = overlay_for_setup.set_drawer_input_region(&window, false);
+                    if overlay_for_setup.is_normal_window() {
+                        let _ = overlay_for_setup.hide_drawer(&window);
+                    } else {
+                        let _ = overlay_for_setup.set_drawer_input_region(&window, false);
+                    }
                 }
             }
 

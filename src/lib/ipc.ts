@@ -61,6 +61,7 @@ export const DEFAULT_DRAWER_STATE: DrawerState = {
   isOpen: true,
   isPinned: false,
   isFullscreenSuppressed: false,
+  isNormalWindow: false,
   status: "idle",
   pendingApprovals: 0,
   permissionProfile: "ask",

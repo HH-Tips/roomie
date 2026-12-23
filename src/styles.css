@@ -299,6 +299,23 @@ textarea:focus-visible {
   pointer-events: none;
 }
 
+.drawer-shell.is-window-mode {
+  inset: 0;
+  left: 0;
+  transform: none;
+  width: 100vw;
+  height: 100vh;
+  padding: 0;
+  transition: none;
+}
+
+.drawer-shell.is-window-mode .drawer-chassis {
+  height: 100vh;
+  max-height: 100vh;
+  border-radius: 0;
+  border: none;
+}
+
 .drawer-chassis {
   position: relative;
   width: 100%;

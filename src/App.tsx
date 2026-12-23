@@ -1962,6 +1962,7 @@ export function App() {
   };
 
   const handleCollapse = async () => {
+    if (drawerState.isNormalWindow) return;
     clearTimers();
     setHistoryOpen(false);
     if (!tauriConnected) {
@@ -2180,6 +2181,7 @@ export function App() {
 
   const handleDrawerMouseLeave = () => {
     if (
+      drawerState.isNormalWindow ||
       !drawerState.isOpen ||
       drawerState.isPinned ||
       !settings.autoHide ||
@@ -3624,14 +3626,17 @@ export function App() {
             bitMascotState === "listening"
           ? "blue pulsing"
           : "green";
+  const isNormalWindow = Boolean(drawerState.isNormalWindow);
   const clampedWidthPercent = clampWidthPercent(settings.widthPercent);
-  const drawerShellWidth = tauriConnected
-    ? `min(100vw, max(${MIN_DRAWER_WIDTH_PX}px, ${((clampedWidthPercent / MAX_WIDTH_PERCENT) * 100).toFixed(2)}vw))`
-    : `min(${MAX_WIDTH_PERCENT}vw, max(${MIN_DRAWER_WIDTH_PX}px, ${clampedWidthPercent}vw))`;
+  const drawerShellWidth = isNormalWindow
+    ? "100%"
+    : tauriConnected
+      ? `min(100vw, max(${MIN_DRAWER_WIDTH_PX}px, ${((clampedWidthPercent / MAX_WIDTH_PERCENT) * 100).toFixed(2)}vw))`
+      : `min(${MAX_WIDTH_PERCENT}vw, max(${MIN_DRAWER_WIDTH_PX}px, ${clampedWidthPercent}vw))`;
 
   return (
     <I18nProvider language={language}>
-      {!drawerState.isOpen && (
+      {!drawerState.isOpen && !isNormalWindow && (
         <CollapsedHandle
           status={drawerState.status}
           pendingApprovals={drawerState.pendingApprovals}
@@ -3646,7 +3651,9 @@ export function App() {
 
       <div
         ref={drawerShellRef}
-        className={`drawer-shell${drawerState.isOpen ? "" : " is-collapsed"}`}
+        className={`drawer-shell${isNormalWindow ? " is-window-mode" : ""}${
+          !isNormalWindow && !drawerState.isOpen ? " is-collapsed" : ""
+        }`}
         style={{ width: drawerShellWidth }}
         onMouseEnter={handleDrawerMouseEnter}
         onMouseLeave={handleDrawerMouseLeave}
@@ -3654,7 +3661,7 @@ export function App() {
         <section
           aria-label={t.app.drawerAriaLabel}
           className={`drawer-chassis${isDragging ? " is-dragging" : ""}`}
-          style={{ height: `${settings.heightPx}px` }}
+          style={isNormalWindow ? undefined : { height: `${settings.heightPx}px` }}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
@@ -3717,28 +3724,32 @@ export function App() {
                 <span>{PERMISSION_LABEL[drawerState.permissionProfile]}</span>
               </button>
 
-              <button
-                type="button"
-                className="ctrl-btn"
-                aria-pressed={drawerState.isPinned}
-                onClick={() => void handleTogglePin()}
-                title={t.app.pinTitle}
-              >
-                <Pin size={14} className="pin-icon" aria-hidden="true" />
-                <span>
-                  {drawerState.isPinned ? t.app.pinnedLabel : t.app.autoCollapseLabel}
-                </span>
-              </button>
+              {!isNormalWindow && (
+                <>
+                  <button
+                    type="button"
+                    className="ctrl-btn"
+                    aria-pressed={drawerState.isPinned}
+                    onClick={() => void handleTogglePin()}
+                    title={t.app.pinTitle}
+                  >
+                    <Pin size={14} className="pin-icon" aria-hidden="true" />
+                    <span>
+                      {drawerState.isPinned ? t.app.pinnedLabel : t.app.autoCollapseLabel}
+                    </span>
+                  </button>
 
-              <button
-                type="button"
-                className="ctrl-btn icon-only"
-                aria-label={t.app.collapseAriaLabel}
-                title={t.app.collapseAriaLabel}
-                onClick={() => void handleCollapse()}
-              >
-                <ChevronUp size={17} aria-hidden="true" />
-              </button>
+                  <button
+                    type="button"
+                    className="ctrl-btn icon-only"
+                    aria-label={t.app.collapseAriaLabel}
+                    title={t.app.collapseAriaLabel}
+                    onClick={() => void handleCollapse()}
+                  >
+                    <ChevronUp size={17} aria-hidden="true" />
+                  </button>
+                </>
+              )}
             </div>
           </header>
 
@@ -4471,36 +4482,40 @@ export function App() {
             </div>
           )}
 
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t.app.resizeLeftAriaLabel}
-            className={`drawer-resize-edge left${resizeSide === "left" ? " is-resizing" : ""}`}
-            onPointerDown={(e) => handleResizeStart(e, "left")}
-            onPointerMove={handleResizeMove}
-            onPointerUp={handleResizeEnd}
-            onPointerCancel={handleResizeEnd}
-          />
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t.app.resizeRightAriaLabel}
-            className={`drawer-resize-edge right${resizeSide === "right" ? " is-resizing" : ""}`}
-            onPointerDown={(e) => handleResizeStart(e, "right")}
-            onPointerMove={handleResizeMove}
-            onPointerUp={handleResizeEnd}
-            onPointerCancel={handleResizeEnd}
-          />
-          <div
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label={t.app.resizeBottomAriaLabel}
-            className={`drawer-resize-handle${resizeSide === "bottom" ? " is-resizing" : ""}`}
-            onPointerDown={(e) => handleResizeStart(e, "bottom")}
-            onPointerMove={handleResizeMove}
-            onPointerUp={handleResizeEnd}
-            onPointerCancel={handleResizeEnd}
-          />
+          {!isNormalWindow && (
+            <>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t.app.resizeLeftAriaLabel}
+                className={`drawer-resize-edge left${resizeSide === "left" ? " is-resizing" : ""}`}
+                onPointerDown={(e) => handleResizeStart(e, "left")}
+                onPointerMove={handleResizeMove}
+                onPointerUp={handleResizeEnd}
+                onPointerCancel={handleResizeEnd}
+              />
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t.app.resizeRightAriaLabel}
+                className={`drawer-resize-edge right${resizeSide === "right" ? " is-resizing" : ""}`}
+                onPointerDown={(e) => handleResizeStart(e, "right")}
+                onPointerMove={handleResizeMove}
+                onPointerUp={handleResizeEnd}
+                onPointerCancel={handleResizeEnd}
+              />
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label={t.app.resizeBottomAriaLabel}
+                className={`drawer-resize-handle${resizeSide === "bottom" ? " is-resizing" : ""}`}
+                onPointerDown={(e) => handleResizeStart(e, "bottom")}
+                onPointerMove={handleResizeMove}
+                onPointerUp={handleResizeEnd}
+                onPointerCancel={handleResizeEnd}
+              />
+            </>
+          )}
         </section>
       </div>
 

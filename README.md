@@ -118,7 +118,7 @@ sudo dnf install -y gcc pkg-config openssl-devel \
 sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayatana-appindicator gtk-layer-shell
 ```
 
-> **Note (Linux Wayland):** `gtk-layer-shell` (`libgtk-layer-shell0`) enables native `zwlr_layer_shell_v1` top-edge anchoring (loaded dynamically at runtime without recompiling) on compatible Wayland compositors (including KDE Plasma 6, Sway, and Hyprland). On **KDE Plasma 6**, if the library is not installed, `roomie` automatically falls back to a KWin 6 script (`qdbus6`).
+> **Note (Linux Wayland):** On **KDE Plasma 6**, `roomie` uses the automatic KWin 6 script (`qdbus6`) for top-edge anchoring (skipping `gtk-layer-shell` to avoid anchoring conflicts on KWin 6.8.4 with `gtk-layer-shell` 0.10.1). On other Wayland compositors (e.g. Sway, Hyprland), `gtk-layer-shell` (`libgtk-layer-shell0`) enables native `zwlr_layer_shell_v1` top-edge anchoring when installed. Where top-edge anchoring is unavailable (e.g. GNOME/Mutter Wayland or without `gtk-layer-shell`/KWin scripting), `roomie` automatically opens as a **normal system-decorated window** (movable and resizable like any desktop window).
 
 ##### Windows 10/11
 
@@ -414,7 +414,7 @@ sudo dnf install -y gcc pkg-config openssl-devel \
 sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayatana-appindicator gtk-layer-shell
 ```
 
-> **Nota (Linux Wayland):** `gtk-layer-shell` (`libgtk-layer-shell0`) abilita l'ancoraggio nativo `zwlr_layer_shell_v1` sul bordo superiore (caricata dinamicamente a runtime senza ricompilare) sui compositor Wayland compatibili (inclusi KDE Plasma 6, Sway e Hyprland). Su **KDE Plasma 6**, se la libreria non è installata, `roomie` usa automaticamente il fallback via script KWin 6 (`qdbus6`).
+> **Nota (Linux Wayland):** Su **KDE Plasma 6**, `roomie` usa lo script KWin 6 (`qdbus6`) per l'ancoraggio al bordo superiore (saltando `gtk-layer-shell` per evitare conflitti di ancoraggio su KWin 6.8.4 con `gtk-layer-shell` 0.10.1). Sugli altri compositor Wayland (es. Sway, Hyprland), `gtk-layer-shell` (`libgtk-layer-shell0`) abilita l'ancoraggio nativo `zwlr_layer_shell_v1` se installata. Dove l'ancoraggio al bordo superiore non è disponibile (es. GNOME/Mutter Wayland o senza `gtk-layer-shell`/scripting KWin), `roomie` si apre automaticamente come **finestra normale con i bordi di sistema** (spostabile e ridimensionabile come una normale finestra).
 
 ##### Windows 10/11
 

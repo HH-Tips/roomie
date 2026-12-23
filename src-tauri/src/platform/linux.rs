@@ -10,12 +10,13 @@ use gtk::prelude::{GtkWindowExt, WidgetExt};
 
 use crate::error::{AppError, AppResult};
 use crate::platform::{
-    compute_collapsed_handle_rect, compute_top_drawer_size, format_xdg_shortcut_trigger,
-    parse_hotkey_spec, position_top_center_with_width, resize_and_center_top_edge,
-    resolve_target_monitor, safe_scale_factor, x11_keysym_name, ActiveWindowBackend,
-    AudioRecorderBackend, AutostartBackend, ClipboardBackend, GlobalHotkeyBackend, KeyringBackend,
-    NotificationBackend, OverlayBackend, ParsedHotkey, PlatformOverlay, ScreenshotBackend,
-    TerminalLauncher, COLLAPSED_HANDLE_WIDTH_PX, KEYRING_SERVICE,
+    compute_collapsed_handle_rect, compute_normal_window_size, compute_top_drawer_size,
+    format_xdg_shortcut_trigger, parse_hotkey_spec, position_top_center_with_width,
+    resize_and_center_top_edge, resolve_target_monitor, safe_scale_factor, x11_keysym_name,
+    ActiveWindowBackend, AudioRecorderBackend, AutostartBackend, ClipboardBackend,
+    GlobalHotkeyBackend, KeyringBackend, NotificationBackend, OverlayBackend, ParsedHotkey,
+    PlatformOverlay, ScreenshotBackend, TerminalLauncher, COLLAPSED_HANDLE_WIDTH_PX,
+    KEYRING_SERVICE,
 };
 
 const KWIN_ANCHOR_SCRIPT_NAME: &str = "roomie_top_anchor";
@@ -958,6 +959,7 @@ fn probe_non_kwin_fullscreen() -> bool {
 /// Implementazione Linux (Wayland / KDE Plasma 6 primario, fallback Hyprland/Sway/X11).
 pub struct LinuxOverlay {
     layer_shell_active: AtomicBool,
+    normal_window_active: AtomicBool,
     layer_set_keyboard_mode: AtomicUsize,
     drawer_open: AtomicBool,
     kwin_script_path: Mutex<Option<PathBuf>>,
@@ -971,6 +973,7 @@ impl Default for LinuxOverlay {
     fn default() -> Self {
         Self {
             layer_shell_active: AtomicBool::new(false),
+            normal_window_active: AtomicBool::new(false),
             layer_set_keyboard_mode: AtomicUsize::new(0),
             drawer_open: AtomicBool::new(true),
             kwin_script_path: Mutex::new(None),
@@ -1063,11 +1066,48 @@ impl LinuxOverlay {
             .store(true, Ordering::Release);
         true
     }
+
+    fn configure_as_normal_window(
+        &self,
+        window: &tauri::WebviewWindow,
+        initial_height_px: u16,
+    ) -> AppResult<()> {
+        self.normal_window_active.store(true, Ordering::Release);
+        let _ = window.set_title("roomie");
+        let _ = window.set_decorations(true);
+        let _ = window.set_resizable(true);
+        let _ = window.set_always_on_top(false);
+        let _ = window.set_skip_taskbar(false);
+        let _ = window.set_visible_on_all_workspaces(false);
+        let _ = window.set_shadow(true);
+        if let Ok(gtk_win) = window.gtk_window() {
+            gtk_win.set_size_request(640, 420);
+            gtk_win.set_accept_focus(true);
+            gtk_win.input_shape_combine_region(None);
+        }
+        if let Some(monitor) = resolve_target_monitor(window) {
+            let scale = safe_scale_factor(monitor.scale_factor());
+            let mon_size = monitor.size();
+            let (w, h) = compute_normal_window_size(
+                mon_size.width as f64 / scale,
+                mon_size.height as f64 / scale,
+                initial_height_px,
+            );
+            let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)));
+        }
+        let _ = window.center();
+        if !window.is_visible().unwrap_or(false) {
+            window.show().map_err(|e| AppError::Platform(e.to_string()))?;
+        }
+        Ok(())
+    }
 }
 
 impl PlatformOverlay for LinuxOverlay {
     fn backend(&self) -> OverlayBackend {
-        if self.layer_shell_active.load(Ordering::Relaxed) {
+        if self.normal_window_active.load(Ordering::Acquire) {
+            OverlayBackend::NormalWindow
+        } else if self.layer_shell_active.load(Ordering::Relaxed) {
             OverlayBackend::LayerShell
         } else {
             OverlayBackend::LinuxFallback
@@ -1079,6 +1119,21 @@ impl PlatformOverlay for LinuxOverlay {
         window: &tauri::WebviewWindow,
         initial_height_px: u16,
     ) -> AppResult<()> {
+        let on_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let on_kde = is_kde_session();
+
+        // Sui compositor Wayland non-KDE (es. GNOME/Mutter), se `gtk-layer-shell` non è
+        // disponibile o non supportato, usa una finestra normale con decorazioni di sistema.
+        if on_wayland && !on_kde {
+            if let Some(set_keyboard_mode) = try_attach_gtk_layer_shell(window) {
+                self.layer_set_keyboard_mode
+                    .store(set_keyboard_mode as usize, Ordering::Relaxed);
+                self.layer_shell_active.store(true, Ordering::Relaxed);
+            } else {
+                return self.configure_as_normal_window(window, initial_height_px);
+            }
+        }
+
         let mut sized = resize_and_center_top_edge(window, initial_height_px)?;
         if let Some((w, h)) = sized {
             apply_gtk_size_request(window, w, h);
@@ -1091,12 +1146,7 @@ impl PlatformOverlay for LinuxOverlay {
             .map_err(|e| AppError::Platform(e.to_string()))?;
         let _ = window.set_visible_on_all_workspaces(true);
 
-        if let Some(set_keyboard_mode) = try_attach_gtk_layer_shell(window) {
-            self.layer_set_keyboard_mode
-                .store(set_keyboard_mode as usize, Ordering::Relaxed);
-            self.layer_shell_active.store(true, Ordering::Relaxed);
-        }
-        if is_kde_session() {
+        if on_kde {
             let _ = self.install_kwin_fullscreen_probe();
         }
 
@@ -1111,11 +1161,13 @@ impl PlatformOverlay for LinuxOverlay {
 
         if !self.layer_shell_active.load(Ordering::Relaxed) {
             let _ = position_top_center_with_width(window, sized.map(|(w, _)| w));
-            if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            if on_wayland {
                 // Carica lo script KWin dopo `show()` così la finestra è già esposta in
-                // `workspace.windowList()`; i segnali `windowAdded`/`captionChanged`/
-                // `resourceClassChanged`/`resourceNameChanged`/`hiddenChanged` coprono il caso inverso.
-                self.install_kwin_top_anchor_script();
+                // `workspace.windowList()`. Se su KDE lo script non si carica, ripiega su
+                // una finestra normale con bordi di sistema invece di restare centrata senza controlli.
+                if !self.install_kwin_top_anchor_script() {
+                    return self.configure_as_normal_window(window, initial_height_px);
+                }
             }
         }
         apply_gtk_input_region(window, self.drawer_open.load(Ordering::Relaxed));
@@ -1127,6 +1179,9 @@ impl PlatformOverlay for LinuxOverlay {
         window: &tauri::WebviewWindow,
         is_open: bool,
     ) -> AppResult<()> {
+        if self.normal_window_active.load(Ordering::Acquire) {
+            return Ok(());
+        }
         self.drawer_open.store(is_open, Ordering::Relaxed);
         let layer_shell = self.layer_shell_active.load(Ordering::Relaxed);
         let fn_addr = self.layer_set_keyboard_mode.load(Ordering::Relaxed);
@@ -1163,6 +1218,9 @@ impl PlatformOverlay for LinuxOverlay {
     }
 
     fn sync_window_geometry(&self, window: &tauri::WebviewWindow, height_px: u16) -> AppResult<()> {
+        if self.normal_window_active.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let win = window.clone();
         let is_open = self.drawer_open.load(Ordering::Relaxed);
         run_on_gtk_main(window, move || {
@@ -1193,6 +1251,32 @@ impl PlatformOverlay for LinuxOverlay {
                 }
             }
         })
+    }
+
+    fn set_vertical_resize_active(
+        &self,
+        window: &tauri::WebviewWindow,
+        active: bool,
+        height_px: u16,
+    ) -> AppResult<Option<u16>> {
+        if self.normal_window_active.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        if active {
+            if let Some(monitor) = resolve_target_monitor(window) {
+                let scale = safe_scale_factor(monitor.scale_factor());
+                let mon_size = monitor.size();
+                let max_h = crate::platform::compute_max_window_height(mon_size.height as f64 / scale);
+                let clamped_h = (max_h - 16.0)
+                    .max(360.0)
+                    .min(f64::from(crate::drawer::MAX_DRAWER_HEIGHT_PX)) as u16;
+                let _ = self.sync_window_geometry(window, clamped_h);
+                return Ok(Some(clamped_h));
+            }
+            return Ok(None);
+        }
+        self.sync_window_geometry(window, height_px)?;
+        Ok(None)
     }
 
     fn show_drawer(&self, window: &tauri::WebviewWindow) -> AppResult<()> {

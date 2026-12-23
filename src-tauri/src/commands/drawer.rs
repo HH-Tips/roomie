@@ -21,6 +21,14 @@ pub fn drawer_set_open(
     let next = state.set_drawer_open(open)?;
     if let Some(window) = app.get_webview_window("main") {
         let _ = overlay.set_drawer_input_region(&window, open);
+        if overlay.is_normal_window() {
+            if open {
+                let _ = overlay.show_drawer(&window);
+                let _ = window.set_focus();
+            } else {
+                let _ = overlay.hide_drawer(&window);
+            }
+        }
     }
     let _ = app.emit(DRAWER_STATE_EVENT, &next);
     Ok(next)

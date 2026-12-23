@@ -59,6 +59,8 @@ export interface DrawerState {
   isOpen: boolean;
   isPinned: boolean;
   isFullscreenSuppressed: boolean;
+  /** True quando la finestra è in modalità normale decorata dal sistema (es. GNOME Wayland). */
+  isNormalWindow?: boolean;
   status: DrawerActivityStatus;
   pendingApprovals: number;
   permissionProfile: PermissionProfile;

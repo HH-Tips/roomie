@@ -167,6 +167,8 @@ pub struct DrawerState {
     pub is_open: bool,
     pub is_pinned: bool,
     pub is_fullscreen_suppressed: bool,
+    #[serde(default)]
+    pub is_normal_window: bool,
     pub status: DrawerActivityStatus,
     pub pending_approvals: u32,
     pub permission_profile: PermissionProfile,
@@ -178,6 +180,7 @@ impl Default for DrawerState {
             is_open: true,
             is_pinned: false,
             is_fullscreen_suppressed: false,
+            is_normal_window: false,
             status: DrawerActivityStatus::Idle,
             pending_approvals: 0,
             permission_profile: PermissionProfile::Ask,
@@ -404,6 +407,18 @@ impl AppState {
             .lock()
             .map_err(|_| AppError::State("mutex drawer corrotto".into()))?;
         guard.is_pinned = pinned;
+        Ok(guard.clone())
+    }
+
+    pub fn set_normal_window(&self, normal: bool) -> AppResult<DrawerState> {
+        let mut guard = self
+            .drawer
+            .lock()
+            .map_err(|_| AppError::State("mutex drawer corrotto".into()))?;
+        guard.is_normal_window = normal;
+        if normal {
+            guard.is_pinned = true;
+        }
         Ok(guard.clone())
     }
 
