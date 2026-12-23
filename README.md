@@ -100,23 +100,25 @@ Libraries required by Tauri v2, WebKitGTK, and Secret Service keyring:
 ```bash
 sudo apt update
 sudo apt install -y build-essential curl pkg-config libssl-dev \
-  libwebkit2gtk-4.1-dev libgtk-3-dev libsecret-1-dev libayatana-appindicator3-dev
+  libwebkit2gtk-4.1-dev libgtk-3-dev libsecret-1-dev libayatana-appindicator3-dev \
+  libgtk-layer-shell0
 ```
 
 **Fedora:**
 
 ```bash
 sudo dnf install -y gcc pkg-config openssl-devel \
-  webkit2gtk4.1-devel gtk3-devel libsecret-devel libayatana-appindicator-gtk3-devel
+  webkit2gtk4.1-devel gtk3-devel libsecret-devel libayatana-appindicator-gtk3-devel \
+  gtk-layer-shell
 ```
 
 **Arch Linux:**
 
 ```bash
-sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayatana-appindicator
+sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayatana-appindicator gtk-layer-shell
 ```
 
-> **Optional (Linux Wayland):** install `libgtk-layer-shell` (`libgtk-layer-shell0` / `gtk-layer-shell`) for native `zwlr_layer_shell_v1` top-edge anchoring without recompiling. On **KDE Plasma 6**, if the library is missing, `roomie` automatically falls back to a KWin 6 script (`qdbus6`).
+> **Note (Linux Wayland):** `gtk-layer-shell` (`libgtk-layer-shell0`) enables native `zwlr_layer_shell_v1` top-edge anchoring (loaded dynamically at runtime without recompiling). On **KDE Plasma 6**, if the library is not installed, `roomie` automatically falls back to a KWin 6 script (`qdbus6`).
 
 ##### Windows 10/11
 
@@ -394,23 +396,25 @@ Librerie richieste da Tauri v2, WebKitGTK e keyring Secret Service:
 ```bash
 sudo apt update
 sudo apt install -y build-essential curl pkg-config libssl-dev \
-  libwebkit2gtk-4.1-dev libgtk-3-dev libsecret-1-dev libayatana-appindicator3-dev
+  libwebkit2gtk-4.1-dev libgtk-3-dev libsecret-1-dev libayatana-appindicator3-dev \
+  libgtk-layer-shell0
 ```
 
 **Fedora:**
 
 ```bash
 sudo dnf install -y gcc pkg-config openssl-devel \
-  webkit2gtk4.1-devel gtk3-devel libsecret-devel libayatana-appindicator-gtk3-devel
+  webkit2gtk4.1-devel gtk3-devel libsecret-devel libayatana-appindicator-gtk3-devel \
+  gtk-layer-shell
 ```
 
 **Arch Linux:**
 
 ```bash
-sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayatana-appindicator
+sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayatana-appindicator gtk-layer-shell
 ```
 
-> **Opzionale (Linux Wayland):** installa `libgtk-layer-shell` (`libgtk-layer-shell0` / `gtk-layer-shell`) per ottenere l'ancoraggio nativo `zwlr_layer_shell_v1` sul bordo superiore senza ricompilare. Su **KDE Plasma 6**, se la libreria non è presente, `roomie` usa automaticamente il fallback via script KWin 6 (`qdbus6`).
+> **Nota (Linux Wayland):** `gtk-layer-shell` (`libgtk-layer-shell0`) abilita l'ancoraggio nativo `zwlr_layer_shell_v1` sul bordo superiore (caricata dinamicamente a runtime senza ricompilare). Su **KDE Plasma 6**, se la libreria non è installata, `roomie` usa automaticamente il fallback via script KWin 6 (`qdbus6`).
 
 ##### Windows 10/11
 

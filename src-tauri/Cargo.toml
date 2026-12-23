@@ -1,6 +1,6 @@
 [package]
 name = "roomie"
-version = "0.1.0"
+version = "0.1.1"
 description = "Assistente AI residente su desktop esposto come drawer a scomparsa sul bordo superiore"
 edition = "2021"
 rust-version = "1.77"

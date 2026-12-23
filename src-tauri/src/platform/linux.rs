@@ -228,6 +228,27 @@ const KWIN_ANCHOR_SCRIPT_JS: &str = r#"(function () {
         }
       });
     }
+    if (w.resourceClassChanged) {
+      w.resourceClassChanged.connect(function () {
+        if (!isRoomie(w)) return;
+        roomieWin = w;
+        snapTopCenter(w, w.output);
+      });
+    }
+    if (w.resourceNameChanged) {
+      w.resourceNameChanged.connect(function () {
+        if (!isRoomie(w)) return;
+        roomieWin = w;
+        snapTopCenter(w, w.output);
+      });
+    }
+    if (w.hiddenChanged) {
+      w.hiddenChanged.connect(function () {
+        if (!isRoomie(w) || w.hidden) return;
+        roomieWin = w;
+        snapTopCenter(w, isCollapsed(w) ? resolveTargetOutput(w, true) : w.output);
+      });
+    }
     if (w.frameGeometryChanged) {
       w.frameGeometryChanged.connect(function () {
         if (!isRoomie(w)) return;
@@ -1074,8 +1095,6 @@ impl PlatformOverlay for LinuxOverlay {
             self.layer_set_keyboard_mode
                 .store(set_keyboard_mode as usize, Ordering::Relaxed);
             self.layer_shell_active.store(true, Ordering::Relaxed);
-        } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            self.install_kwin_top_anchor_script();
         }
         if is_kde_session() {
             let _ = self.install_kwin_fullscreen_probe();
@@ -1092,6 +1111,12 @@ impl PlatformOverlay for LinuxOverlay {
 
         if !self.layer_shell_active.load(Ordering::Relaxed) {
             let _ = position_top_center_with_width(window, sized.map(|(w, _)| w));
+            if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                // Carica lo script KWin dopo `show()` così la finestra è già esposta in
+                // `workspace.windowList()`; i segnali `windowAdded`/`captionChanged`/
+                // `resourceClassChanged`/`resourceNameChanged`/`hiddenChanged` coprono il caso inverso.
+                self.install_kwin_top_anchor_script();
+            }
         }
         apply_gtk_input_region(window, self.drawer_open.load(Ordering::Relaxed));
         Ok(())
