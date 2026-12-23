@@ -327,6 +327,8 @@ export interface Translations {
       hotkeySaved: string;
       autostartTitle: string;
       autostartDesc: string;
+      closeToTrayTitle: string;
+      closeToTrayDesc: string;
       sttGroup: string;
       sttBackendTitle: string;
       sttBackendDesc: string;
@@ -830,6 +832,8 @@ const en: Translations = {
       hotkeySaved: "Global hotkey updated.",
       autostartTitle: "Launch at login",
       autostartDesc: "Start silently collapsed on the top edge when you sign in.",
+      closeToTrayTitle: "Keep in system tray on close",
+      closeToTrayDesc: "In native window mode, closing the window hides roomie to the tray instead of quitting.",
       sttGroup: "Voice input (STT)",
       sttBackendTitle: "Transcription backend",
       sttBackendDesc: "Audio is transcribed inside roomie before sending the prompt.",
@@ -1345,6 +1349,8 @@ const it: Translations = {
       hotkeySaved: "Scorciatoia globale aggiornata.",
       autostartTitle: "Avvio al login",
       autostartDesc: "Avvia silenziosamente collassato sul bordo superiore all'accesso.",
+      closeToTrayTitle: "Mantieni nel system tray alla chiusura",
+      closeToTrayDesc: "In modalità finestra nativa, chiudere la finestra nasconde roomie nel tray invece di chiudere l'app.",
       sttGroup: "Input vocale (STT)",
       sttBackendTitle: "Backend di trascrizione",
       sttBackendDesc: "L'audio viene trascritto dentro roomie prima di inviare il prompt.",

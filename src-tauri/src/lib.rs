@@ -272,6 +272,40 @@ pub fn run() {
     let hotkey_for_setup = Arc::clone(&hotkey_backend);
 
     let builder = tauri::Builder::default()
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle();
+                let is_current = app
+                    .try_state::<MainWindowSlot>()
+                    .map(|slot| slot.current() == window.label())
+                    .unwrap_or_else(|| window.label() == "main");
+                if !is_current {
+                    return;
+                }
+                let is_normal = app
+                    .try_state::<Arc<dyn PlatformOverlay>>()
+                    .map(|o| o.is_normal_window())
+                    .unwrap_or(false);
+                if !is_normal {
+                    return;
+                }
+                let Some(state) = app.try_state::<Arc<AppState>>() else {
+                    return;
+                };
+                let keep_in_tray = state
+                    .get_settings()
+                    .map(|s| s.close_to_tray)
+                    .unwrap_or(true);
+                if !keep_in_tray {
+                    return;
+                }
+                api.prevent_close();
+                if let Ok(next_drawer) = state.set_drawer_open(false) {
+                    let _ = app.emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
+                }
+                let _ = window.hide();
+            }
+        })
         .manage(overlay)
         .manage(hotkey_backend)
         .manage(stt_manager)

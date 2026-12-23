@@ -46,6 +46,7 @@ export const DEFAULT_DRAWER_SETTINGS: DrawerSettings = {
   permissionProfile: "ask",
   notificationsEnabled: true,
   autostartEnabled: false,
+  closeToTray: true,
   screenCaptureEnabled: false,
   monospaceFont: "JetBrains Mono",
   defaultCwd: "",

@@ -82,6 +82,7 @@ interface GeneralDraft {
   notificationsEnabled: boolean;
   hotkey: string;
   autostartEnabled: boolean;
+  closeToTray: boolean;
   permissionProfile: PermissionProfile;
   defaultCwd: string;
   terminalCommand: string;
@@ -99,6 +100,7 @@ function buildGeneralDraft(settings: DrawerSettings): GeneralDraft {
     notificationsEnabled: settings.notificationsEnabled,
     hotkey: settings.hotkey,
     autostartEnabled: settings.autostartEnabled,
+    closeToTray: settings.closeToTray ?? true,
     permissionProfile: settings.permissionProfile,
     defaultCwd: settings.defaultCwd,
     terminalCommand: settings.terminalCommand,
@@ -126,6 +128,9 @@ function diffGeneralSettings(
   if (trimmedHotkey !== settings.hotkey.trim()) patch.hotkey = trimmedHotkey;
   if (draft.autostartEnabled !== settings.autostartEnabled) {
     patch.autostartEnabled = draft.autostartEnabled;
+  }
+  if (draft.closeToTray !== (settings.closeToTray ?? true)) {
+    patch.closeToTray = draft.closeToTray;
   }
   if (draft.permissionProfile !== settings.permissionProfile) {
     patch.permissionProfile = draft.permissionProfile;
@@ -418,6 +423,7 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
     settings.notificationsEnabled,
     settings.hotkey,
     settings.autostartEnabled,
+    settings.closeToTray,
     settings.permissionProfile,
     settings.defaultCwd,
     settings.terminalCommand,
@@ -1127,6 +1133,18 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
                   label={t.settings.general.autostartTitle}
                   checked={generalDraft.autostartEnabled}
                   onChange={(next) => updateGeneralDraft({ autostartEnabled: next })}
+                />
+              </SettingsRow>
+
+              <SettingsRow
+                title={t.settings.general.closeToTrayTitle}
+                desc={t.settings.general.closeToTrayDesc}
+              >
+                <Toggle
+                  compact
+                  label={t.settings.general.closeToTrayTitle}
+                  checked={generalDraft.closeToTray}
+                  onChange={(next) => updateGeneralDraft({ closeToTray: next })}
                 />
               </SettingsRow>
             </SettingsGroup>

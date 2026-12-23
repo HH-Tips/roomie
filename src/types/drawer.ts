@@ -43,6 +43,8 @@ export interface DrawerSettings {
   permissionProfile: PermissionProfile;
   notificationsEnabled: boolean;
   autostartEnabled: boolean;
+  /** In modalità finestra nativa, il tasto di chiusura mantiene roomie nel system tray. */
+  closeToTray?: boolean;
   /** Opt-in: espone all'agente un tool MCP `capture_screen` che esclude la finestra roomie. */
   screenCaptureEnabled: boolean;
   monospaceFont: string;

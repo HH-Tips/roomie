@@ -84,6 +84,10 @@ pub struct DrawerSettings {
     pub notifications_enabled: bool,
     #[serde(default)]
     pub autostart_enabled: bool,
+    /// Se `true` (default), in modalità finestra nativa il tasto di chiusura OS nasconde
+    /// `roomie` nel system tray invece di terminare il processo.
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
     /// Abilita (opt-in) il tool MCP `capture_screen` per gli agenti ACP,
     /// che cattura lo schermo escludendo la finestra `roomie`.
     #[serde(default)]
@@ -137,6 +141,7 @@ impl Default for DrawerSettings {
             permission_profile: PermissionProfile::Ask,
             notifications_enabled: true,
             autostart_enabled: false,
+            close_to_tray: true,
             screen_capture_enabled: false,
             monospace_font: default_mono_font(),
             default_cwd: String::new(),
