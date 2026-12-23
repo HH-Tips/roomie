@@ -6,6 +6,7 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 ## [Unreleased]
 
 ### Fixed
+- **Windows: rettangolo bianco fisso e pillola tagliata sull'handle collassato (`src-tauri/src/platform/windows.rs`):** rimosso `SetWindowRgn` (che su finestre trasparenti WebView2 rompeva la composizione alpha DWM lasciando un riquadro bianco opaco e tagliando la pillola); ora il click-through usa `set_ignore_cursor_events` con polling del cursore (`40 ms`) sul rettangolo dell'handle e ri-applica gli stili `WS_EX_TOOLWINDOW`/`WS_EX_NOACTIVATE`. *Non compilato/verificato su host Windows.*
 - **Windows: finestre console continue e handle collassato sempre visibile (`src-tauri/src/platform/mod.rs`, `src-tauri/src/acp/client.rs`, `src-tauri/src/stt/mod.rs`, `src/styles.css`):** i subprocess adapter ACP, STT e IDE ora partono con `CREATE_NO_WINDOW` (nessun terminale che si apre a ripetizione) e l'handle in stato nascosto usa anche `visibility: hidden`. *Non compilato/verificato su host Windows.*
 - **Windows: bordo/ombra di sistema attorno al widget (`src-tauri/tauri.conf.json`, `src-tauri/src/platform/windows.rs`, `src-tauri/Cargo.toml`):** disattivata l'ombra nativa della finestra (`shadow: false`) e rimossi via DWM bordo e angoli arrotondati di sistema, che producevano un riquadro visibile attorno al drawer trasparente. *Non compilato/verificato su host Windows.*
 

@@ -7,11 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL, HWND, RECT};
+use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromWindow, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows_sys::Win32::Media::Multimedia::mciSendStringW;
 use windows_sys::Win32::System::DataExchange::{
@@ -32,9 +31,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::Shell::SHQueryUserNotificationState;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetDesktopWindow, GetForegroundWindow, GetMessageW, GetShellWindow, GetWindowLongW,
-    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-    PostThreadMessageW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, MSG,
+    GetCursorPos, GetDesktopWindow, GetForegroundWindow, GetMessageW, GetShellWindow,
+    GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    IsWindow, PostThreadMessageW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, MSG,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_HOTKEY, WM_QUIT, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW,
 };
@@ -110,10 +109,29 @@ fn strip_win32_window_chrome(hwnd: HWND) {
     }
 }
 
-/// Aggiorna la regione interattiva Win32 (`SetWindowRgn`):
-/// - `is_open = true`: reset (`null`) — l'intera finestra riceve eventi pointer.
-/// - `is_open = false`: limita l'input alla sola striscia centrale superiore dell'handle collassato.
-fn apply_win32_input_region(window: &tauri::WebviewWindow, is_open: bool) -> AppResult<()> {
+struct HandleHotState {
+    /// Rettangolo `(x, y, w, h)` relativo alla finestra (in pixel fisici) che intercetta il cursore quando il drawer è collassato.
+    hot_rect: Mutex<Option<(i32, i32, i32, i32)>>,
+    ignoring: AtomicBool,
+}
+
+impl Default for HandleHotState {
+    fn default() -> Self {
+        Self {
+            hot_rect: Mutex::new(None),
+            ignoring: AtomicBool::new(false),
+        }
+    }
+}
+
+/// Aggiorna la modalità click-through Win32 tramite `set_ignore_cursor_events` + polling del cursore.
+/// Non usa `SetWindowRgn`, che su finestre trasparenti WebView2 rompe la composizione alpha DWM
+/// (causando un rettangolo bianco opaco e tagliando la pillola dell'handle collassato).
+fn apply_win32_input_region(
+    window: &tauri::WebviewWindow,
+    is_open: bool,
+    shared: &HandleHotState,
+) -> AppResult<()> {
     let hwnd = window
         .hwnd()
         .map_err(|e| AppError::Platform(e.to_string()))?
@@ -122,29 +140,41 @@ fn apply_win32_input_region(window: &tauri::WebviewWindow, is_open: bool) -> App
         return Ok(());
     }
 
-    apply_win32_overlay_styles(hwnd, is_open);
-
-    // SAFETY: `SetWindowRgn` assume la proprietà di `hrgn` solo se restituisce != 0;
-    // in caso contrario liberiamo esplicitamente l'oggetto GDI per evitare leak.
+    // SAFETY: `hwnd` è valido; passare `null_mut()` azzera eventuali regioni residue senza allocare GDI.
     unsafe {
-        if is_open {
-            windows_sys::Win32::Graphics::Gdi::SetWindowRgn(hwnd, core::ptr::null_mut(), 1);
-        } else {
-            let scale = window.scale_factor().ok().map(safe_scale_factor).unwrap_or(1.0);
-            let win_phys_w = window
-                .outer_size()
-                .ok()
-                .map(|s| s.width as i32)
-                .unwrap_or_else(|| (f64::from(crate::platform::COLLAPSED_HANDLE_WIDTH_PX) * scale).round() as i32);
-            let (x, y, w, h) = compute_collapsed_handle_rect(win_phys_w, scale);
-            let hrgn = CreateRectRgn(x, y, x + w, y + h);
-            if !hrgn.is_null() {
-                if windows_sys::Win32::Graphics::Gdi::SetWindowRgn(hwnd, hrgn, 1) == 0 {
-                    DeleteObject(hrgn);
-                }
-            }
-        }
+        windows_sys::Win32::Graphics::Gdi::SetWindowRgn(hwnd, core::ptr::null_mut(), 1);
     }
+
+    if is_open {
+        if let Ok(mut guard) = shared.hot_rect.lock() {
+            *guard = None;
+        }
+        let _ = window.set_ignore_cursor_events(false);
+        shared.ignoring.store(false, Ordering::Relaxed);
+    } else {
+        let scale = window
+            .scale_factor()
+            .ok()
+            .map(safe_scale_factor)
+            .unwrap_or(1.0);
+        let win_phys_w = window
+            .outer_size()
+            .ok()
+            .map(|s| s.width as i32)
+            .unwrap_or_else(|| {
+                (f64::from(crate::platform::COLLAPSED_HANDLE_WIDTH_PX) * scale).round() as i32
+            });
+        let rect = compute_collapsed_handle_rect(win_phys_w, scale);
+        if let Ok(mut guard) = shared.hot_rect.lock() {
+            *guard = Some(rect);
+        }
+        let _ = window.set_ignore_cursor_events(true);
+        shared.ignoring.store(true, Ordering::Relaxed);
+    }
+
+    // Ri-applica sempre `WS_EX_TOOLWINDOW` / `WS_EX_NOACTIVATE` dopo `set_ignore_cursor_events`,
+    // perché tao ricalcola `GWL_EXSTYLE` quando aggiorna il flag ignore-cursor.
+    apply_win32_overlay_styles(hwnd, is_open);
     Ok(())
 }
 
@@ -209,18 +239,84 @@ fn is_foreground_window_borderless_fullscreen() -> bool {
     }
 }
 
-/// Implementazione Windows 10/11 (topmost + tool window + click-through handle + rilevazione fullscreen).
+/// Implementazione Windows 10/11 (topmost + tool window + click-through via `set_ignore_cursor_events`
+/// e hit test del cursore sulla zona handle + rilevazione fullscreen).
+/// Non usa `SetWindowRgn` per preservare la trasparenza alpha di WebView2.
 /// Nota: da compilare e verificare su target Windows.
 pub struct WindowsOverlay {
-    drawer_open: AtomicBool,
+    drawer_open: Arc<AtomicBool>,
+    hot: Arc<HandleHotState>,
+    poller_started: AtomicBool,
 }
 
 impl Default for WindowsOverlay {
     fn default() -> Self {
         Self {
-            drawer_open: AtomicBool::new(true),
+            drawer_open: Arc::new(AtomicBool::new(true)),
+            hot: Arc::new(HandleHotState::default()),
+            poller_started: AtomicBool::new(false),
         }
     }
+}
+
+fn spawn_cursor_poller(
+    window: tauri::WebviewWindow,
+    hwnd_raw: isize,
+    drawer_open: Arc<AtomicBool>,
+    hot: Arc<HandleHotState>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("roomie-win32-cursor-poll".into())
+        .spawn(move || {
+            let hwnd = hwnd_raw as HWND;
+            loop {
+                std::thread::sleep(Duration::from_millis(40));
+
+                // SAFETY: chiamata read-only Win32 per fermare il thread se la finestra è stata distrutta.
+                if unsafe { IsWindow(hwnd) } == 0 {
+                    break;
+                }
+
+                if drawer_open.load(Ordering::Relaxed) {
+                    continue;
+                }
+
+                let mut pt = POINT { x: 0, y: 0 };
+                let mut rect = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                // SAFETY: `pt` e `rect` sono variabili locali valide; `hwnd` è verificato vivo sopra.
+                let ok = unsafe {
+                    GetCursorPos(&mut pt) != 0 && GetWindowRect(hwnd, &mut rect) != 0
+                };
+                if !ok {
+                    continue;
+                }
+
+                let maybe_rect = match hot.hot_rect.lock() {
+                    Ok(g) => *g,
+                    Err(_) => continue,
+                };
+                let Some((x, y, w, h)) = maybe_rect else {
+                    continue;
+                };
+
+                let inside = pt.x >= rect.left + x
+                    && pt.x < rect.left + x + w
+                    && pt.y >= rect.top + y
+                    && pt.y < rect.top + y + h;
+                let want_ignore = !inside;
+
+                if want_ignore != hot.ignoring.load(Ordering::Relaxed) {
+                    let _ = window.set_ignore_cursor_events(want_ignore);
+                    hot.ignoring.store(want_ignore, Ordering::Relaxed);
+                    apply_win32_overlay_styles(hwnd, false);
+                }
+            }
+        });
 }
 
 impl PlatformOverlay for WindowsOverlay {
@@ -247,7 +343,23 @@ impl PlatformOverlay for WindowsOverlay {
         let _ = window.set_visible_on_all_workspaces(true);
         window.show().map_err(|e| AppError::Platform(e.to_string()))?;
         let _ = position_top_center_with_width(window, sized.map(|(w, _)| w));
-        let _ = apply_win32_input_region(window, self.drawer_open.load(Ordering::Relaxed));
+        let _ = apply_win32_input_region(
+            window,
+            self.drawer_open.load(Ordering::Relaxed),
+            &self.hot,
+        );
+
+        if let Ok(h) = window.hwnd() {
+            let hwnd_raw = h.0 as isize;
+            if hwnd_raw != 0 && !self.poller_started.swap(true, Ordering::Relaxed) {
+                spawn_cursor_poller(
+                    window.clone(),
+                    hwnd_raw,
+                    Arc::clone(&self.drawer_open),
+                    Arc::clone(&self.hot),
+                );
+            }
+        }
         Ok(())
     }
 
@@ -257,7 +369,7 @@ impl PlatformOverlay for WindowsOverlay {
         is_open: bool,
     ) -> AppResult<()> {
         self.drawer_open.store(is_open, Ordering::Relaxed);
-        apply_win32_input_region(window, is_open)
+        apply_win32_input_region(window, is_open, &self.hot)
     }
 
     fn sync_window_geometry(&self, window: &tauri::WebviewWindow, height_px: u16) -> AppResult<()> {
@@ -283,7 +395,11 @@ impl PlatformOverlay for WindowsOverlay {
 
         if needs_resize {
             let _ = resize_and_center_top_edge(window, height_px)?;
-            let _ = apply_win32_input_region(window, self.drawer_open.load(Ordering::Relaxed));
+            let _ = apply_win32_input_region(
+                window,
+                self.drawer_open.load(Ordering::Relaxed),
+                &self.hot,
+            );
         }
         Ok(())
     }
