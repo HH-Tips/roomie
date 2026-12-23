@@ -5,6 +5,13 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Changed
+- **Pannello Impostazioni più compatto e flusso esplicito "Applica" (`src/components/SettingsPanel.tsx`, `src/components/UnsavedSettingsModal.tsx`, `src/App.tsx`, `src/lib/i18n.tsx`, `src/styles.css`):**
+  - Rimosso il selettore della larghezza finestra da **Impostazioni → Generale → Drawer** (la larghezza resta regolabile dai bordi del drawer).
+  - Aggiunta una barra fissa in fondo a **Impostazioni → Generale** con il pulsante **Applica** (e **Scarta** in caso di modifiche) che salva insieme tutte le preferenze generali e STT, rimuovendo i pulsanti inline duplicati per hotkey e lingua STT.
+  - Aggiunta una modale di conferma se si tenta di cambiare tab delle Impostazioni o tornare in Chat con modifiche generali non applicate (*Rimani*, *Scarta*, *Applica*).
+  - Ridotti padding, gap, font-size secondari e spaziatura di tutte le tab delle Impostazioni e organizzati i campi correlati in griglie compatte a 2/3 colonne.
+
 ### Fixed
 - **Linux KDE Wayland: ancoraggio mancato all'avvio senza `gtk-layer-shell` (`src-tauri/src/platform/linux.rs`):** spostato il caricamento dello script KWin di fallback (`roomie_top_anchor`) dopo `window.show()` e aggiunti i listener `resourceClassChanged`, `resourceNameChanged` e `hiddenChanged`, eliminando la race condition per cui la finestra poteva restare centrata e senza `keepAbove`/`onAllDesktops`. `gtk-layer-shell` (`zwlr_layer_shell_v1`) rimane la soluzione primaria su tutti i compositor Wayland compatibili (incluso KDE Plasma 6).
 - **Windows: rettangolo bianco fisso e pillola tagliata sull'handle collassato (`src-tauri/src/platform/windows.rs`):** rimosso `SetWindowRgn` (che su finestre trasparenti WebView2 rompeva la composizione alpha DWM lasciando un riquadro bianco opaco e tagliando la pillola); ora il click-through usa `set_ignore_cursor_events` con polling del cursore (`40 ms`) sul rettangolo dell'handle e ri-applica gli stili `WS_EX_TOOLWINDOW`/`WS_EX_NOACTIVATE`. *Non compilato/verificato su host Windows.*

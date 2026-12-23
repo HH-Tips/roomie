@@ -320,14 +320,10 @@ export interface Translations {
       autoHideDesc: string;
       collapseDelayTitle: string;
       collapseDelayAriaLabel: string;
-      widthTitle: string;
-      widthDesc: string;
-      widthAriaLabel: string;
       notificationsTitle: string;
       notificationsDesc: string;
       hotkeyTitle: string;
       hotkeyDesc: string;
-      hotkeyApply: string;
       hotkeySaved: string;
       autostartTitle: string;
       autostartDesc: string;
@@ -346,7 +342,6 @@ export interface Translations {
       sttApiKeyPlaceholder: string;
       sttSaveKey: string;
       sttDeleteKey: string;
-      sttSaved: string;
       sessionsGroup: string;
       permissionProfileTitle: string;
       permissionProfileDesc: string;
@@ -359,6 +354,16 @@ export interface Translations {
       terminalAriaLabel: string;
       ideTitle: string;
       ideAriaLabel: string;
+      applyChanges: string;
+      applyingChanges: string;
+      discardChanges: string;
+      changesSaved: string;
+      unsavedChangesHint: string;
+      unsavedModalTitle: string;
+      unsavedModalDesc: string;
+      unsavedModalApplyAndLeave: string;
+      unsavedModalDiscardAndLeave: string;
+      unsavedModalStay: string;
     };
     harnesses: {
       intro: string;
@@ -818,14 +823,10 @@ const en: Translations = {
       autoHideDesc: "Hides the drawer when the pointer leaves.",
       collapseDelayTitle: "Collapse delay",
       collapseDelayAriaLabel: "Collapse delay (milliseconds)",
-      widthTitle: "Width",
-      widthDesc: "{percent}% of screen width",
-      widthAriaLabel: "Drawer width (screen percentage)",
       notificationsTitle: "System notifications",
       notificationsDesc: "Only when the drawer is collapsed or unfocused.",
       hotkeyTitle: "Global hotkey",
       hotkeyDesc: "System shortcut to toggle the drawer (e.g. Ctrl+Alt+Space).",
-      hotkeyApply: "Apply",
       hotkeySaved: "Global hotkey updated.",
       autostartTitle: "Launch at login",
       autostartDesc: "Start silently collapsed on the top edge when you sign in.",
@@ -844,7 +845,6 @@ const en: Translations = {
       sttApiKeyPlaceholder: "sk-...",
       sttSaveKey: "Save key",
       sttDeleteKey: "Remove key",
-      sttSaved: "STT settings saved.",
       sessionsGroup: "Sessions",
       permissionProfileTitle: "Default permission profile",
       permissionProfileDesc: "ACP v1 is a cooperative protocol, not an operating system sandbox.",
@@ -857,6 +857,16 @@ const en: Translations = {
       terminalAriaLabel: "External terminal command",
       ideTitle: "IDE",
       ideAriaLabel: "External IDE command",
+      applyChanges: "Apply",
+      applyingChanges: "Applying…",
+      discardChanges: "Discard",
+      changesSaved: "Settings applied.",
+      unsavedChangesHint: "You have unapplied changes.",
+      unsavedModalTitle: "Unapplied changes",
+      unsavedModalDesc: "You changed general settings without applying them. Apply before leaving?",
+      unsavedModalApplyAndLeave: "Apply",
+      unsavedModalDiscardAndLeave: "Discard",
+      unsavedModalStay: "Stay",
     },
     harnesses: {
       intro: "ACP v1 harnesses in priority order. Available actions depend on the capabilities advertised by each agent.",
@@ -1328,14 +1338,10 @@ const it: Translations = {
       autoHideDesc: "Nasconde il drawer quando il cursore esce.",
       collapseDelayTitle: "Ritardo di collasso",
       collapseDelayAriaLabel: "Ritardo di collasso (millisecondi)",
-      widthTitle: "Larghezza",
-      widthDesc: "{percent}% dello schermo",
-      widthAriaLabel: "Larghezza del drawer (percentuale schermo)",
       notificationsTitle: "Notifiche di sistema",
       notificationsDesc: "Solo quando il drawer è collassato o senza focus.",
       hotkeyTitle: "Scorciatoia globale",
       hotkeyDesc: "Hotkey di sistema per aprire/chiudere il drawer (es. Ctrl+Alt+Space).",
-      hotkeyApply: "Applica",
       hotkeySaved: "Scorciatoia globale aggiornata.",
       autostartTitle: "Avvio al login",
       autostartDesc: "Avvia silenziosamente collassato sul bordo superiore all'accesso.",
@@ -1354,7 +1360,6 @@ const it: Translations = {
       sttApiKeyPlaceholder: "sk-...",
       sttSaveKey: "Salva chiave",
       sttDeleteKey: "Rimuovi chiave",
-      sttSaved: "Impostazioni STT salvate.",
       sessionsGroup: "Sessioni",
       permissionProfileTitle: "Profilo permessi predefinito",
       permissionProfileDesc: "ACP v1 è un protocollo cooperativo, non una sandbox del sistema operativo.",
@@ -1367,6 +1372,16 @@ const it: Translations = {
       terminalAriaLabel: "Comando terminale esterno",
       ideTitle: "IDE",
       ideAriaLabel: "Comando IDE esterno",
+      applyChanges: "Applica",
+      applyingChanges: "Applicazione…",
+      discardChanges: "Scarta",
+      changesSaved: "Impostazioni applicate.",
+      unsavedChangesHint: "Ci sono modifiche non applicate.",
+      unsavedModalTitle: "Modifiche non applicate",
+      unsavedModalDesc: "Hai modificato le impostazioni generali senza cliccare su Applica. Vuoi applicare prima di uscire?",
+      unsavedModalApplyAndLeave: "Applica",
+      unsavedModalDiscardAndLeave: "Scarta",
+      unsavedModalStay: "Rimani",
     },
     harnesses: {
       intro: "Harness ACP v1 in ordine di priorità. Le azioni disponibili dipendono dalle capability annunciate da ciascun agente.",

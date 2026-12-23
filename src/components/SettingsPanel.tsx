@@ -1,4 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   AppWindow,
   Check,
@@ -30,6 +36,7 @@ import { MascotDeleteModal } from "@/components/MascotDeleteModal";
 import { MascotEditModal } from "@/components/MascotEditModal";
 import { McpDeleteModal } from "@/components/McpDeleteModal";
 import { SkillDeleteModal } from "@/components/SkillDeleteModal";
+import { UnsavedSettingsModal } from "@/components/UnsavedSettingsModal";
 import { formatMessage, LANGUAGE_OPTIONS, useI18n } from "@/lib/i18n";
 import { formatIpcError } from "@/lib/ipc";
 import { buildProviderEnvVarName, validateProviderBaseUrl } from "@/lib/security";
@@ -60,6 +67,86 @@ type SettingsSection =
   | "mcp"
   | "skills"
   | "mascot";
+
+export interface SettingsPanelHandle {
+  requestLeave: (action: () => void) => void;
+}
+
+interface GeneralDraft {
+  theme: ThemeMode;
+  language: Language;
+  windowMode: WindowMode;
+  pauseHover: boolean;
+  autoHide: boolean;
+  collapseHysteresisMs: number;
+  notificationsEnabled: boolean;
+  hotkey: string;
+  autostartEnabled: boolean;
+  permissionProfile: PermissionProfile;
+  defaultCwd: string;
+  terminalCommand: string;
+  ideCommand: string;
+}
+
+function buildGeneralDraft(settings: DrawerSettings): GeneralDraft {
+  return {
+    theme: settings.theme,
+    language: (settings.language ?? "en") as Language,
+    windowMode: (settings.windowMode ?? "drawer") as WindowMode,
+    pauseHover: settings.pauseHover,
+    autoHide: settings.autoHide,
+    collapseHysteresisMs: settings.collapseHysteresisMs,
+    notificationsEnabled: settings.notificationsEnabled,
+    hotkey: settings.hotkey,
+    autostartEnabled: settings.autostartEnabled,
+    permissionProfile: settings.permissionProfile,
+    defaultCwd: settings.defaultCwd,
+    terminalCommand: settings.terminalCommand,
+    ideCommand: settings.ideCommand,
+  };
+}
+
+function diffGeneralSettings(
+  draft: GeneralDraft,
+  settings: DrawerSettings,
+): Partial<DrawerSettings> {
+  const patch: Partial<DrawerSettings> = {};
+  if (draft.theme !== settings.theme) patch.theme = draft.theme;
+  if (draft.language !== (settings.language ?? "en")) patch.language = draft.language;
+  if (draft.windowMode !== (settings.windowMode ?? "drawer")) patch.windowMode = draft.windowMode;
+  if (draft.pauseHover !== settings.pauseHover) patch.pauseHover = draft.pauseHover;
+  if (draft.autoHide !== settings.autoHide) patch.autoHide = draft.autoHide;
+  if (draft.collapseHysteresisMs !== settings.collapseHysteresisMs) {
+    patch.collapseHysteresisMs = draft.collapseHysteresisMs;
+  }
+  if (draft.notificationsEnabled !== settings.notificationsEnabled) {
+    patch.notificationsEnabled = draft.notificationsEnabled;
+  }
+  const trimmedHotkey = draft.hotkey.trim();
+  if (trimmedHotkey !== settings.hotkey.trim()) patch.hotkey = trimmedHotkey;
+  if (draft.autostartEnabled !== settings.autostartEnabled) {
+    patch.autostartEnabled = draft.autostartEnabled;
+  }
+  if (draft.permissionProfile !== settings.permissionProfile) {
+    patch.permissionProfile = draft.permissionProfile;
+  }
+  if (draft.defaultCwd !== settings.defaultCwd) patch.defaultCwd = draft.defaultCwd;
+  if (draft.terminalCommand !== settings.terminalCommand) {
+    patch.terminalCommand = draft.terminalCommand;
+  }
+  if (draft.ideCommand !== settings.ideCommand) patch.ideCommand = draft.ideCommand;
+  return patch;
+}
+
+function isSttConfigEqual(a: SttConfig, b: SttConfig): boolean {
+  return (
+    a.backend === b.backend &&
+    (a.whisperBinary ?? "") === (b.whisperBinary ?? "") &&
+    (a.apiEndpoint ?? "") === (b.apiEndpoint ?? "") &&
+    (a.model ?? "") === (b.model ?? "") &&
+    (a.language ?? "") === (b.language ?? "")
+  );
+}
 
 interface SettingsPanelProps {
   settings: DrawerSettings;
@@ -241,41 +328,45 @@ function SettingsRow({
   );
 }
 
-export function SettingsPanel({
-  settings,
-  sttConfig,
-  sttHasApiKey,
-  activeHarnessId,
-  opencodeDbPath,
-  harnesses,
-  providers,
-  mcpServers,
-  skillsOverview,
-  mascotsOverview,
-  isNormalWindow,
-  supportsAnchoredDrawer,
-  onUpdate,
-  onUpdateSttConfig,
-  onSetSttApiKey,
-  onDeleteSttApiKey,
-  onInitializeHarness,
-  onAddProvider,
-  onRefreshProviderModels,
-  onSetProviderModelsEnabled,
-  onDeleteProvider,
-  onSaveMcpServer,
-  onSetMcpServerEnabled,
-  onDeleteMcpServer,
-  onRefreshSkills,
-  onSetSkillEnabled,
-  onAddSkillDir,
-  onRemoveSkillDir,
-  onDeleteSkill,
-  onRefreshMascots,
-  onSelectMascot,
-  onSaveMascot,
-  onDeleteMascot,
-}: SettingsPanelProps) {
+export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>(
+  function SettingsPanel(
+    {
+      settings,
+      sttConfig,
+      sttHasApiKey,
+      activeHarnessId,
+      opencodeDbPath,
+      harnesses,
+      providers,
+      mcpServers,
+      skillsOverview,
+      mascotsOverview,
+      isNormalWindow,
+      supportsAnchoredDrawer,
+      onUpdate,
+      onUpdateSttConfig,
+      onSetSttApiKey,
+      onDeleteSttApiKey,
+      onInitializeHarness,
+      onAddProvider,
+      onRefreshProviderModels,
+      onSetProviderModelsEnabled,
+      onDeleteProvider,
+      onSaveMcpServer,
+      onSetMcpServerEnabled,
+      onDeleteMcpServer,
+      onRefreshSkills,
+      onSetSkillEnabled,
+      onAddSkillDir,
+      onRemoveSkillDir,
+      onDeleteSkill,
+      onRefreshMascots,
+      onSelectMascot,
+      onSaveMascot,
+      onDeleteMascot,
+    }: SettingsPanelProps,
+    ref,
+  ) {
   const { language, t } = useI18n();
   const [section, setSection] = useState<SettingsSection>("general");
 
@@ -294,76 +385,122 @@ export function SettingsPanel({
     { id: "mascot", label: t.settings.sections.mascot },
   ];
 
-  const [hotkeyDraft, setHotkeyDraft] = useState(settings.hotkey);
-  const [hotkeySaving, setHotkeySaving] = useState(false);
-  const [hotkeyNotice, setHotkeyNotice] = useState<string | null>(null);
-  const [hotkeyError, setHotkeyError] = useState<string | null>(null);
-  const [autostartError, setAutostartError] = useState<string | null>(null);
-
+  const [generalDraft, setGeneralDraft] = useState<GeneralDraft>(() =>
+    buildGeneralDraft(settings),
+  );
   const [sttDraft, setSttDraft] = useState<SttConfig>(sttConfig);
   const [sttApiKeyDraft, setSttApiKeyDraft] = useState("");
+  const [generalSaving, setGeneralSaving] = useState(false);
+  const [generalNotice, setGeneralNotice] = useState<string | null>(null);
+  const [generalError, setGeneralError] = useState<string | null>(null);
   const [sttSaving, setSttSaving] = useState(false);
-  const [sttNotice, setSttNotice] = useState<string | null>(null);
-  const [sttError, setSttError] = useState<string | null>(null);
+  const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(
+    null,
+  );
+
+  const generalPatch = diffGeneralSettings(generalDraft, settings);
+  const hasSettingsDiff = Object.keys(generalPatch).length > 0;
+  const hasSttDiff = !isSttConfigEqual(sttDraft, sttConfig);
+  const hasGeneralChanges = hasSettingsDiff || hasSttDiff;
 
   useEffect(() => {
-    setHotkeyDraft(settings.hotkey);
-  }, [settings.hotkey]);
+    if (!hasSettingsDiff) {
+      setGeneralDraft(buildGeneralDraft(settings));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    settings.theme,
+    settings.language,
+    settings.windowMode,
+    settings.pauseHover,
+    settings.autoHide,
+    settings.collapseHysteresisMs,
+    settings.notificationsEnabled,
+    settings.hotkey,
+    settings.autostartEnabled,
+    settings.permissionProfile,
+    settings.defaultCwd,
+    settings.terminalCommand,
+    settings.ideCommand,
+  ]);
 
   useEffect(() => {
+    if (!hasSttDiff) {
+      setSttDraft(sttConfig);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    sttConfig.backend,
+    sttConfig.whisperBinary,
+    sttConfig.apiEndpoint,
+    sttConfig.model,
+    sttConfig.language,
+  ]);
+
+  const updateGeneralDraft = (patch: Partial<GeneralDraft>) => {
+    setGeneralNotice(null);
+    setGeneralError(null);
+    setGeneralDraft((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleApplyGeneral = async (): Promise<boolean> => {
+    setGeneralSaving(true);
+    setGeneralNotice(null);
+    setGeneralError(null);
+    try {
+      const patch = diffGeneralSettings(generalDraft, settings);
+      if (Object.keys(patch).length > 0) {
+        await onUpdate(patch);
+      }
+      if (!isSttConfigEqual(sttDraft, sttConfig)) {
+        await onUpdateSttConfig(sttDraft);
+      }
+      setGeneralNotice(t.settings.general.changesSaved);
+      return true;
+    } catch (err) {
+      setGeneralError(formatIpcError(err));
+      return false;
+    } finally {
+      setGeneralSaving(false);
+    }
+  };
+
+  const handleDiscardGeneral = () => {
+    setGeneralDraft(buildGeneralDraft(settings));
     setSttDraft(sttConfig);
-  }, [sttConfig]);
-
-  const handleApplyHotkey = async () => {
-    setHotkeySaving(true);
-    setHotkeyNotice(null);
-    setHotkeyError(null);
-    try {
-      await onUpdate({ hotkey: hotkeyDraft.trim() });
-      setHotkeyNotice(t.settings.general.hotkeySaved);
-    } catch (err) {
-      setHotkeyError(formatIpcError(err));
-    } finally {
-      setHotkeySaving(false);
-    }
+    setGeneralNotice(null);
+    setGeneralError(null);
   };
 
-  const handleToggleAutostart = async (next: boolean) => {
-    setAutostartError(null);
-    try {
-      await onUpdate({ autostartEnabled: next });
-    } catch (err) {
-      setAutostartError(formatIpcError(err));
+  const requestLeaveGeneral = (action: () => void) => {
+    if (section === "general" && hasGeneralChanges) {
+      setPendingLeaveAction(() => action);
+      return;
     }
+    action();
   };
 
-  const handleSaveStt = async (override?: SttConfig) => {
-    const target = override ?? sttDraft;
-    setSttSaving(true);
-    setSttNotice(null);
-    setSttError(null);
-    try {
-      await onUpdateSttConfig(target);
-      setSttNotice(t.settings.general.sttSaved);
-    } catch (err) {
-      setSttError(formatIpcError(err));
-    } finally {
-      setSttSaving(false);
-    }
-  };
+  useImperativeHandle(
+    ref,
+    () => ({
+      requestLeave: requestLeaveGeneral,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [section, hasGeneralChanges],
+  );
 
   const handleSaveSttKey = async () => {
     const trimmed = sttApiKeyDraft.trim();
     if (!trimmed) return;
     setSttSaving(true);
-    setSttNotice(null);
-    setSttError(null);
+    setGeneralNotice(null);
+    setGeneralError(null);
     try {
       await onSetSttApiKey(trimmed);
       setSttApiKeyDraft("");
-      setSttNotice(t.settings.general.sttApiKeySaved);
+      setGeneralNotice(t.settings.general.sttApiKeySaved);
     } catch (err) {
-      setSttError(formatIpcError(err));
+      setGeneralError(formatIpcError(err));
     } finally {
       setSttSaving(false);
     }
@@ -371,12 +508,12 @@ export function SettingsPanel({
 
   const handleDeleteSttKey = async () => {
     setSttSaving(true);
-    setSttNotice(null);
-    setSttError(null);
+    setGeneralNotice(null);
+    setGeneralError(null);
     try {
       await onDeleteSttApiKey();
     } catch (err) {
-      setSttError(formatIpcError(err));
+      setGeneralError(formatIpcError(err));
     } finally {
       setSttSaving(false);
     }
@@ -805,7 +942,10 @@ export function SettingsPanel({
             role="tab"
             aria-selected={section === s.id}
             className={`settings-subnav-btn${section === s.id ? " is-active" : ""}`}
-            onClick={() => setSection(s.id)}
+            onClick={() => {
+              if (s.id === section) return;
+              requestLeaveGeneral(() => setSection(s.id));
+            }}
           >
             {s.label}
           </button>
@@ -827,11 +967,11 @@ export function SettingsPanel({
                       key={id}
                       type="button"
                       role="radio"
-                      aria-checked={settings.theme === id}
+                      aria-checked={generalDraft.theme === id}
                       className="theme-btn"
-                      onClick={() => onUpdate({ theme: id })}
+                      onClick={() => updateGeneralDraft({ theme: id })}
                     >
-                      <Icon size={14} aria-hidden="true" />
+                      <Icon size={13} aria-hidden="true" />
                       <span>{label}</span>
                     </button>
                   ))}
@@ -849,11 +989,11 @@ export function SettingsPanel({
                       key={opt.id}
                       type="button"
                       role="radio"
-                      aria-checked={(settings.language ?? "en") === opt.id}
+                      aria-checked={generalDraft.language === opt.id}
                       className="theme-btn"
-                      onClick={() => onUpdate({ language: opt.id as Language })}
+                      onClick={() => updateGeneralDraft({ language: opt.id as Language })}
                     >
-                      <Languages size={14} aria-hidden="true" />
+                      <Languages size={13} aria-hidden="true" />
                       <span>{opt.label}</span>
                     </button>
                   ))}
@@ -864,9 +1004,8 @@ export function SettingsPanel({
             <SettingsGroup title={t.settings.general.drawerGroup}>
               {supportsAnchoredDrawer && (
                 <SettingsRow
-                  stacked
                   title={t.settings.general.windowModeTitle}
-                  desc={t.settings.general.windowModeDesc}
+                  desc={t.settings.general.windowModeRestartHint}
                 >
                   <div
                     role="radiogroup"
@@ -878,12 +1017,12 @@ export function SettingsPanel({
                         {
                           id: "drawer" as WindowMode,
                           label: t.settings.general.windowModeDrawer,
-                          icon: <PanelTop size={14} aria-hidden="true" />,
+                          icon: <PanelTop size={13} aria-hidden="true" />,
                         },
                         {
                           id: "window" as WindowMode,
                           label: t.settings.general.windowModeNative,
-                          icon: <AppWindow size={14} aria-hidden="true" />,
+                          icon: <AppWindow size={13} aria-hidden="true" />,
                         },
                       ] as const
                     ).map((opt) => (
@@ -891,17 +1030,14 @@ export function SettingsPanel({
                         key={opt.id}
                         type="button"
                         role="radio"
-                        aria-checked={(settings.windowMode ?? "drawer") === opt.id}
+                        aria-checked={generalDraft.windowMode === opt.id}
                         className="theme-btn"
-                        onClick={() => onUpdate({ windowMode: opt.id })}
+                        onClick={() => updateGeneralDraft({ windowMode: opt.id })}
                       >
                         {opt.icon}
                         <span>{opt.label}</span>
                       </button>
                     ))}
-                  </div>
-                  <div className="field-hint">
-                    {t.settings.general.windowModeRestartHint}
                   </div>
                 </SettingsRow>
               )}
@@ -913,9 +1049,10 @@ export function SettingsPanel({
                     desc={t.settings.general.openOnHoverDesc}
                   >
                     <Toggle
+                      compact
                       label={t.settings.general.openOnHoverTitle}
-                      checked={!settings.pauseHover}
-                      onChange={(next) => onUpdate({ pauseHover: !next })}
+                      checked={!generalDraft.pauseHover}
+                      onChange={(next) => updateGeneralDraft({ pauseHover: !next })}
                     />
                   </SettingsRow>
 
@@ -924,51 +1061,34 @@ export function SettingsPanel({
                     desc={t.settings.general.autoHideDesc}
                   >
                     <Toggle
+                      compact
                       label={t.settings.general.autoHideTitle}
-                      checked={settings.autoHide}
-                      onChange={(next) => onUpdate({ autoHide: next })}
+                      checked={generalDraft.autoHide}
+                      onChange={(next) => updateGeneralDraft({ autoHide: next })}
                     />
                   </SettingsRow>
 
-                  {settings.autoHide && (
+                  {generalDraft.autoHide && (
                     <SettingsRow
-                      stacked
                       title={t.settings.general.collapseDelayTitle}
-                      desc={`${settings.collapseHysteresisMs} ms`}
+                      desc={`${generalDraft.collapseHysteresisMs} ms`}
                     >
                       <input
                         type="range"
-                        className="range-input"
+                        className="range-input settings-inline-range"
                         min={150}
                         max={1000}
                         step={25}
-                        value={settings.collapseHysteresisMs}
+                        value={generalDraft.collapseHysteresisMs}
                         aria-label={t.settings.general.collapseDelayAriaLabel}
                         onChange={(e) =>
-                          onUpdate({ collapseHysteresisMs: Number(e.target.value) })
+                          updateGeneralDraft({
+                            collapseHysteresisMs: Number(e.target.value),
+                          })
                         }
                       />
                     </SettingsRow>
                   )}
-
-                  <SettingsRow
-                    stacked
-                    title={t.settings.general.widthTitle}
-                    desc={formatMessage(t.settings.general.widthDesc, {
-                      percent: settings.widthPercent,
-                    })}
-                  >
-                    <input
-                      type="range"
-                      className="range-input"
-                      min={35}
-                      max={70}
-                      step={1}
-                      value={settings.widthPercent}
-                      aria-label={t.settings.general.widthAriaLabel}
-                      onChange={(e) => onUpdate({ widthPercent: Number(e.target.value) })}
-                    />
-                  </SettingsRow>
                 </>
               )}
 
@@ -977,62 +1097,42 @@ export function SettingsPanel({
                 desc={t.settings.general.notificationsDesc}
               >
                 <Toggle
+                  compact
                   label={t.settings.general.notificationsTitle}
-                  checked={settings.notificationsEnabled}
-                  onChange={(next) => onUpdate({ notificationsEnabled: next })}
+                  checked={generalDraft.notificationsEnabled}
+                  onChange={(next) => updateGeneralDraft({ notificationsEnabled: next })}
                 />
               </SettingsRow>
 
               <SettingsRow
-                stacked
                 title={t.settings.general.hotkeyTitle}
                 desc={t.settings.general.hotkeyDesc}
               >
-                <div className="settings-inline-row">
-                  <input
-                    type="text"
-                    className="text-input mono"
-                    value={hotkeyDraft}
-                    placeholder="Ctrl+Alt+Space"
-                    aria-label={t.settings.general.hotkeyTitle}
-                    onChange={(e) => setHotkeyDraft(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={hotkeySaving}
-                    onClick={() => void handleApplyHotkey()}
-                  >
-                    {t.settings.general.hotkeyApply}
-                  </button>
-                </div>
-                {hotkeyError && <div className="form-error">{hotkeyError}</div>}
-                {hotkeyNotice && (
-                  <div className="form-notice">{hotkeyNotice}</div>
-                )}
+                <input
+                  type="text"
+                  className="text-input mono settings-inline-input"
+                  value={generalDraft.hotkey}
+                  placeholder="Ctrl+Alt+Space"
+                  aria-label={t.settings.general.hotkeyTitle}
+                  onChange={(e) => updateGeneralDraft({ hotkey: e.target.value })}
+                />
               </SettingsRow>
 
               <SettingsRow
                 title={t.settings.general.autostartTitle}
-                desc={
-                  autostartError ? (
-                    <span className="form-error">{autostartError}</span>
-                  ) : (
-                    t.settings.general.autostartDesc
-                  )
-                }
+                desc={t.settings.general.autostartDesc}
               >
                 <Toggle
+                  compact
                   label={t.settings.general.autostartTitle}
-                  checked={settings.autostartEnabled}
-                  onChange={(next) => void handleToggleAutostart(next)}
+                  checked={generalDraft.autostartEnabled}
+                  onChange={(next) => updateGeneralDraft({ autostartEnabled: next })}
                 />
               </SettingsRow>
             </SettingsGroup>
 
             <SettingsGroup title={t.settings.general.sttGroup}>
               <SettingsRow
-                stacked
                 title={t.settings.general.sttBackendTitle}
                 desc={t.settings.general.sttBackendDesc}
               >
@@ -1058,9 +1158,9 @@ export function SettingsPanel({
                       aria-checked={sttDraft.backend === opt.id}
                       className="theme-btn"
                       onClick={() => {
-                        const next = { ...sttDraft, backend: opt.id };
-                        setSttDraft(next);
-                        void handleSaveStt(next);
+                        setGeneralNotice(null);
+                        setGeneralError(null);
+                        setSttDraft((prev) => ({ ...prev, backend: opt.id }));
                       }}
                     >
                       {opt.label}
@@ -1070,127 +1170,124 @@ export function SettingsPanel({
               </SettingsRow>
 
               {sttDraft.backend === "local_whisper" && (
-                <>
-                  <SettingsRow stacked title={t.settings.general.sttWhisperBinaryTitle}>
-                    <input
-                      type="text"
-                      className="text-input mono"
-                      value={sttDraft.whisperBinary ?? ""}
-                      placeholder="whisper-cli"
-                      aria-label={t.settings.general.sttWhisperBinaryTitle}
-                      onChange={(e) =>
-                        setSttDraft((prev) => ({
-                          ...prev,
-                          whisperBinary: e.target.value,
-                        }))
-                      }
-                    />
-                  </SettingsRow>
-                  <SettingsRow stacked title={t.settings.general.sttModelTitle}>
-                    <input
-                      type="text"
-                      className="text-input mono"
-                      value={sttDraft.model ?? ""}
-                      placeholder="base"
-                      aria-label={t.settings.general.sttModelTitle}
-                      onChange={(e) =>
-                        setSttDraft((prev) => ({ ...prev, model: e.target.value }))
-                      }
-                    />
-                  </SettingsRow>
-                  <SettingsRow stacked title={t.settings.general.sttLanguageTitle}>
-                    <div className="settings-inline-row">
+                <div className="settings-row stacked">
+                  <div className="settings-compact-grid-3">
+                    <label className="settings-field-label">
+                      <span>{t.settings.general.sttWhisperBinaryTitle}</span>
+                      <input
+                        type="text"
+                        className="text-input mono"
+                        value={sttDraft.whisperBinary ?? ""}
+                        placeholder="whisper-cli"
+                        aria-label={t.settings.general.sttWhisperBinaryTitle}
+                        onChange={(e) => {
+                          setGeneralNotice(null);
+                          setGeneralError(null);
+                          setSttDraft((prev) => ({
+                            ...prev,
+                            whisperBinary: e.target.value,
+                          }));
+                        }}
+                      />
+                    </label>
+                    <label className="settings-field-label">
+                      <span>{t.settings.general.sttModelTitle}</span>
+                      <input
+                        type="text"
+                        className="text-input mono"
+                        value={sttDraft.model ?? ""}
+                        placeholder="base"
+                        aria-label={t.settings.general.sttModelTitle}
+                        onChange={(e) => {
+                          setGeneralNotice(null);
+                          setGeneralError(null);
+                          setSttDraft((prev) => ({ ...prev, model: e.target.value }));
+                        }}
+                      />
+                    </label>
+                    <label className="settings-field-label">
+                      <span>{t.settings.general.sttLanguageTitle}</span>
                       <input
                         type="text"
                         className="text-input mono"
                         value={sttDraft.language ?? ""}
                         placeholder="auto"
                         aria-label={t.settings.general.sttLanguageTitle}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setGeneralNotice(null);
+                          setGeneralError(null);
                           setSttDraft((prev) => ({
                             ...prev,
                             language: e.target.value,
-                          }))
-                        }
+                          }));
+                        }}
                       />
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        disabled={sttSaving}
-                        onClick={() => void handleSaveStt()}
-                      >
-                        {t.common.save}
-                      </button>
-                    </div>
-                  </SettingsRow>
-                </>
+                    </label>
+                  </div>
+                </div>
               )}
 
               {sttDraft.backend === "openai_compatible_api" && (
-                <>
-                  <SettingsRow stacked title={t.settings.general.sttEndpointTitle}>
-                    <input
-                      type="text"
-                      className="text-input mono"
-                      value={sttDraft.apiEndpoint ?? ""}
-                      placeholder="https://api.openai.com/v1"
-                      aria-label={t.settings.general.sttEndpointTitle}
-                      onChange={(e) =>
-                        setSttDraft((prev) => ({
-                          ...prev,
-                          apiEndpoint: e.target.value,
-                        }))
-                      }
-                    />
-                  </SettingsRow>
-                  <SettingsRow stacked title={t.settings.general.sttModelTitle}>
-                    <input
-                      type="text"
-                      className="text-input mono"
-                      value={sttDraft.model ?? ""}
-                      placeholder="whisper-1"
-                      aria-label={t.settings.general.sttModelTitle}
-                      onChange={(e) =>
-                        setSttDraft((prev) => ({ ...prev, model: e.target.value }))
-                      }
-                    />
-                  </SettingsRow>
-                  <SettingsRow stacked title={t.settings.general.sttLanguageTitle}>
-                    <div className="settings-inline-row">
+                <div className="settings-row stacked">
+                  <div className="settings-compact-grid-3">
+                    <label className="settings-field-label">
+                      <span>{t.settings.general.sttEndpointTitle}</span>
+                      <input
+                        type="text"
+                        className="text-input mono"
+                        value={sttDraft.apiEndpoint ?? ""}
+                        placeholder="https://api.openai.com/v1"
+                        aria-label={t.settings.general.sttEndpointTitle}
+                        onChange={(e) => {
+                          setGeneralNotice(null);
+                          setGeneralError(null);
+                          setSttDraft((prev) => ({
+                            ...prev,
+                            apiEndpoint: e.target.value,
+                          }));
+                        }}
+                      />
+                    </label>
+                    <label className="settings-field-label">
+                      <span>{t.settings.general.sttModelTitle}</span>
+                      <input
+                        type="text"
+                        className="text-input mono"
+                        value={sttDraft.model ?? ""}
+                        placeholder="whisper-1"
+                        aria-label={t.settings.general.sttModelTitle}
+                        onChange={(e) => {
+                          setGeneralNotice(null);
+                          setGeneralError(null);
+                          setSttDraft((prev) => ({ ...prev, model: e.target.value }));
+                        }}
+                      />
+                    </label>
+                    <label className="settings-field-label">
+                      <span>{t.settings.general.sttLanguageTitle}</span>
                       <input
                         type="text"
                         className="text-input mono"
                         value={sttDraft.language ?? ""}
                         placeholder="auto"
                         aria-label={t.settings.general.sttLanguageTitle}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setGeneralNotice(null);
+                          setGeneralError(null);
                           setSttDraft((prev) => ({
                             ...prev,
                             language: e.target.value,
-                          }))
-                        }
+                          }));
+                        }}
                       />
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        disabled={sttSaving}
-                        onClick={() => void handleSaveStt()}
-                      >
-                        {t.common.save}
-                      </button>
-                    </div>
-                  </SettingsRow>
-                  <SettingsRow
-                    stacked
-                    title={t.settings.general.sttApiKeyTitle}
-                    desc={
-                      sttHasApiKey ? (
-                        <span className="mono-muted">
-                          {t.settings.general.sttApiKeySaved}
-                        </span>
-                      ) : undefined
-                    }
-                  >
+                    </label>
+                  </div>
+
+                  <label className="settings-field-label">
+                    <span>
+                      {t.settings.general.sttApiKeyTitle}
+                      {sttHasApiKey ? ` — ${t.settings.general.sttApiKeySaved}` : ""}
+                    </span>
                     <div className="settings-inline-row">
                       <input
                         type="password"
@@ -1202,7 +1299,7 @@ export function SettingsPanel({
                       />
                       <button
                         type="button"
-                        className="btn-secondary"
+                        className="btn-secondary is-compact"
                         disabled={sttSaving || !sttApiKeyDraft.trim()}
                         onClick={() => void handleSaveSttKey()}
                       >
@@ -1211,7 +1308,7 @@ export function SettingsPanel({
                       {sttHasApiKey && (
                         <button
                           type="button"
-                          className="btn-secondary"
+                          className="btn-secondary is-compact"
                           disabled={sttSaving}
                           onClick={() => void handleDeleteSttKey()}
                         >
@@ -1219,21 +1316,13 @@ export function SettingsPanel({
                         </button>
                       )}
                     </div>
-                  </SettingsRow>
-                </>
-              )}
-
-              {(sttError || sttNotice) && (
-                <div className="settings-row">
-                  {sttError && <div className="form-error">{sttError}</div>}
-                  {sttNotice && <div className="form-notice">{sttNotice}</div>}
+                  </label>
                 </div>
               )}
             </SettingsGroup>
 
             <SettingsGroup title={t.settings.general.sessionsGroup}>
               <SettingsRow
-                stacked
                 title={t.settings.general.permissionProfileTitle}
                 desc={t.settings.general.permissionProfileDesc}
               >
@@ -1247,9 +1336,9 @@ export function SettingsPanel({
                       key={p.id}
                       type="button"
                       role="radio"
-                      aria-checked={settings.permissionProfile === p.id}
+                      aria-checked={generalDraft.permissionProfile === p.id}
                       className={`theme-btn${p.id === "full_auto" ? " is-danger" : ""}`}
-                      onClick={() => onUpdate({ permissionProfile: p.id })}
+                      onClick={() => updateGeneralDraft({ permissionProfile: p.id })}
                     >
                       {p.label}
                     </button>
@@ -1257,44 +1346,47 @@ export function SettingsPanel({
                 </div>
               </SettingsRow>
 
-              <SettingsRow stacked title={t.settings.general.defaultCwdTitle}>
+              <SettingsRow title={t.settings.general.defaultCwdTitle}>
                 <input
                   type="text"
-                  className="text-input mono"
-                  value={settings.defaultCwd}
+                  className="text-input mono settings-inline-input"
+                  value={generalDraft.defaultCwd}
                   placeholder={t.settings.general.defaultCwdPlaceholder}
                   aria-label={t.settings.general.defaultCwdTitle}
-                  onChange={(e) => onUpdate({ defaultCwd: e.target.value })}
+                  onChange={(e) => updateGeneralDraft({ defaultCwd: e.target.value })}
                 />
               </SettingsRow>
             </SettingsGroup>
 
             <SettingsGroup title={t.settings.general.openInGroup}>
-              <SettingsRow
-                stacked
-                title={t.settings.general.terminalTitle}
-                desc={t.settings.general.terminalDesc}
-              >
-                <input
-                  type="text"
-                  className="text-input mono"
-                  placeholder="auto (konsole / kitty / alacritty / wt)"
-                  aria-label={t.settings.general.terminalAriaLabel}
-                  value={settings.terminalCommand}
-                  onChange={(e) => onUpdate({ terminalCommand: e.target.value })}
-                />
-              </SettingsRow>
-
-              <SettingsRow stacked title={t.settings.general.ideTitle}>
-                <input
-                  type="text"
-                  className="text-input mono"
-                  placeholder="code"
-                  aria-label={t.settings.general.ideAriaLabel}
-                  value={settings.ideCommand}
-                  onChange={(e) => onUpdate({ ideCommand: e.target.value })}
-                />
-              </SettingsRow>
+              <div className="settings-row stacked">
+                <div className="settings-compact-grid-2">
+                  <label className="settings-field-label">
+                    <span>{t.settings.general.terminalTitle}</span>
+                    <input
+                      type="text"
+                      className="text-input mono"
+                      placeholder="auto (konsole / kitty / alacritty / wt)"
+                      aria-label={t.settings.general.terminalAriaLabel}
+                      value={generalDraft.terminalCommand}
+                      onChange={(e) =>
+                        updateGeneralDraft({ terminalCommand: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label className="settings-field-label">
+                    <span>{t.settings.general.ideTitle}</span>
+                    <input
+                      type="text"
+                      className="text-input mono"
+                      placeholder="code"
+                      aria-label={t.settings.general.ideAriaLabel}
+                      value={generalDraft.ideCommand}
+                      onChange={(e) => updateGeneralDraft({ ideCommand: e.target.value })}
+                    />
+                  </label>
+                </div>
+              </div>
             </SettingsGroup>
           </div>
         )}
@@ -2360,6 +2452,74 @@ export function SettingsPanel({
         })()}
       </div>
 
+      {section === "general" && (
+        <div className="settings-general-footer">
+          <div className="settings-general-footer-status">
+            {generalError ? (
+              <span className="inline-error" role="alert">
+                <ShieldAlert size={13} aria-hidden="true" />
+                <span>{generalError}</span>
+              </span>
+            ) : generalNotice ? (
+              <span className="inline-ok">{generalNotice}</span>
+            ) : hasGeneralChanges ? (
+              <span className="setting-desc">
+                {t.settings.general.unsavedChangesHint}
+              </span>
+            ) : null}
+          </div>
+          <div className="settings-general-footer-actions">
+            {hasGeneralChanges && (
+              <button
+                type="button"
+                className="btn-secondary is-compact"
+                disabled={generalSaving}
+                onClick={handleDiscardGeneral}
+              >
+                {t.settings.general.discardChanges}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-primary is-compact"
+              disabled={!hasGeneralChanges || generalSaving}
+              onClick={() => void handleApplyGeneral()}
+            >
+              <Check size={13} aria-hidden="true" />
+              <span>
+                {generalSaving
+                  ? t.settings.general.applyingChanges
+                  : t.settings.general.applyChanges}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {pendingLeaveAction && (
+        <UnsavedSettingsModal
+          busy={generalSaving}
+          error={generalError}
+          onStay={() => {
+            if (!generalSaving) setPendingLeaveAction(null);
+          }}
+          onDiscard={() => {
+            const action = pendingLeaveAction;
+            handleDiscardGeneral();
+            setPendingLeaveAction(null);
+            action();
+          }}
+          onApply={async () => {
+            const action = pendingLeaveAction;
+            const ok = await handleApplyGeneral();
+            if (ok) {
+              setPendingLeaveAction(null);
+              action();
+            }
+          }}
+        />
+      )}
+
       {skillToDelete && (
         <SkillDeleteModal
           name={skillToDelete.name}
@@ -2424,4 +2584,4 @@ export function SettingsPanel({
       )}
     </div>
   );
-}
+});

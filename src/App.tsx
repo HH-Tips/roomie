@@ -57,7 +57,10 @@ import { McpSaveModal } from "@/components/McpSaveModal";
 import { SkillDeleteModal } from "@/components/SkillDeleteModal";
 import { HistoryDrawer } from "@/components/HistoryDrawer";
 import { MessageItem } from "@/components/MessageItem";
-import { SettingsPanel } from "@/components/SettingsPanel";
+import {
+  SettingsPanel,
+  type SettingsPanelHandle,
+} from "@/components/SettingsPanel";
 import { TooltipOverlay } from "@/components/TooltipOverlay";
 import {
   handleListBackspace,
@@ -432,6 +435,7 @@ export function App() {
   const [sttHasApiKey, setSttHasApiKey] = useState(false);
   const [pttState, setPttState] = useState<"idle" | "recording" | "transcribing">("idle");
   const [activeTab, setActiveTab] = useState<DrawerTab>("chat");
+  const settingsPanelRef = useRef<SettingsPanelHandle>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyQuery, setHistoryQuery] = useState("");
   const [historySearchHits, setHistorySearchHits] = useState<
@@ -3693,7 +3697,13 @@ export function App() {
                   aria-selected={activeTab === "chat"}
                   aria-controls="panel-chat"
                   className="tab-btn"
-                  onClick={() => setActiveTab("chat")}
+                  onClick={() => {
+                    if (activeTab === "settings" && settingsPanelRef.current) {
+                      settingsPanelRef.current.requestLeave(() => setActiveTab("chat"));
+                    } else {
+                      setActiveTab("chat");
+                    }
+                  }}
                 >
                   <MessageSquare size={15} aria-hidden="true" />
                   <span>{t.app.tabChat}</span>
@@ -4442,6 +4452,7 @@ export function App() {
             </div>
           ) : (
             <SettingsPanel
+              ref={settingsPanelRef}
               settings={settings}
               sttConfig={sttConfig}
               sttHasApiKey={sttHasApiKey}
