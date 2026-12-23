@@ -534,12 +534,42 @@ pub trait PlatformOverlay: Send + Sync {
         )
     }
 
-    /// Applica il comportamento overlay prima della prima `show()`.
+    /// Ritorna `true` se il sistema/compositor corrente supporta l'ancoraggio al bordo superiore.
+    fn supports_anchored_drawer(&self) -> bool {
+        !matches!(
+            self.backend(),
+            OverlayBackend::NormalWindow | OverlayBackend::Unsupported
+        )
+    }
+
+    /// Applica il comportamento overlay (o finestra normale se `prefer_normal_window` è `true`
+    /// o se l'ancoraggio non è supportato) prima della prima `show()`.
     fn configure_top_edge_window(
         &self,
         window: &tauri::WebviewWindow,
         initial_height_px: u16,
     ) -> AppResult<()>;
+
+    /// Configura la finestra all'avvio rispettando la preferenza utente (`prefer_normal_window`).
+    fn configure_window(
+        &self,
+        window: &tauri::WebviewWindow,
+        initial_height_px: u16,
+        _prefer_normal_window: bool,
+    ) -> AppResult<()> {
+        self.configure_top_edge_window(window, initial_height_px)
+    }
+
+    /// Cambia modalità finestra a runtime (`prefer_normal_window`).
+    /// Ritorna `Ok(true)` se applicata immediatamente, `Ok(false)` se richiede il riavvio di `roomie`.
+    fn apply_window_mode(
+        &self,
+        _window: &tauri::WebviewWindow,
+        _prefer_normal_window: bool,
+        _height_px: u16,
+    ) -> AppResult<bool> {
+        Ok(false)
+    }
 
     /// Sincronizza la geometria della finestra OS quando cambia l'altezza desiderata del drawer.
     fn sync_window_geometry(&self, window: &tauri::WebviewWindow, height_px: u16) -> AppResult<()>;

@@ -55,6 +55,14 @@ pub enum Language {
     It,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowMode {
+    #[default]
+    Drawer,
+    Window,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DrawerSettings {
@@ -65,6 +73,8 @@ pub struct DrawerSettings {
     pub theme: ThemeMode,
     #[serde(default)]
     pub language: Language,
+    #[serde(default)]
+    pub window_mode: WindowMode,
     pub hotkey: String,
     pub width_percent: u8,
     pub height_px: u16,
@@ -119,6 +129,7 @@ impl Default for DrawerSettings {
             overlay_history: true,
             theme: ThemeMode::Dark,
             language: Language::default(),
+            window_mode: WindowMode::default(),
             hotkey: "Ctrl+Alt+Space".to_string(),
             width_percent: 65,
             height_px: 540,
@@ -169,6 +180,8 @@ pub struct DrawerState {
     pub is_fullscreen_suppressed: bool,
     #[serde(default)]
     pub is_normal_window: bool,
+    #[serde(default)]
+    pub supports_anchored_drawer: bool,
     pub status: DrawerActivityStatus,
     pub pending_approvals: u32,
     pub permission_profile: PermissionProfile,
@@ -181,6 +194,7 @@ impl Default for DrawerState {
             is_pinned: false,
             is_fullscreen_suppressed: false,
             is_normal_window: false,
+            supports_anchored_drawer: false,
             status: DrawerActivityStatus::Idle,
             pending_approvals: 0,
             permission_profile: PermissionProfile::Ask,
@@ -410,14 +424,20 @@ impl AppState {
         Ok(guard.clone())
     }
 
-    pub fn set_normal_window(&self, normal: bool) -> AppResult<DrawerState> {
+    pub fn set_window_capabilities(
+        &self,
+        is_normal_window: bool,
+        supports_anchored_drawer: bool,
+    ) -> AppResult<DrawerState> {
         let mut guard = self
             .drawer
             .lock()
             .map_err(|_| AppError::State("mutex drawer corrotto".into()))?;
-        guard.is_normal_window = normal;
-        if normal {
+        guard.is_normal_window = is_normal_window;
+        guard.supports_anchored_drawer = supports_anchored_drawer;
+        if is_normal_window {
             guard.is_pinned = true;
+            guard.is_open = true;
         }
         Ok(guard.clone())
     }

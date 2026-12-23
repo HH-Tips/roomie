@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
+  AppWindow,
   Check,
   ChevronDown,
   ChevronUp,
@@ -8,6 +9,7 @@ import {
   KeyRound,
   Languages,
   Moon,
+  PanelTop,
   Pencil,
   Plug,
   Plus,
@@ -48,6 +50,7 @@ import type {
   SttBackendKind,
   SttConfig,
   ThemeMode,
+  WindowMode,
 } from "@/types";
 
 type SettingsSection =
@@ -69,6 +72,8 @@ interface SettingsPanelProps {
   mcpServers: McpServerConfig[];
   skillsOverview: SkillsOverview;
   mascotsOverview: MascotsOverview;
+  isNormalWindow: boolean;
+  supportsAnchoredDrawer: boolean;
   onUpdate: (patch: Partial<DrawerSettings>) => Promise<void> | void;
   onUpdateSttConfig: (config: SttConfig) => Promise<void>;
   onSetSttApiKey: (secret: string) => Promise<void>;
@@ -247,6 +252,8 @@ export function SettingsPanel({
   mcpServers,
   skillsOverview,
   mascotsOverview,
+  isNormalWindow,
+  supportsAnchoredDrawer,
   onUpdate,
   onUpdateSttConfig,
   onSetSttApiKey,
@@ -855,67 +862,115 @@ export function SettingsPanel({
             </SettingsGroup>
 
             <SettingsGroup title={t.settings.general.drawerGroup}>
-              <SettingsRow
-                title={t.settings.general.openOnHoverTitle}
-                desc={t.settings.general.openOnHoverDesc}
-              >
-                <Toggle
-                  label={t.settings.general.openOnHoverTitle}
-                  checked={!settings.pauseHover}
-                  onChange={(next) => onUpdate({ pauseHover: !next })}
-                />
-              </SettingsRow>
-
-              <SettingsRow
-                title={t.settings.general.autoHideTitle}
-                desc={t.settings.general.autoHideDesc}
-              >
-                <Toggle
-                  label={t.settings.general.autoHideTitle}
-                  checked={settings.autoHide}
-                  onChange={(next) => onUpdate({ autoHide: next })}
-                />
-              </SettingsRow>
-
-              {settings.autoHide && (
+              {supportsAnchoredDrawer && (
                 <SettingsRow
                   stacked
-                  title={t.settings.general.collapseDelayTitle}
-                  desc={`${settings.collapseHysteresisMs} ms`}
+                  title={t.settings.general.windowModeTitle}
+                  desc={t.settings.general.windowModeDesc}
                 >
-                  <input
-                    type="range"
-                    className="range-input"
-                    min={150}
-                    max={1000}
-                    step={25}
-                    value={settings.collapseHysteresisMs}
-                    aria-label={t.settings.general.collapseDelayAriaLabel}
-                    onChange={(e) =>
-                      onUpdate({ collapseHysteresisMs: Number(e.target.value) })
-                    }
-                  />
+                  <div
+                    role="radiogroup"
+                    aria-label={t.settings.general.windowModeAriaLabel}
+                    className="theme-grid"
+                  >
+                    {(
+                      [
+                        {
+                          id: "drawer" as WindowMode,
+                          label: t.settings.general.windowModeDrawer,
+                          icon: <PanelTop size={14} aria-hidden="true" />,
+                        },
+                        {
+                          id: "window" as WindowMode,
+                          label: t.settings.general.windowModeNative,
+                          icon: <AppWindow size={14} aria-hidden="true" />,
+                        },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={(settings.windowMode ?? "drawer") === opt.id}
+                        className="theme-btn"
+                        onClick={() => onUpdate({ windowMode: opt.id })}
+                      >
+                        {opt.icon}
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="field-hint">
+                    {t.settings.general.windowModeRestartHint}
+                  </div>
                 </SettingsRow>
               )}
 
-              <SettingsRow
-                stacked
-                title={t.settings.general.widthTitle}
-                desc={formatMessage(t.settings.general.widthDesc, {
-                  percent: settings.widthPercent,
-                })}
-              >
-                <input
-                  type="range"
-                  className="range-input"
-                  min={35}
-                  max={70}
-                  step={1}
-                  value={settings.widthPercent}
-                  aria-label={t.settings.general.widthAriaLabel}
-                  onChange={(e) => onUpdate({ widthPercent: Number(e.target.value) })}
-                />
-              </SettingsRow>
+              {!isNormalWindow && (
+                <>
+                  <SettingsRow
+                    title={t.settings.general.openOnHoverTitle}
+                    desc={t.settings.general.openOnHoverDesc}
+                  >
+                    <Toggle
+                      label={t.settings.general.openOnHoverTitle}
+                      checked={!settings.pauseHover}
+                      onChange={(next) => onUpdate({ pauseHover: !next })}
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    title={t.settings.general.autoHideTitle}
+                    desc={t.settings.general.autoHideDesc}
+                  >
+                    <Toggle
+                      label={t.settings.general.autoHideTitle}
+                      checked={settings.autoHide}
+                      onChange={(next) => onUpdate({ autoHide: next })}
+                    />
+                  </SettingsRow>
+
+                  {settings.autoHide && (
+                    <SettingsRow
+                      stacked
+                      title={t.settings.general.collapseDelayTitle}
+                      desc={`${settings.collapseHysteresisMs} ms`}
+                    >
+                      <input
+                        type="range"
+                        className="range-input"
+                        min={150}
+                        max={1000}
+                        step={25}
+                        value={settings.collapseHysteresisMs}
+                        aria-label={t.settings.general.collapseDelayAriaLabel}
+                        onChange={(e) =>
+                          onUpdate({ collapseHysteresisMs: Number(e.target.value) })
+                        }
+                      />
+                    </SettingsRow>
+                  )}
+
+                  <SettingsRow
+                    stacked
+                    title={t.settings.general.widthTitle}
+                    desc={formatMessage(t.settings.general.widthDesc, {
+                      percent: settings.widthPercent,
+                    })}
+                  >
+                    <input
+                      type="range"
+                      className="range-input"
+                      min={35}
+                      max={70}
+                      step={1}
+                      value={settings.widthPercent}
+                      aria-label={t.settings.general.widthAriaLabel}
+                      onChange={(e) => onUpdate({ widthPercent: Number(e.target.value) })}
+                    />
+                  </SettingsRow>
+                </>
+              )}
 
               <SettingsRow
                 title={t.settings.general.notificationsTitle}

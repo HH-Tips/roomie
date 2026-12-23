@@ -466,17 +466,18 @@ pub fn run() {
             }
 
             if let Some(window) = app.get_webview_window("main") {
-                let initial_height = state_for_setup
+                let (initial_height, prefer_normal_window) = state_for_setup
                     .get_settings()
-                    .map(|s| s.height_px)
-                    .unwrap_or(540);
-                overlay_for_setup.configure_top_edge_window(&window, initial_height)?;
-                if overlay_for_setup.is_normal_window() {
-                    if let Ok(next_drawer) = state_for_setup.set_normal_window(true) {
-                        let _ = app
-                            .handle()
-                            .emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
-                    }
+                    .map(|s| (s.height_px, s.window_mode == crate::drawer::WindowMode::Window))
+                    .unwrap_or((540, false));
+                overlay_for_setup.configure_window(&window, initial_height, prefer_normal_window)?;
+                if let Ok(next_drawer) = state_for_setup.set_window_capabilities(
+                    overlay_for_setup.is_normal_window(),
+                    overlay_for_setup.supports_anchored_drawer(),
+                ) {
+                    let _ = app
+                        .handle()
+                        .emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
                 }
                 if start_collapsed {
                     if let Ok(next_drawer) = state_for_setup.set_drawer_open(false) {

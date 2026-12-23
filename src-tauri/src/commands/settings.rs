@@ -50,7 +50,18 @@ pub fn settings_update(
 
     let updated = state.update_settings(settings)?;
     if let Some(window) = app.get_webview_window("main") {
-        let _ = overlay.sync_window_geometry(&window, updated.height_px);
+        if updated.window_mode != previous.window_mode {
+            let prefer_normal = updated.window_mode == crate::drawer::WindowMode::Window;
+            if overlay.apply_window_mode(&window, prefer_normal, updated.height_px)? {
+                let next_drawer = state.set_window_capabilities(
+                    overlay.is_normal_window(),
+                    overlay.supports_anchored_drawer(),
+                )?;
+                let _ = app.emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
+            }
+        } else {
+            let _ = overlay.sync_window_geometry(&window, updated.height_px);
+        }
     }
     if let Some(tray_handles) = app.try_state::<crate::TrayMenuHandles>() {
         let _ = tray_handles.pause_hover.set_checked(updated.pause_hover);

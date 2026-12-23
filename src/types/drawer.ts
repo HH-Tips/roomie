@@ -21,6 +21,9 @@ export type ThemeMode = "dark" | "light" | "system";
 /** Lingua interfaccia supportata (inglese predefinito). */
 export type Language = "en" | "it";
 
+/** Modalità finestra: drawer ancorato in alto oppure finestra nativa con bordi di sistema. */
+export type WindowMode = "drawer" | "window";
+
 /** Tab principale nel drawer. */
 export type DrawerTab = "chat" | "settings";
 
@@ -32,6 +35,7 @@ export interface DrawerSettings {
   overlayHistory: boolean;
   theme: ThemeMode;
   language: Language;
+  windowMode?: WindowMode;
   hotkey: string;
   widthPercent: number;
   heightPx: number;
@@ -61,6 +65,8 @@ export interface DrawerState {
   isFullscreenSuppressed: boolean;
   /** True quando la finestra è in modalità normale decorata dal sistema (es. GNOME Wayland). */
   isNormalWindow?: boolean;
+  /** True quando il sistema/compositor corrente supporta l'ancoraggio al bordo superiore. */
+  supportsAnchoredDrawer?: boolean;
   status: DrawerActivityStatus;
   pendingApprovals: number;
   permissionProfile: PermissionProfile;

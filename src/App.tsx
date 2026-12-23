@@ -4452,6 +4452,8 @@ export function App() {
               mcpServers={mcpServers}
               skillsOverview={skillsOverview}
               mascotsOverview={mascotsOverview}
+              isNormalWindow={isNormalWindow}
+              supportsAnchoredDrawer={Boolean(drawerState.supportsAnchoredDrawer)}
               onUpdate={(patch) => handleSettingsUpdate(patch)}
               onUpdateSttConfig={handleUpdateSttConfig}
               onSetSttApiKey={handleSetSttApiKey}

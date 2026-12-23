@@ -308,6 +308,12 @@ export interface Translations {
       languageLabel: string;
       languageAriaLabel: string;
       drawerGroup: string;
+      windowModeTitle: string;
+      windowModeDesc: string;
+      windowModeDrawer: string;
+      windowModeNative: string;
+      windowModeAriaLabel: string;
+      windowModeRestartHint: string;
       openOnHoverTitle: string;
       openOnHoverDesc: string;
       autoHideTitle: string;
@@ -800,6 +806,12 @@ const en: Translations = {
       languageLabel: "Language",
       languageAriaLabel: "Interface language",
       drawerGroup: "Drawer",
+      windowModeTitle: "Window mode",
+      windowModeDesc: "Choose between top-edge anchored drawer or a normal system-decorated window.",
+      windowModeDrawer: "Anchored drawer",
+      windowModeNative: "Native window",
+      windowModeAriaLabel: "Window mode",
+      windowModeRestartHint: "On some Wayland compositors, restart roomie to apply the change.",
       openOnHoverTitle: "Open on hover",
       openOnHoverDesc: "When disabled, open the drawer by clicking the handle or using the hotkey.",
       autoHideTitle: "Auto-collapse",
@@ -1304,6 +1316,12 @@ const it: Translations = {
       languageLabel: "Lingua",
       languageAriaLabel: "Lingua dell'interfaccia",
       drawerGroup: "Drawer",
+      windowModeTitle: "Modalità finestra",
+      windowModeDesc: "Scegli tra drawer ancorato in alto o finestra normale con bordi di sistema.",
+      windowModeDrawer: "Drawer ancorato",
+      windowModeNative: "Finestra nativa",
+      windowModeAriaLabel: "Modalità finestra",
+      windowModeRestartHint: "Su alcuni compositor Wayland riavvia roomie per applicare la modifica.",
       openOnHoverTitle: "Apri al passaggio del mouse",
       openOnHoverDesc: "Se disattivato, apri il drawer con click sull'handle o con la hotkey.",
       autoHideTitle: "Collassa automaticamente",

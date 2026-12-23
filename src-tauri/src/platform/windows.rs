@@ -40,12 +40,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::error::{AppError, AppResult};
 use crate::platform::{
-    compute_collapsed_handle_rect, compute_top_drawer_size, is_quns_fullscreen_state,
-    is_rect_covering_monitor, parse_hotkey_spec, position_top_center_with_width,
-    resize_and_center_top_edge, resolve_target_monitor, safe_scale_factor, win32_virtual_key,
-    ActiveWindowBackend, AudioRecorderBackend, AutostartBackend, ClipboardBackend,
-    GlobalHotkeyBackend, KeyringBackend, NotificationBackend, OverlayBackend, PlatformOverlay,
-    ScreenshotBackend, TerminalLauncher, KEYRING_SERVICE,
+    compute_collapsed_handle_rect, compute_normal_window_size, compute_top_drawer_size,
+    is_quns_fullscreen_state, is_rect_covering_monitor, parse_hotkey_spec,
+    position_top_center_with_width, resize_and_center_top_edge, resolve_target_monitor,
+    safe_scale_factor, win32_virtual_key, ActiveWindowBackend, AudioRecorderBackend,
+    AutostartBackend, ClipboardBackend, GlobalHotkeyBackend, KeyringBackend, NotificationBackend,
+    OverlayBackend, PlatformOverlay, ScreenshotBackend, TerminalLauncher, KEYRING_SERVICE,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -245,6 +245,7 @@ fn is_foreground_window_borderless_fullscreen() -> bool {
 /// Nota: da compilare e verificare su target Windows.
 pub struct WindowsOverlay {
     drawer_open: Arc<AtomicBool>,
+    normal_window_active: Arc<AtomicBool>,
     hot: Arc<HandleHotState>,
     poller_started: AtomicBool,
 }
@@ -253,6 +254,7 @@ impl Default for WindowsOverlay {
     fn default() -> Self {
         Self {
             drawer_open: Arc::new(AtomicBool::new(true)),
+            normal_window_active: Arc::new(AtomicBool::new(false)),
             hot: Arc::new(HandleHotState::default()),
             poller_started: AtomicBool::new(false),
         }
@@ -263,6 +265,7 @@ fn spawn_cursor_poller(
     window: tauri::WebviewWindow,
     hwnd_raw: isize,
     drawer_open: Arc<AtomicBool>,
+    normal_window_active: Arc<AtomicBool>,
     hot: Arc<HandleHotState>,
 ) {
     let _ = std::thread::Builder::new()
@@ -277,7 +280,9 @@ fn spawn_cursor_poller(
                     break;
                 }
 
-                if drawer_open.load(Ordering::Relaxed) {
+                if normal_window_active.load(Ordering::Relaxed)
+                    || drawer_open.load(Ordering::Relaxed)
+                {
                     continue;
                 }
 
@@ -319,9 +324,111 @@ fn spawn_cursor_poller(
         });
 }
 
+impl WindowsOverlay {
+    fn configure_as_normal_window(
+        &self,
+        window: &tauri::WebviewWindow,
+        initial_height_px: u16,
+    ) -> AppResult<()> {
+        self.normal_window_active.store(true, Ordering::Release);
+        let _ = window.set_ignore_cursor_events(false);
+        self.hot.ignoring.store(false, Ordering::Relaxed);
+        if let Ok(mut guard) = self.hot.hot_rect.lock() {
+            *guard = None;
+        }
+        let _ = window.set_decorations(true);
+        let _ = window.set_resizable(true);
+        let _ = window.set_always_on_top(false);
+        let _ = window.set_skip_taskbar(false);
+        let _ = window.set_visible_on_all_workspaces(false);
+        let _ = window.set_shadow(true);
+        if let Ok(h) = window.hwnd() {
+            let hwnd = h.0 as HWND;
+            if !hwnd.is_null() {
+                // SAFETY: `hwnd` valido; ripristina una finestra normale rimuovendo `WS_EX_TOOLWINDOW`/`WS_EX_NOACTIVATE`.
+                unsafe {
+                    let current = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                    let next = current
+                        & !(WS_EX_TOOLWINDOW as i32)
+                        & !(WS_EX_NOACTIVATE as i32);
+                    if next != current {
+                        SetWindowLongW(hwnd, GWL_EXSTYLE, next);
+                    }
+                    SetWindowPos(
+                        hwnd,
+                        windows_sys::Win32::UI::WindowsAndMessaging::HWND_NOTOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    );
+                }
+            }
+        }
+        if let Some(monitor) = resolve_target_monitor(window) {
+            let scale = safe_scale_factor(monitor.scale_factor());
+            let mon_size = monitor.size();
+            let (w, h) = compute_normal_window_size(
+                mon_size.width as f64 / scale,
+                mon_size.height as f64 / scale,
+                initial_height_px,
+            );
+            let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)));
+        }
+        let _ = window.center();
+        if !window.is_visible().unwrap_or(false) {
+            window.show().map_err(|e| AppError::Platform(e.to_string()))?;
+        }
+        Ok(())
+    }
+}
+
 impl PlatformOverlay for WindowsOverlay {
     fn backend(&self) -> OverlayBackend {
-        OverlayBackend::WindowsTopmost
+        if self.normal_window_active.load(Ordering::Acquire) {
+            OverlayBackend::NormalWindow
+        } else {
+            OverlayBackend::WindowsTopmost
+        }
+    }
+
+    fn supports_anchored_drawer(&self) -> bool {
+        true
+    }
+
+    fn configure_window(
+        &self,
+        window: &tauri::WebviewWindow,
+        initial_height_px: u16,
+        prefer_normal_window: bool,
+    ) -> AppResult<()> {
+        if prefer_normal_window {
+            return self.configure_as_normal_window(window, initial_height_px);
+        }
+        self.normal_window_active.store(false, Ordering::Release);
+        self.configure_top_edge_window(window, initial_height_px)
+    }
+
+    fn apply_window_mode(
+        &self,
+        window: &tauri::WebviewWindow,
+        prefer_normal_window: bool,
+        height_px: u16,
+    ) -> AppResult<bool> {
+        let already_normal = self.normal_window_active.load(Ordering::Acquire);
+        if already_normal == prefer_normal_window {
+            return Ok(true);
+        }
+        if prefer_normal_window {
+            self.configure_as_normal_window(window, height_px)?;
+        } else {
+            self.normal_window_active.store(false, Ordering::Release);
+            let _ = window.set_decorations(false);
+            let _ = window.set_resizable(false);
+            self.configure_top_edge_window(window, height_px)?;
+        }
+        Ok(true)
     }
 
     fn configure_top_edge_window(
@@ -356,6 +463,7 @@ impl PlatformOverlay for WindowsOverlay {
                     window.clone(),
                     hwnd_raw,
                     Arc::clone(&self.drawer_open),
+                    Arc::clone(&self.normal_window_active),
                     Arc::clone(&self.hot),
                 );
             }
@@ -368,11 +476,17 @@ impl PlatformOverlay for WindowsOverlay {
         window: &tauri::WebviewWindow,
         is_open: bool,
     ) -> AppResult<()> {
+        if self.normal_window_active.load(Ordering::Acquire) {
+            return Ok(());
+        }
         self.drawer_open.store(is_open, Ordering::Relaxed);
         apply_win32_input_region(window, is_open, &self.hot)
     }
 
     fn sync_window_geometry(&self, window: &tauri::WebviewWindow, height_px: u16) -> AppResult<()> {
+        if self.normal_window_active.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let Some(monitor) = resolve_target_monitor(window) else {
             return Ok(());
         };
