@@ -3,6 +3,7 @@ import type {
   ConfigOption,
   PermissionRequestItem,
   ToolCallRecord,
+  UserQuestionRequest,
 } from "./acp";
 
 /** Stato operativo aggregato del drawer e dell'handle collassato. */
@@ -97,6 +98,7 @@ export interface ChatMessage {
   /** True quando la prima tool call del messaggio è avvenuta dopo del testo. */
   toolCallsAfterText?: boolean;
   permissionRequest?: PermissionRequestItem;
+  questionRequest?: UserQuestionRequest;
   attachments?: string[];
 }
 

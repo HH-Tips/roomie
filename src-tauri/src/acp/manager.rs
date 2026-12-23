@@ -37,7 +37,11 @@ You may occasionally include a standalone emotion token separated by whitespace 
 [roomie screen context]\n\
 You have access to the `capture_screen` tool (MCP server `roomie-screen`), which captures the user's screen excluding the roomie window.\n\
 When the user's request is vague, refers to something on screen (e.g. \"this\", \"here\", \"this error\"), or lacks essential context, call `capture_screen` instead of guessing.\n\
-If the tool returns that screen capture is disabled for this chat (opt-in), briefly ask the user to enable the monitor icon toggle in the composer bar.";
+If the tool returns that screen capture is disabled for this chat (opt-in), briefly ask the user to enable the monitor icon toggle in the composer bar.\n\
+\n\
+[roomie interactive questions]\n\
+You have access to the `ask_user_question` tool (MCP server `roomie-skills`) to ask the user one or more multiple-choice questions directly inline in the chat.\n\
+Use it when you need the user to pick between concrete options or clarify preferences instead of writing a plain-text bulleted quiz. Set `multiSelect: false` (default) for mutually exclusive choices (radio) or `multiSelect: true` when multiple selections are allowed (checkboxes). Roomie automatically shows a free-text input field so the user can enter a custom answer whenever the preset options don't fit.";
 
 #[derive(Debug, Clone, Default)]
 struct SessionProtocolMeta {
@@ -122,6 +126,11 @@ impl AcpManager {
         if let Ok(guard) = self.screen_bridge.lock() {
             if let Some(bridge) = guard.as_ref() {
                 bridge.set_chat_enabled(chat_id, enabled);
+                bridge.set_active_chat(chat_id);
+            }
+        }
+        if let Ok(guard) = self.skills_bridge.lock() {
+            if let Some(bridge) = guard.as_ref() {
                 bridge.set_active_chat(chat_id);
             }
         }
@@ -789,6 +798,11 @@ impl AcpManager {
             .and_then(|map| map.get(session_id).cloned());
         if let Some(cid) = active_chat {
             if let Ok(guard) = self.screen_bridge.lock() {
+                if let Some(bridge) = guard.as_ref() {
+                    bridge.set_active_chat(&cid);
+                }
+            }
+            if let Ok(guard) = self.skills_bridge.lock() {
                 if let Some(bridge) = guard.as_ref() {
                     bridge.set_active_chat(&cid);
                 }

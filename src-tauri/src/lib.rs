@@ -670,6 +670,31 @@ pub fn run() {
                         )
                     }),
                 });
+                let app_for_question = app.handle().clone();
+                let overlay_for_question = Arc::clone(&overlay_for_setup);
+                let state_for_question = Arc::clone(&state_for_setup);
+                let bridge_for_question = Arc::clone(&skills_bridge);
+                skills_bridge.set_ask_user_question_hook(Arc::new(move |payload| {
+                    let rx = bridge_for_question.register_user_question(&payload.request_id)?;
+                    if let Ok(next_drawer) = state_for_question.set_drawer_open(true) {
+                        let _ = app_for_question
+                            .emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
+                    }
+                    if let Some(window) = get_main_window(&app_for_question) {
+                        let _ = overlay_for_question.set_drawer_input_region(&window, true);
+                        let _ = overlay_for_question.show_drawer(&window);
+                        let _ = window.set_focus();
+                    }
+                    if let Err(e) = app_for_question
+                        .emit(crate::acp::skills_mcp::ASK_USER_QUESTION_EVENT, payload)
+                    {
+                        bridge_for_question.cancel_user_question(&payload.request_id);
+                        return Err(format!(
+                            "Impossibile mostrare la domanda in chat: {e}"
+                        ));
+                    }
+                    bridge_for_question.await_user_question(&payload.request_id, rx)
+                }));
                 acp_for_setup.set_skills_bridge(Arc::clone(&skills_bridge));
                 app.manage(skills_bridge);
             }
@@ -922,6 +947,7 @@ pub fn run() {
             commands::acp::acp_set_config_option,
             commands::acp::acp_cancel_prompt,
             commands::acp::acp_resolve_permission,
+            commands::acp::acp_resolve_user_question,
             commands::providers::providers_list,
             commands::providers::providers_save,
             commands::providers::providers_refresh_models,

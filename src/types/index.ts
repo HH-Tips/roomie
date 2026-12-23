@@ -23,6 +23,11 @@ export type {
   SkillsOverview,
   ToolCallRecord,
   ToolCallStatus,
+  UserQuestionAnswer,
+  UserQuestionItem,
+  UserQuestionOption,
+  UserQuestionRequest,
+  UserQuestionResponse,
 } from "./acp";
 
 export type {

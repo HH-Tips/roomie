@@ -29,6 +29,8 @@ import type {
   SkillsOverview,
   SttConfig,
   TranscriptionResult,
+  UserQuestionRequest,
+  UserQuestionResponse,
 } from "@/types";
 
 export const DEFAULT_DRAWER_SETTINGS: DrawerSettings = {
@@ -327,6 +329,17 @@ export const ipc = {
     });
   },
 
+  async resolveUserQuestion(
+    requestId: string,
+    response: UserQuestionResponse,
+  ): Promise<void> {
+    requireTauri();
+    return invoke<void>("acp_resolve_user_question", {
+      requestId,
+      response,
+    });
+  },
+
   async listProviders(): Promise<CustomProviderConfig[]> {
     requireTauri();
     return invoke<CustomProviderConfig[]>("providers_list");
@@ -472,6 +485,20 @@ export const ipc = {
     }
     return listen<SkillDeleteRequest>(
       "roomie://skill-delete-request",
+      (event) => {
+        handler(event.payload);
+      },
+    );
+  },
+
+  async onUserQuestionRequest(
+    handler: (request: UserQuestionRequest) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<UserQuestionRequest>(
+      "roomie://ask-user-question",
       (event) => {
         handler(event.payload);
       },

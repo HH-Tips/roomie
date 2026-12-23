@@ -42,6 +42,7 @@ pub const ENV_SKILLS_MCP_TOKEN: &str = "ROOMIE_SKILLS_MCP_TOKEN";
 pub const SKILL_DELETE_REQUEST_EVENT: &str = "roomie://skill-delete-request";
 pub const MCP_SAVE_REQUEST_EVENT: &str = "roomie://mcp-save-request";
 pub const MCP_DELETE_REQUEST_EVENT: &str = "roomie://mcp-delete-request";
+pub const ASK_USER_QUESTION_EVENT: &str = "roomie://ask-user-question";
 pub const SKILLS_UPDATED_EVENT: &str = "roomie://skills-updated";
 pub const MCP_SERVERS_UPDATED_EVENT: &str = "roomie://mcp-servers-updated";
 
@@ -210,8 +211,12 @@ const TOOL_CREATE_MASCOT: &str = "create_mascot";
 const TOOL_UPDATE_MASCOT: &str = "update_mascot";
 const TOOL_DELETE_MASCOT: &str = "delete_mascot";
 const TOOL_SET_ACTIVE_MASCOT: &str = "set_active_mascot";
+const TOOL_ASK_USER_QUESTION: &str = "ask_user_question";
 const DEFAULT_MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 const MAX_SKILL_FILE_BYTES: u64 = 512 * 1024;
+const USER_QUESTION_TIMEOUT: Duration = Duration::from_secs(300);
+const MAX_USER_QUESTIONS: usize = 6;
+const MAX_QUESTION_OPTIONS: usize = 10;
 
 /// Metadati di una skill scoperta (`SKILL.md` o built-in).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -246,6 +251,69 @@ pub struct SkillDeleteRequestPayload {
     pub path: String,
     pub source: String,
 }
+
+/// Opzione selezionabile per una domanda interattiva inline nella chat.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UserQuestionOption {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// Singola domanda a scelta multipla inviata dall'agente nella chat.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UserQuestionItem {
+    pub id: String,
+    pub question: String,
+    pub options: Vec<UserQuestionOption>,
+    #[serde(default)]
+    pub multi_select: bool,
+    #[serde(default = "default_true")]
+    pub allow_custom: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_placeholder: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Payload inviato al frontend per mostrare una o più domande interattive inline nella chat.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserQuestionRequestPayload {
+    pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<String>,
+    pub questions: Vec<UserQuestionItem>,
+}
+
+/// Risposta dell'utente a una singola domanda.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UserQuestionAnswer {
+    pub question_id: String,
+    #[serde(default)]
+    pub selected_options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_text: Option<String>,
+}
+
+/// Risposta aggregata dell'utente alla chiamata `ask_user_question`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UserQuestionResponse {
+    #[serde(default)]
+    pub cancelled: bool,
+    #[serde(default)]
+    pub answers: Vec<UserQuestionAnswer>,
+}
+
+/// Callback invocata da `ask_user_question` per inviare le domande alla chat e attendere la risposta.
+pub type AskUserQuestionFn =
+    Arc<dyn Fn(&UserQuestionRequestPayload) -> Result<UserQuestionResponse, String> + Send + Sync>;
 
 /// Callback usata dal bridge MCP per leggere lo stato aggiornato delle skill da `AppState`.
 pub type SkillsProviderFn = Arc<dyn Fn() -> SkillsOverview + Send + Sync>;
@@ -1050,6 +1118,8 @@ struct BridgeState {
     on_skill_deleted: Arc<Mutex<Option<SkillDeletedFn>>>,
     mcp_hooks: Arc<Mutex<Option<McpServerHooks>>>,
     mascot_hooks: Arc<Mutex<Option<MascotHooks>>>,
+    ask_user_question: Arc<Mutex<Option<AskUserQuestionFn>>>,
+    active_chat_id: Arc<Mutex<Option<String>>>,
 }
 
 impl BridgeState {
@@ -1624,6 +1694,169 @@ impl BridgeState {
             _ => Err(format!("Tool sconosciuto: {name}")),
         }
     }
+
+    fn call_ask_user_question(
+        &self,
+        args: Option<&Value>,
+        header_chat_id: Option<&str>,
+    ) -> Result<Value, String> {
+        let Some(a) = args.and_then(Value::as_object) else {
+            return Err("Parametro 'questions' mancante o non valido.".into());
+        };
+        let Some(raw_questions) = a.get("questions").and_then(Value::as_array) else {
+            return Err("Parametro 'questions' obbligatorio (array di domande).".into());
+        };
+        if raw_questions.is_empty() {
+            return Err("Specificare almeno una domanda in 'questions'.".into());
+        }
+        if raw_questions.len() > MAX_USER_QUESTIONS {
+            return Err(format!(
+                "Massimo {MAX_USER_QUESTIONS} domande per singola chiamata."
+            ));
+        }
+
+        let mut questions = Vec::with_capacity(raw_questions.len());
+        let mut seen_ids = HashSet::new();
+        for (idx, item) in raw_questions.iter().enumerate() {
+            let Some(obj) = item.as_object() else {
+                return Err(format!("La domanda #{} deve essere un oggetto.", idx + 1));
+            };
+            let q_text = obj
+                .get("question")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("Campo 'question' mancante nella domanda #{}.", idx + 1))?
+                .to_string();
+            let raw_id = obj
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("q{}", idx + 1));
+            let id = if seen_ids.insert(raw_id.clone()) {
+                raw_id
+            } else {
+                let fallback = format!("{raw_id}_{}", idx + 1);
+                seen_ids.insert(fallback.clone());
+                fallback
+            };
+            let raw_options = obj
+                .get("options")
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("Campo 'options' obbligatorio nella domanda #{}.", idx + 1))?;
+            if raw_options.is_empty() {
+                return Err(format!(
+                    "La domanda #{} deve contenere almeno un'opzione.",
+                    idx + 1
+                ));
+            }
+            if raw_options.len() > MAX_QUESTION_OPTIONS {
+                return Err(format!(
+                    "Massimo {MAX_QUESTION_OPTIONS} opzioni per domanda (domanda #{}).",
+                    idx + 1
+                ));
+            }
+            let mut options = Vec::with_capacity(raw_options.len());
+            for (opt_idx, opt) in raw_options.iter().enumerate() {
+                if let Some(label_str) = opt.as_str() {
+                    let label = label_str.trim();
+                    if !label.is_empty() {
+                        options.push(UserQuestionOption {
+                            label: label.to_string(),
+                            description: None,
+                        });
+                        continue;
+                    }
+                }
+                let Some(opt_obj) = opt.as_object() else {
+                    return Err(format!(
+                        "L'opzione #{} della domanda #{} non è valida.",
+                        opt_idx + 1,
+                        idx + 1
+                    ));
+                };
+                let label = opt_obj
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        format!(
+                            "Campo 'label' mancante nell'opzione #{} della domanda #{}.",
+                            opt_idx + 1,
+                            idx + 1
+                        )
+                    })?
+                    .to_string();
+                let description = opt_obj
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                options.push(UserQuestionOption { label, description });
+            }
+            let multi_select = obj
+                .get("multiSelect")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let allow_custom = obj
+                .get("allowCustom")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let custom_placeholder = obj
+                .get("customPlaceholder")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            questions.push(UserQuestionItem {
+                id,
+                question: q_text,
+                options,
+                multi_select,
+                allow_custom,
+                custom_placeholder,
+            });
+        }
+
+        let handler = self
+            .ask_user_question
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .ok_or_else(|| "Domande interattive non disponibili in questo momento.".to_string())?;
+
+        let chat_id = header_chat_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| self.active_chat_id.lock().ok().and_then(|g| g.clone()));
+
+        let payload = UserQuestionRequestPayload {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            chat_id,
+            questions,
+        };
+
+        let response = handler(&payload)?;
+        let summary_json = serde_json::to_value(&response)
+            .map_err(|e| format!("serializzazione risposta fallita: {e}"))?;
+        let text = if response.cancelled {
+            "The user skipped/cancelled the question(s).".to_string()
+        } else {
+            serde_json::to_string_pretty(&summary_json).unwrap_or_default()
+        };
+
+        Ok(json!({
+            "content": [{
+                "type": "text",
+                "text": text
+            }]
+        }))
+    }
 }
 
 /// Server loopback effimero gestito da `roomie` per esporre il server MCP `roomie-skills`.
@@ -1637,7 +1870,10 @@ pub struct SkillsMcpBridge {
     on_skill_deleted: Arc<Mutex<Option<SkillDeletedFn>>>,
     mcp_hooks: Arc<Mutex<Option<McpServerHooks>>>,
     mascot_hooks: Arc<Mutex<Option<MascotHooks>>>,
+    ask_user_question: Arc<Mutex<Option<AskUserQuestionFn>>>,
+    active_chat_id: Arc<Mutex<Option<String>>>,
     pending_deletes: Arc<Mutex<HashMap<String, mpsc::Sender<bool>>>>,
+    pending_questions: Arc<Mutex<HashMap<String, mpsc::Sender<UserQuestionResponse>>>>,
 }
 
 impl SkillsMcpBridge {
@@ -1648,7 +1884,11 @@ impl SkillsMcpBridge {
         let on_skill_deleted: Arc<Mutex<Option<SkillDeletedFn>>> = Arc::new(Mutex::new(None));
         let mcp_hooks: Arc<Mutex<Option<McpServerHooks>>> = Arc::new(Mutex::new(None));
         let mascot_hooks: Arc<Mutex<Option<MascotHooks>>> = Arc::new(Mutex::new(None));
+        let ask_user_question: Arc<Mutex<Option<AskUserQuestionFn>>> = Arc::new(Mutex::new(None));
+        let active_chat_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let pending_deletes: Arc<Mutex<HashMap<String, mpsc::Sender<bool>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let pending_questions: Arc<Mutex<HashMap<String, mpsc::Sender<UserQuestionResponse>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let state = BridgeState {
             token: token.clone(),
@@ -1659,6 +1899,8 @@ impl SkillsMcpBridge {
             on_skill_deleted: Arc::clone(&on_skill_deleted),
             mcp_hooks: Arc::clone(&mcp_hooks),
             mascot_hooks: Arc::clone(&mascot_hooks),
+            ask_user_question: Arc::clone(&ask_user_question),
+            active_chat_id: Arc::clone(&active_chat_id),
         };
 
         let (addr, shutdown) =
@@ -1667,10 +1909,17 @@ impl SkillsMcpBridge {
                 let _ = serve_bridge_connection(
                     stream,
                     Duration::from_secs(10),
-                    Duration::from_secs(135),
+                    Duration::from_secs(315),
                     |headers| conn_state.is_authorized(extract_bearer_token(headers)).then_some(()),
-                    |(), _headers, msg| {
-                        handle_mcp_rpc_message(msg, |name, args| conn_state.call_tool(name, args))
+                    |(), headers, msg| {
+                        let chat_id_header = headers.get("x-roomie-chat-id").map(String::as_str);
+                        handle_mcp_rpc_message(msg, |name, args| {
+                            if name == TOOL_ASK_USER_QUESTION {
+                                conn_state.call_ask_user_question(args, chat_id_header)
+                            } else {
+                                conn_state.call_tool(name, args)
+                            }
+                        })
                     },
                     |raw_line| process_raw_bridge_request(raw_line, &conn_state),
                 );
@@ -1688,8 +1937,80 @@ impl SkillsMcpBridge {
             on_skill_deleted,
             mcp_hooks,
             mascot_hooks,
+            ask_user_question,
+            active_chat_id,
             pending_deletes,
+            pending_questions,
         })
+    }
+
+    pub fn set_ask_user_question_hook(&self, cb: AskUserQuestionFn) {
+        if let Ok(mut guard) = self.ask_user_question.lock() {
+            *guard = Some(cb);
+        }
+    }
+
+    pub fn set_active_chat(&self, chat_id: &str) {
+        if !chat_id.trim().is_empty() {
+            if let Ok(mut guard) = self.active_chat_id.lock() {
+                *guard = Some(chat_id.to_string());
+            }
+        }
+    }
+
+    pub fn register_user_question(
+        &self,
+        request_id: &str,
+    ) -> Result<mpsc::Receiver<UserQuestionResponse>, String> {
+        let (tx, rx) = mpsc::channel();
+        let mut guard = self
+            .pending_questions
+            .lock()
+            .map_err(|_| "mutex domande interattive corrotto".to_string())?;
+        guard.insert(request_id.to_string(), tx);
+        Ok(rx)
+    }
+
+    pub fn cancel_user_question(&self, request_id: &str) {
+        if let Ok(mut guard) = self.pending_questions.lock() {
+            guard.remove(request_id);
+        }
+    }
+
+    pub fn await_user_question(
+        &self,
+        request_id: &str,
+        rx: mpsc::Receiver<UserQuestionResponse>,
+    ) -> Result<UserQuestionResponse, String> {
+        let result = rx.recv_timeout(USER_QUESTION_TIMEOUT);
+        if let Ok(mut guard) = self.pending_questions.lock() {
+            guard.remove(request_id);
+        }
+        match result {
+            Ok(resp) => Ok(resp),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                Err("Richiesta di risposta scaduta (nessuna risposta entro 5 minuti).".into())
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err("Richiesta di risposta interrotta.".into())
+            }
+        }
+    }
+
+    pub fn resolve_user_question(
+        &self,
+        request_id: &str,
+        response: UserQuestionResponse,
+    ) -> bool {
+        let sender = self
+            .pending_questions
+            .lock()
+            .ok()
+            .and_then(|mut g| g.remove(request_id));
+        if let Some(tx) = sender {
+            return tx.send(response).is_ok();
+        }
+        false
     }
 
     pub fn set_skills_changed_hook(&self, cb: SkillsChangedFn) {
@@ -1851,6 +2172,9 @@ impl Drop for SkillsMcpBridge {
         if let Ok(mut pending) = self.pending_deletes.lock() {
             pending.clear();
         }
+        if let Ok(mut pending) = self.pending_questions.lock() {
+            pending.clear();
+        }
         let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(100));
     }
 }
@@ -1867,10 +2191,82 @@ fn process_raw_bridge_request(raw_line: &str, state: &BridgeState) -> Value {
 
     let action = req.get("action").and_then(Value::as_str).unwrap_or("");
     let args = req.get("arguments");
-    match state.call_tool(action, args) {
+    let chat_id_header = req.get("chatId").and_then(Value::as_str);
+    let result = if action == TOOL_ASK_USER_QUESTION {
+        state.call_ask_user_question(args, chat_id_header)
+    } else {
+        state.call_tool(action, args)
+    };
+    match result {
         Ok(result) => json!({ "ok": true, "result": result }),
         Err(msg) => json!({ "ok": false, "error": msg }),
     }
+}
+
+fn ask_user_question_tool_schema() -> Value {
+    json!({
+        "name": TOOL_ASK_USER_QUESTION,
+        "description": "Asks the user one or more multiple-choice questions directly inside the chat UI and waits for their answer. Choose multiSelect: false for single choice (radio) or multiSelect: true for multiple choices (checkboxes). Roomie also includes a free-text input field so the user can provide a custom answer when none of the preset options fit.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "questions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 6,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "type": "string",
+                                "description": "Optional stable identifier for the question."
+                            },
+                            "question": {
+                                "type": "string",
+                                "description": "The question text shown to the user."
+                            },
+                            "options": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 10,
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": {
+                                            "type": "string",
+                                            "description": "Short option label."
+                                        },
+                                        "description": {
+                                            "type": "string",
+                                            "description": "Optional helper description below the label."
+                                        }
+                                    },
+                                    "required": ["label"],
+                                    "additionalProperties": false
+                                }
+                            },
+                            "multiSelect": {
+                                "type": "boolean",
+                                "description": "If true, user can pick multiple options (checkboxes) and optionally add custom text. Default false (single choice)."
+                            },
+                            "allowCustom": {
+                                "type": "boolean",
+                                "description": "If true (default), includes a free-text custom answer field."
+                            },
+                            "customPlaceholder": {
+                                "type": "string",
+                                "description": "Optional placeholder text for the custom answer input."
+                            }
+                        },
+                        "required": ["question", "options"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["questions"],
+            "additionalProperties": false
+        }
+    })
 }
 
 fn handle_mcp_rpc_message<F>(msg: &Value, mut call_tool: F) -> Option<Value>
@@ -2212,7 +2608,8 @@ where
                             "required": ["id"],
                             "additionalProperties": false
                         }
-                    }
+                    },
+                    ask_user_question_tool_schema()
                 ]
             }
         }),
@@ -2957,6 +3354,92 @@ mod tests {
         )
         .expect("update must succeed");
         assert!(saw_update.load(Ordering::SeqCst));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ask_user_question_handles_single_multi_custom_and_validation() {
+        let dir = std::env::temp_dir().join(format!("roomie_ask_q_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let dir_clone = dir.clone();
+        let bridge = SkillsMcpBridge::start(
+            dir.clone(),
+            Arc::new(move || SkillsOverview {
+                skills_dir: dir_clone.to_string_lossy().to_string(),
+                extra_dirs: Vec::new(),
+                skills: Vec::new(),
+            }),
+        )
+        .expect("bridge start");
+        bridge.set_active_chat("chat-123");
+
+        bridge.set_ask_user_question_hook(Arc::new(|payload| {
+            assert_eq!(payload.chat_id.as_deref(), Some("chat-123"));
+            assert_eq!(payload.questions.len(), 2);
+            assert!(!payload.questions[0].multi_select);
+            assert!(payload.questions[0].allow_custom);
+            assert!(payload.questions[1].multi_select);
+            Ok(UserQuestionResponse {
+                cancelled: false,
+                answers: vec![
+                    UserQuestionAnswer {
+                        question_id: payload.questions[0].id.clone(),
+                        selected_options: vec!["Rust".to_string()],
+                        custom_text: None,
+                    },
+                    UserQuestionAnswer {
+                        question_id: payload.questions[1].id.clone(),
+                        selected_options: vec!["CLI".to_string()],
+                        custom_text: Some("Desktop".to_string()),
+                    },
+                ],
+            })
+        }));
+
+        let valid_args = json!({
+            "questions": [
+                {
+                    "id": "lang",
+                    "question": "Quale linguaggio preferisci?",
+                    "options": [
+                        { "label": "Rust", "description": "Sicuro e veloce" },
+                        { "label": "TypeScript" }
+                    ],
+                    "multiSelect": false
+                },
+                {
+                    "id": "targets",
+                    "question": "Quali target?",
+                    "options": [
+                        { "label": "CLI" },
+                        { "label": "Web" }
+                    ],
+                    "multiSelect": true,
+                    "allowCustom": true
+                }
+            ]
+        });
+
+        let result = invoke_bridge_tool(
+            &bridge.addr().to_string(),
+            bridge.token(),
+            TOOL_ASK_USER_QUESTION,
+            Some(&valid_args),
+        )
+        .expect("valid ask_user_question should succeed");
+        let text = result["content"][0]["text"].as_str().unwrap_or("");
+        assert!(text.contains("\"Rust\""));
+        assert!(text.contains("\"Desktop\""));
+
+        let invalid_args = json!({ "questions": [] });
+        assert!(invoke_bridge_tool(
+            &bridge.addr().to_string(),
+            bridge.token(),
+            TOOL_ASK_USER_QUESTION,
+            Some(&invalid_args),
+        )
+        .is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }

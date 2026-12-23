@@ -117,6 +117,7 @@ import type {
   SttConfig,
   SkillsOverview,
   ToolCallRecord,
+  UserQuestionResponse,
 } from "@/types";
 
 const PERMISSION_LABEL: Record<PermissionProfile, string> = {
@@ -513,6 +514,7 @@ export function App() {
   const harnessesRef = useRef<HarnessDescriptor[]>(harnesses);
   const defaultCwdRef = useRef<string>("");
   const activeCwdRef = useRef<string>("");
+  const activeIdRef = useRef<string>("");
   const reconnectAttemptsRef = useRef<Record<string, number>>({});
   const reconnectTimersRef = useRef<Record<string, number>>({});
   const lastHarnessConfigRef = useRef<
@@ -637,6 +639,7 @@ export function App() {
 
   useEffect(() => {
     activeCwdRef.current = activeThread.cwd || settings.defaultCwd || "";
+    activeIdRef.current = activeThread.id;
   }, [activeThread.cwd, settings.defaultCwd]);
 
   useEffect(() => {
@@ -901,6 +904,7 @@ export function App() {
     let unlistenDrawer: (() => void) | undefined;
     let unlistenStream: (() => void) | undefined;
     let unlistenSkillDelete: (() => void) | undefined;
+    let unlistenUserQuestion: (() => void) | undefined;
     let unlistenSkillsUpdated: (() => void) | undefined;
     let unlistenMcpUpdated: (() => void) | undefined;
     let unlistenMcpDelete: (() => void) | undefined;
@@ -1460,6 +1464,61 @@ export function App() {
       .catch(() => undefined);
 
     ipc
+      .onUserQuestionRequest((request) => {
+        if (!mounted) return;
+        setHistory((prev) => {
+          const targetChatId =
+            (request.chatId && prev.some((item) => item.id === request.chatId)
+              ? request.chatId
+              : prev.find((item) => item.isRunning)?.id) ??
+            activeIdRef.current ??
+            prev[0]?.id;
+          if (!targetChatId) return prev;
+          return prev.map((item) => {
+            if (item.id !== targetChatId) return item;
+            const streamIdx = [...item.messages]
+              .reverse()
+              .findIndex((m) => m.role === "assistant" && m.streaming);
+            const resolvedStreamIdx =
+              streamIdx === -1 ? -1 : item.messages.length - 1 - streamIdx;
+            if (resolvedStreamIdx !== -1) {
+              const messages = item.messages.map((m, idx) =>
+                idx === resolvedStreamIdx
+                  ? {
+                      ...m,
+                      loadingLabel: undefined,
+                      questionRequest: request,
+                    }
+                  : m,
+              );
+              return { ...item, messages };
+            }
+            return {
+              ...item,
+              messages: [
+                ...item.messages,
+                {
+                  id: `question-msg-${Date.now()}`,
+                  role: "assistant",
+                  content: "",
+                  timestamp: `${item.modelId || item.harnessId} · ${nowTime(languageRef.current)}`,
+                  questionRequest: request,
+                },
+              ],
+            };
+          });
+        });
+      })
+      .then((fn) => {
+        if (!mounted) {
+          fn();
+        } else {
+          unlistenUserQuestion = fn;
+        }
+      })
+      .catch(() => undefined);
+
+    ipc
       .onSkillsUpdated((overview) => {
         if (mounted) {
           setSkillsOverview(overview);
@@ -1631,6 +1690,7 @@ export function App() {
       unlistenDrawer?.();
       unlistenStream?.();
       unlistenSkillDelete?.();
+      unlistenUserQuestion?.();
       unlistenSkillsUpdated?.();
       unlistenMcpUpdated?.();
       unlistenMcpDelete?.();
@@ -2769,6 +2829,39 @@ export function App() {
     if (tauriConnected) {
       try {
         await ipc.resolvePermission(harnessId, requestId, decision);
+      } catch (err) {
+        flashNotice(formatIpcError(err));
+      }
+    }
+  };
+
+  const handleResolveUserQuestion = async (
+    messageId: string,
+    requestId: string,
+    response: UserQuestionResponse,
+  ) => {
+    setHistory((prev) =>
+      prev.map((s) => ({
+        ...s,
+        messages: s.messages.map((m) =>
+          m.id === messageId &&
+          m.questionRequest &&
+          m.questionRequest.requestId === requestId
+            ? {
+                ...m,
+                questionRequest: {
+                  ...m.questionRequest,
+                  resolved: response,
+                },
+              }
+            : m,
+        ),
+      })),
+    );
+
+    if (tauriConnected) {
+      try {
+        await ipc.resolveUserQuestion(requestId, response);
       } catch (err) {
         flashNotice(formatIpcError(err));
       }
@@ -4179,6 +4272,9 @@ export function App() {
                               showMeta={showMeta}
                               onResolvePermission={(msgId, reqId, decision) =>
                                 void handleResolvePermission(msgId, reqId, decision)
+                              }
+                              onResolveUserQuestion={(msgId, reqId, response) =>
+                                void handleResolveUserQuestion(msgId, reqId, response)
                               }
                               onJumpToMessage={handleJumpToMessage}
                               onReply={(m) => startReplyToMessage(m)}

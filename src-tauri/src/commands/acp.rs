@@ -8,7 +8,9 @@ use tauri::State;
 
 use crate::acp::adapters::AdapterContext;
 use crate::acp::screen_mcp::ENV_SCREEN_MCP_TOKEN;
-use crate::acp::skills_mcp::{BUILTIN_SKILLS_MCP_ID, ENV_SKILLS_MCP_TOKEN};
+use crate::acp::skills_mcp::{
+    SkillsMcpBridge, UserQuestionResponse, BUILTIN_SKILLS_MCP_ID, ENV_SKILLS_MCP_TOKEN,
+};
 use crate::acp::{
     AcpManager, ContentBlock, CreateSessionResponse, HarnessDescriptor, PermissionDecision,
     SessionInfo,
@@ -283,4 +285,14 @@ pub fn acp_resolve_permission(
     decision: PermissionDecision,
 ) -> AppResult<()> {
     acp.resolve_permission(&harness_id, &request_id, decision)
+}
+
+#[tauri::command]
+pub fn acp_resolve_user_question(
+    skills_bridge: State<'_, Arc<SkillsMcpBridge>>,
+    request_id: String,
+    response: UserQuestionResponse,
+) -> AppResult<()> {
+    let _ = skills_bridge.resolve_user_question(&request_id, response);
+    Ok(())
 }

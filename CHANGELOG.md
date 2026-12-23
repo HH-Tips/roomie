@@ -6,6 +6,7 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 ## [Unreleased]
 
 ### Added
+- **Domande a scelta multipla interattive inline nella chat (`src-tauri/src/acp/skills_mcp.rs`, `src-tauri/src/acp/manager.rs`, `src-tauri/src/commands/acp.rs`, `src-tauri/src/lib.rs`, `src/types/`, `src/lib/ipc.ts`, `src/lib/i18n.tsx`, `src/components/MessageItem.tsx`, `src/App.tsx`, `src/styles.css`):** aggiunto il tool MCP built-in `ask_user_question` nel server `roomie-skills` (disponibile per tutti gli harness ACP v1 e OpenCode) con evento `roomie://ask-user-question` e comando `acp_resolve_user_question`. L'agente può inviare una o più domande scegliendo tra risposta singola (`multiSelect: false`, radio) o multipla (`multiSelect: true`, checkbox), con un campo di testo libero integrato per risposte personalizzate, pulsanti **Salta** / **Invia risposta** e riepilogo persistito nello storico della chat.
 - **Miglioramenti UX nella chat, navigazione da tastiera e polish visivo studio (`src/App.tsx`, `src/components/MessageItem.tsx`, `src/components/HistoryDrawer.tsx`, `src/lib/i18n.tsx`, `src/styles.css`):**
   - **Azioni rapide sui messaggi al passaggio del mouse:** pulsanti compatti **Copia** (con feedback spunta) e **Rispondi** (riusa la barra citazione) accanto al timestamp, visibili su hover e `:focus-within`.
   - **Navigazione da tastiera per autocomplete `/slash` e `@path`:** supporto `ArrowUp`, `ArrowDown`, `Enter`/`Tab` per selezionare e `Escape` per chiudere il popup senza perdere il testo.

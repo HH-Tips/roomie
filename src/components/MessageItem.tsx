@@ -8,7 +8,9 @@ import {
   ChevronRight,
   Copy,
   FileDiff,
+  HelpCircle,
   Reply,
+  Send,
   ShieldAlert,
   Terminal,
   X,
@@ -20,6 +22,9 @@ import type {
   DiffBlock,
   PermissionDecision,
   ToolCallRecord,
+  UserQuestionAnswer,
+  UserQuestionRequest,
+  UserQuestionResponse,
 } from "@/types";
 
 const MAX_INITIAL_DIFF_LINES = 120;
@@ -33,6 +38,11 @@ interface MessageItemProps {
     messageId: string,
     requestId: string,
     decision: PermissionDecision,
+  ) => void;
+  onResolveUserQuestion?: (
+    messageId: string,
+    requestId: string,
+    response: UserQuestionResponse,
   ) => void;
   onJumpToMessage?: (messageId: string) => void;
   onReply?: (message: ChatMessage) => void;
@@ -202,10 +212,257 @@ function ToolCallCard({ tool }: { tool: ToolCallRecord }) {
   );
 }
 
+function UserQuestionCard({
+  request,
+  onSubmit,
+}: {
+  request: UserQuestionRequest;
+  onSubmit: (response: UserQuestionResponse) => void;
+}) {
+  const { t } = useI18n();
+  const [selectedByQ, setSelectedByQ] = useState<Record<string, string[]>>({});
+  const [customByQ, setCustomByQ] = useState<Record<string, string>>({});
+  const [customActiveByQ, setCustomActiveByQ] = useState<Record<string, boolean>>({});
+
+  if (request.resolved) {
+    const resolved = request.resolved;
+    return (
+      <div
+        className="question-card is-resolved"
+        role="region"
+        aria-label={t.message.questionCardAriaLabel}
+      >
+        <div className="question-card-head">
+          <HelpCircle size={14} aria-hidden="true" />
+          <strong>
+            {resolved.cancelled
+              ? t.message.questionSkipped
+              : t.message.questionAnswered}
+          </strong>
+        </div>
+        {!resolved.cancelled && (
+          <div className="question-resolved-list">
+            {request.questions.map((q) => {
+              const ans = resolved.answers.find((a) => a.questionId === q.id);
+              const parts: string[] = [];
+              if (ans?.selectedOptions?.length) {
+                parts.push(...ans.selectedOptions);
+              }
+              if (ans?.customText?.trim()) {
+                parts.push(ans.customText.trim());
+              }
+              return (
+                <div key={q.id} className="question-resolved-item">
+                  <span className="question-resolved-prompt">{q.question}</span>
+                  <span className="question-resolved-value">
+                    {parts.length > 0 ? parts.join(", ") : "—"}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const toggleOption = (qId: string, label: string, multiSelect: boolean) => {
+    setSelectedByQ((prev) => {
+      const current = prev[qId] ?? [];
+      if (multiSelect) {
+        const exists = current.includes(label);
+        return {
+          ...prev,
+          [qId]: exists ? current.filter((x) => x !== label) : [...current, label],
+        };
+      }
+      return { ...prev, [qId]: [label] };
+    });
+    if (!multiSelect) {
+      setCustomActiveByQ((prev) => ({ ...prev, [qId]: false }));
+      setCustomByQ((prev) => ({ ...prev, [qId]: "" }));
+    }
+  };
+
+  const handleCustomChange = (qId: string, value: string, multiSelect: boolean) => {
+    setCustomByQ((prev) => ({ ...prev, [qId]: value }));
+    const hasText = value.trim().length > 0;
+    setCustomActiveByQ((prev) => ({ ...prev, [qId]: hasText }));
+    if (!multiSelect && hasText) {
+      setSelectedByQ((prev) => ({ ...prev, [qId]: [] }));
+    }
+  };
+
+  const allAnswered = request.questions.every((q) => {
+    const selected = selectedByQ[q.id] ?? [];
+    const custom = (customByQ[q.id] ?? "").trim();
+    return selected.length > 0 || (q.allowCustom && custom.length > 0);
+  });
+
+  const handleSubmit = () => {
+    if (!allAnswered) return;
+    const answers: UserQuestionAnswer[] = request.questions.map((q) => {
+      const selectedOptions = selectedByQ[q.id] ?? [];
+      const rawCustom = q.allowCustom ? (customByQ[q.id] ?? "").trim() : "";
+      return {
+        questionId: q.id,
+        selectedOptions,
+        ...(rawCustom ? { customText: rawCustom } : {}),
+      };
+    });
+    onSubmit({ cancelled: false, answers });
+  };
+
+  return (
+    <div
+      className="question-card"
+      role="region"
+      aria-label={t.message.questionCardAriaLabel}
+    >
+      {request.questions.map((q, qIdx) => {
+        const selected = selectedByQ[q.id] ?? [];
+        const customValue = customByQ[q.id] ?? "";
+        const customActive = Boolean(customActiveByQ[q.id]);
+        return (
+          <div
+            key={q.id}
+            className={`question-block${qIdx > 0 ? " has-divider" : ""}`}
+          >
+            <div className="question-card-head">
+              <HelpCircle size={14} aria-hidden="true" />
+              <strong className="question-prompt">{q.question}</strong>
+              <span className="question-mode-pill">
+                {q.multiSelect
+                  ? t.message.questionMultiHint
+                  : t.message.questionSingleHint}
+              </span>
+            </div>
+
+            <div
+              className="question-options"
+              role={q.multiSelect ? "group" : "radiogroup"}
+              aria-label={q.question}
+            >
+              {q.options.map((opt) => {
+                const isSelected = selected.includes(opt.label);
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    role={q.multiSelect ? "checkbox" : "radio"}
+                    aria-checked={isSelected}
+                    className={`question-option${isSelected ? " is-selected" : ""}`}
+                    onClick={() => toggleOption(q.id, opt.label, q.multiSelect)}
+                  >
+                    <span
+                      className={`question-option-indicator${q.multiSelect ? " is-checkbox" : " is-radio"}`}
+                      aria-hidden="true"
+                    >
+                      {isSelected && q.multiSelect && <Check size={10} />}
+                      {isSelected && !q.multiSelect && (
+                        <span className="question-radio-dot" />
+                      )}
+                    </span>
+                    <span className="question-option-content">
+                      <span className="question-option-label">{opt.label}</span>
+                      {opt.description && (
+                        <span className="question-option-desc">
+                          {opt.description}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+
+              {q.allowCustom && (
+                <label
+                  className={`question-custom-row${customActive && customValue.trim() ? " is-selected" : ""}`}
+                >
+                  <span
+                    className={`question-option-indicator${q.multiSelect ? " is-checkbox" : " is-radio"}`}
+                    aria-hidden="true"
+                  >
+                    {customActive && customValue.trim() && q.multiSelect && (
+                      <Check size={10} />
+                    )}
+                    {customActive && customValue.trim() && !q.multiSelect && (
+                      <span className="question-radio-dot" />
+                    )}
+                  </span>
+                  <input
+                    type="text"
+                    className="question-custom-input"
+                    value={customValue}
+                    aria-label={t.message.questionCustomLabel}
+                    placeholder={
+                      q.customPlaceholder || t.message.questionCustomPlaceholder
+                    }
+                    onFocus={() => {
+                      if (!q.multiSelect && customValue.trim()) {
+                        setCustomActiveByQ((prev) => ({ ...prev, [q.id]: true }));
+                        setSelectedByQ((prev) => ({ ...prev, [q.id]: [] }));
+                      }
+                    }}
+                    onChange={(e) =>
+                      handleCustomChange(q.id, e.target.value, q.multiSelect)
+                    }
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === "Enter" &&
+                        !e.shiftKey &&
+                        request.questions.length === 1 &&
+                        (customValue.trim().length > 0 || selected.length > 0)
+                      ) {
+                        e.preventDefault();
+                        const answers: UserQuestionAnswer[] = [
+                          {
+                            questionId: q.id,
+                            selectedOptions: selected,
+                            ...(customValue.trim()
+                              ? { customText: customValue.trim() }
+                              : {}),
+                          },
+                        ];
+                        onSubmit({ cancelled: false, answers });
+                      }
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+          </div>
+        );
+      })}
+
+      <div className="question-card-actions">
+        <button
+          type="button"
+          className="perm-action deny"
+          onClick={() => onSubmit({ cancelled: true, answers: [] })}
+        >
+          <X size={12} aria-hidden="true" />
+          <span>{t.message.questionSkip}</span>
+        </button>
+        <button
+          type="button"
+          className="perm-action allow"
+          disabled={!allAnswered}
+          onClick={handleSubmit}
+        >
+          <Send size={12} aria-hidden="true" />
+          <span>{t.message.questionSubmit}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export const MessageItem = memo(function MessageItem({
   message,
   showMeta = true,
   onResolvePermission,
+  onResolveUserQuestion,
   onJumpToMessage,
   onReply,
 }: MessageItemProps) {
@@ -405,6 +662,19 @@ export const MessageItem = memo(function MessageItem({
         )}
 
         {message.toolCallsAfterText && toolCallsBlock}
+
+        {message.questionRequest && (
+          <UserQuestionCard
+            request={message.questionRequest}
+            onSubmit={(response) =>
+              onResolveUserQuestion?.(
+                message.id,
+                message.questionRequest!.requestId,
+                response,
+              )
+            }
+          />
+        )}
 
         {perm && (
           <div

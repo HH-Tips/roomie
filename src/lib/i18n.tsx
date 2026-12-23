@@ -194,6 +194,15 @@ export interface Translations {
     copyCodeAriaLabel: string;
     copyMessageAriaLabel: string;
     replyMessageAriaLabel: string;
+    questionCardAriaLabel: string;
+    questionSingleHint: string;
+    questionMultiHint: string;
+    questionCustomLabel: string;
+    questionCustomPlaceholder: string;
+    questionSubmit: string;
+    questionSkip: string;
+    questionSkipped: string;
+    questionAnswered: string;
     callout: {
       note: string;
       tip: string;
@@ -724,6 +733,15 @@ const en: Translations = {
     copyCodeAriaLabel: "Copy code",
     copyMessageAriaLabel: "Copy message",
     replyMessageAriaLabel: "Reply to message",
+    questionCardAriaLabel: "Agent question",
+    questionSingleHint: "Single choice",
+    questionMultiHint: "Multiple choice",
+    questionCustomLabel: "Other (custom answer)",
+    questionCustomPlaceholder: "Write a custom answer...",
+    questionSubmit: "Send answer",
+    questionSkip: "Skip",
+    questionSkipped: "Question skipped",
+    questionAnswered: "Answer sent",
     callout: {
       note: "Note",
       tip: "Tip",
@@ -1271,6 +1289,15 @@ const it: Translations = {
     copyCodeAriaLabel: "Copia codice",
     copyMessageAriaLabel: "Copia messaggio",
     replyMessageAriaLabel: "Rispondi al messaggio",
+    questionCardAriaLabel: "Domanda dell'agente",
+    questionSingleHint: "Scelta singola",
+    questionMultiHint: "Scelta multipla",
+    questionCustomLabel: "Altro (risposta personalizzata)",
+    questionCustomPlaceholder: "Scrivi una risposta personalizzata...",
+    questionSubmit: "Invia risposta",
+    questionSkip: "Salta",
+    questionSkipped: "Domanda saltata",
+    questionAnswered: "Risposta inviata",
     callout: {
       note: "Note",
       tip: "Tip",

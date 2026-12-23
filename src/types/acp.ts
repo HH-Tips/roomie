@@ -195,6 +195,38 @@ export interface SkillDeleteRequest {
   source: string;
 }
 
+export interface UserQuestionOption {
+  label: string;
+  description?: string;
+}
+
+export interface UserQuestionItem {
+  id: string;
+  question: string;
+  options: UserQuestionOption[];
+  multiSelect: boolean;
+  allowCustom: boolean;
+  customPlaceholder?: string;
+}
+
+export interface UserQuestionAnswer {
+  questionId: string;
+  selectedOptions: string[];
+  customText?: string;
+}
+
+export interface UserQuestionResponse {
+  cancelled: boolean;
+  answers: UserQuestionAnswer[];
+}
+
+export interface UserQuestionRequest {
+  requestId: string;
+  chatId?: string;
+  questions: UserQuestionItem[];
+  resolved?: UserQuestionResponse;
+}
+
 export interface HandoffPlan {
   sessionId: string;
   harnessId: string;
