@@ -1111,33 +1111,85 @@ impl LinuxOverlay {
     ) -> AppResult<()> {
         self.unload_kwin_anchor_script();
         self.normal_window_active.store(true, Ordering::Release);
-        let _ = window.set_title("roomie");
-        let _ = window.set_decorations(true);
-        let _ = window.set_resizable(true);
-        let _ = window.set_always_on_top(false);
-        let _ = window.set_skip_taskbar(false);
-        let _ = window.set_visible_on_all_workspaces(false);
-        let _ = window.set_shadow(true);
-        if let Ok(gtk_win) = window.gtk_window() {
-            gtk_win.set_size_request(640, 420);
-            gtk_win.set_accept_focus(true);
-            gtk_win.input_shape_combine_region(None);
-        }
-        if let Some(monitor) = resolve_target_monitor(window) {
-            let scale = safe_scale_factor(monitor.scale_factor());
-            let mon_size = monitor.size();
-            let (w, h) = compute_normal_window_size(
-                mon_size.width as f64 / scale,
-                mon_size.height as f64 / scale,
-                initial_height_px,
-            );
-            let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)));
-        }
-        let _ = window.center();
-        if !window.is_visible().unwrap_or(false) {
-            window.show().map_err(|e| AppError::Platform(e.to_string()))?;
-        }
-        Ok(())
+        self.drawer_open.store(true, Ordering::Relaxed);
+
+        let monitor_dims = resolve_target_monitor(window).map(|m| {
+            let scale = safe_scale_factor(m.scale_factor());
+            let sz = m.size();
+            (sz.width as f64 / scale, sz.height as f64 / scale)
+        });
+        let (target_w, target_h) = match monitor_dims {
+            Some((mw, mh)) => compute_normal_window_size(mw, mh, initial_height_px),
+            None => (1040.0, (f64::from(initial_height_px) + 60.0).max(640.0)),
+        };
+        let win = window.clone();
+        run_on_gtk_main_sync(window, move || {
+            let was_visible = win.is_visible().unwrap_or(false);
+            if was_visible {
+                // Su Wayland/KWin unmap+remap forza la creazione di un nuovo `xdg_toplevel`
+                // con decorazioni OS (SSD), bordi ridimensionabili e flag standard.
+                let _ = win.hide();
+            }
+
+            let _ = win.set_title("roomie");
+            let _ = win.set_always_on_top(false);
+            let _ = win.set_skip_taskbar(false);
+            let _ = win.set_visible_on_all_workspaces(false);
+            let _ = win.set_shadow(true);
+            let _ = win.set_decorations(true);
+            let _ = win.set_resizable(true);
+
+            let w_i32 = target_w.round() as i32;
+            let h_i32 = target_h.round() as i32;
+
+            if let Ok(gtk_win) = win.gtk_window() {
+                gtk_win.set_keep_above(false);
+                gtk_win.set_skip_taskbar_hint(false);
+                gtk_win.set_skip_pager_hint(false);
+                gtk_win.unstick();
+                gtk_win.set_decorated(true);
+                gtk_win.set_resizable(true);
+                gtk_win.set_accept_focus(true);
+                gtk_win.input_shape_combine_region(None);
+                gtk_win.set_size_request(640, 420);
+                gtk_win.set_default_size(w_i32, h_i32);
+                gtk_win.resize(w_i32, h_i32);
+            }
+
+            let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                target_w, target_h,
+            )));
+            let _ = win.center();
+
+            if was_visible {
+                let win_show = win.clone();
+                gtk::glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(60),
+                    move || {
+                        if let Ok(gtk_win) = win_show.gtk_window() {
+                            gtk_win.set_decorated(true);
+                            gtk_win.set_resizable(true);
+                            gtk_win.set_size_request(640, 420);
+                            gtk_win.resize(w_i32, h_i32);
+                        }
+                        let _ = win_show.set_size(tauri::Size::Logical(
+                            tauri::LogicalSize::new(target_w, target_h),
+                        ));
+                        let _ = win_show.center();
+                        let _ = win_show.show();
+                        let _ = win_show.set_focus();
+                    },
+                );
+            } else {
+                win.show().map_err(|e| AppError::Platform(e.to_string()))?;
+                let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                    target_w, target_h,
+                )));
+                let _ = win.center();
+                let _ = win.set_focus();
+            }
+            Ok(())
+        })
     }
 
     fn attach_non_layer_shell_drawer(
@@ -1147,34 +1199,46 @@ impl LinuxOverlay {
     ) -> AppResult<()> {
         let on_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
         self.normal_window_active.store(false, Ordering::Release);
-        let _ = window.set_title("roomie");
-        let _ = window.set_decorations(false);
-        let _ = window.set_shadow(false);
-        let _ = window.set_resizable(false);
-        let mut sized = resize_and_center_top_edge(window, initial_height_px)?;
-        if let Some((w, h)) = sized {
-            apply_gtk_size_request(window, w, h);
-        }
-        window
-            .set_always_on_top(true)
-            .map_err(|e| AppError::Platform(e.to_string()))?;
-        window
-            .set_skip_taskbar(true)
-            .map_err(|e| AppError::Platform(e.to_string()))?;
-        let _ = window.set_visible_on_all_workspaces(true);
+        let win = window.clone();
+        let sized = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let sized_cb = std::sync::Arc::clone(&sized);
+        run_on_gtk_main_sync(window, move || {
+            let _ = win.set_title("roomie");
+            let _ = win.set_decorations(false);
+            let _ = win.set_shadow(false);
+            let _ = win.set_resizable(false);
+            if let Ok(gtk_win) = win.gtk_window() {
+                gtk_win.set_decorated(false);
+                gtk_win.set_resizable(false);
+            }
+            let mut s = resize_and_center_top_edge(&win, initial_height_px)?;
+            if let Some((w, h)) = s {
+                apply_gtk_size_request(&win, w, h);
+            }
+            win.set_always_on_top(true)
+                .map_err(|e| AppError::Platform(e.to_string()))?;
+            win.set_skip_taskbar(true)
+                .map_err(|e| AppError::Platform(e.to_string()))?;
+            let _ = win.set_visible_on_all_workspaces(true);
+            if !win.is_visible().unwrap_or(false) {
+                win.show().map_err(|e| AppError::Platform(e.to_string()))?;
+            }
+            if s.is_none() {
+                s = resize_and_center_top_edge(&win, initial_height_px)?;
+                if let Some((w, h)) = s {
+                    apply_gtk_size_request(&win, w, h);
+                }
+            }
+            let _ = position_top_center_with_width(&win, s.map(|(w, _)| w));
+            if let Ok(mut guard) = sized_cb.lock() {
+                *guard = s;
+            }
+            apply_gtk_input_region(&win, true);
+            Ok(())
+        })?;
         if is_kde_session() && !self.kwin_fullscreen_probe_active.load(Ordering::Acquire) {
             let _ = self.install_kwin_fullscreen_probe();
         }
-        if !window.is_visible().unwrap_or(false) {
-            window.show().map_err(|e| AppError::Platform(e.to_string()))?;
-        }
-        if sized.is_none() {
-            sized = resize_and_center_top_edge(window, initial_height_px)?;
-            if let Some((w, h)) = sized {
-                apply_gtk_size_request(window, w, h);
-            }
-        }
-        let _ = position_top_center_with_width(window, sized.map(|(w, _)| w));
         if on_wayland {
             if !self.install_kwin_top_anchor_script() {
                 self.anchored_supported.store(false, Ordering::Release);
@@ -1183,7 +1247,6 @@ impl LinuxOverlay {
         }
         self.anchored_supported.store(true, Ordering::Release);
         self.drawer_open.store(true, Ordering::Relaxed);
-        apply_gtk_input_region(window, true);
         Ok(())
     }
 }
