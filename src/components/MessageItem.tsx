@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   FileDiff,
   Reply,
   ShieldAlert,
@@ -34,6 +35,7 @@ interface MessageItemProps {
     decision: PermissionDecision,
   ) => void;
   onJumpToMessage?: (messageId: string) => void;
+  onReply?: (message: ChatMessage) => void;
 }
 
 const UnifiedDiffView = memo(function UnifiedDiffView({
@@ -205,19 +207,42 @@ export const MessageItem = memo(function MessageItem({
   showMeta = true,
   onResolvePermission,
   onJumpToMessage,
+  onReply,
 }: MessageItemProps) {
   const { t } = useI18n();
   const [thoughtOpen, setThoughtOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
   const highlightTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
       }
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
     };
   }, []);
+
+  const handleCopyMessage = () => {
+    if (!message.content || !navigator.clipboard?.writeText) return;
+    void navigator.clipboard
+      .writeText(message.content)
+      .then(() => {
+        setCopied(true);
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopied(false);
+          copyTimerRef.current = null;
+        }, 1600);
+      })
+      .catch(() => undefined);
+  };
 
   const toolCalls = message.toolCalls ?? [];
   const runningToolsCount = toolCalls.filter((t) => t.status === "in_progress").length;
@@ -465,11 +490,43 @@ export const MessageItem = memo(function MessageItem({
           </div>
         )}
 
-        {(showMeta || message.streaming) && (
-          <span className="mono-muted">
-            {message.timestamp}
-            {message.streaming ? t.message.streamingSuffix : ""}
-          </span>
+        {(showMeta || message.streaming || (!message.streaming && Boolean(message.content))) && (
+          <div className="msg-footer-row">
+            {(showMeta || message.streaming) && (
+              <span className="mono-muted">
+                {message.timestamp}
+                {message.streaming ? t.message.streamingSuffix : ""}
+              </span>
+            )}
+            {!message.streaming && Boolean(message.content) && (
+              <div className="msg-hover-actions">
+                <button
+                  type="button"
+                  className={`msg-hover-btn${copied ? " is-copied" : ""}`}
+                  onClick={handleCopyMessage}
+                  aria-label={t.message.copyMessageAriaLabel}
+                  title={copied ? t.common.copied : t.message.copyMessageAriaLabel}
+                >
+                  {copied ? (
+                    <Check size={12} aria-hidden="true" />
+                  ) : (
+                    <Copy size={12} aria-hidden="true" />
+                  )}
+                </button>
+                {onReply && (
+                  <button
+                    type="button"
+                    className="msg-hover-btn"
+                    onClick={() => onReply(message)}
+                    aria-label={t.message.replyMessageAriaLabel}
+                    title={t.message.replyMessageAriaLabel}
+                  >
+                    <Reply size={12} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>

@@ -14,6 +14,7 @@ import {
 import {
   ArrowDown,
   ArrowRight,
+  Check,
   ChevronUp,
   ClipboardPaste,
   Copy,
@@ -460,6 +461,10 @@ export function App() {
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [isPreconnecting, setIsPreconnecting] = useState(false);
   const [replyTarget, setReplyTarget] = useState<ReplyQuote | null>(null);
+  const [autocompleteIndex, setAutocompleteIndex] = useState(0);
+  const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
+  const [cwdCopied, setCwdCopied] = useState(false);
+  const cwdCopyTimerRef = useRef<number | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -555,6 +560,51 @@ export function App() {
           c.name.toLowerCase().startsWith(slashQuery),
         )
       : [];
+  const activeAutocompleteKind: "slash" | "path" | null =
+    autocompleteDismissed
+      ? null
+      : slashMatches.length > 0
+        ? "slash"
+        : pathSuggestions.length > 0
+          ? "path"
+          : null;
+  const unreadChatsCount = useMemo(
+    () =>
+      history.filter(
+        (s) => s.unread && s.id !== activeThread.id && s.messages.length > 0,
+      ).length,
+    [history, activeThread.id],
+  );
+
+  const startReplyToMessage = useCallback(
+    (message: { id: string; role: "user" | "assistant"; content: string }, quoteText?: string) => {
+      const source = (quoteText ?? message.content).trim();
+      if (!source) return;
+      const excerpt =
+        source.length > 260 ? `${source.slice(0, 260).trimEnd()}…` : source;
+      setReplyTarget({
+        messageId: message.id,
+        role: message.role,
+        excerpt,
+      });
+      setActiveTab("chat");
+      window.setTimeout(() => inputRef.current?.focus(), 20);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    setAutocompleteIndex(0);
+    setAutocompleteDismissed(false);
+  }, [composerText]);
+
+  useEffect(() => {
+    return () => {
+      if (cwdCopyTimerRef.current !== null) {
+        window.clearTimeout(cwdCopyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     latestSettingsRef.current = settings;
@@ -695,17 +745,7 @@ export function App() {
             icon: <Quote size={14} />,
             disabled: !quoteSource,
             onSelect: () => {
-              const excerpt =
-                quoteSource.length > 260
-                  ? `${quoteSource.slice(0, 260).trimEnd()}…`
-                  : quoteSource;
-              setReplyTarget({
-                messageId: message.id,
-                role: message.role,
-                excerpt,
-              });
-              setActiveTab("chat");
-              window.setTimeout(() => inputRef.current?.focus(), 20);
+              startReplyToMessage(message, quoteSource);
             },
           });
 
@@ -1887,9 +1927,52 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || !drawerState.isOpen) return;
-      if (contextMenu) return;
+      if (!drawerState.isOpen) return;
       if (document.querySelector('[data-roomie-modal-open="true"]')) return;
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.altKey && !e.shiftKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === "k") {
+          e.preventDefault();
+          const toggleHistory = () => {
+            setActiveTab("chat");
+            setHistoryOpen((prev) => !prev);
+          };
+          if (activeTab === "settings" && settingsPanelRef.current) {
+            settingsPanelRef.current.requestLeave(toggleHistory);
+          } else {
+            toggleHistory();
+          }
+          return;
+        }
+        if (lower === "n") {
+          e.preventDefault();
+          if (activeTab === "settings" && settingsPanelRef.current) {
+            settingsPanelRef.current.requestLeave(() => handleNewChat());
+          } else {
+            handleNewChat();
+          }
+          return;
+        }
+        if (e.key === ",") {
+          e.preventDefault();
+          if (activeTab === "settings") {
+            if (settingsPanelRef.current) {
+              settingsPanelRef.current.requestLeave(() => setActiveTab("chat"));
+            } else {
+              setActiveTab("chat");
+            }
+          } else {
+            setHistoryOpen(false);
+            setActiveTab("settings");
+          }
+          return;
+        }
+      }
+
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (contextMenu) return;
       if (document.querySelector('[data-roomie-select-open="true"]')) return;
       if (handoffState) {
         setHandoffState(null);
@@ -1903,6 +1986,10 @@ export function App() {
         void handleCancelPtt();
         return;
       }
+      if (replyTarget) {
+        setReplyTarget(null);
+        return;
+      }
       if (!drawerState.isPinned) {
         void handleCollapse();
       }
@@ -1913,10 +2000,12 @@ export function App() {
   }, [
     drawerState.isOpen,
     drawerState.isPinned,
+    activeTab,
     contextMenu,
     handoffState,
     historyOpen,
     pttState,
+    replyTarget,
   ]);
 
   useEffect(() => {
@@ -3864,17 +3953,37 @@ export function App() {
                     })}
                   </div>
                   {(activeThread.cwd || settings.defaultCwd) && (
-                    <div
-                      className="mono-muted"
-                      style={{
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
+                    <button
+                      type="button"
+                      className={`cwd-pill${cwdCopied ? " is-copied" : ""}`}
+                      title={t.app.copyCwdTitle}
+                      onClick={() => {
+                        const targetCwd = activeThread.cwd || settings.defaultCwd;
+                        if (!targetCwd || !navigator.clipboard?.writeText) return;
+                        void navigator.clipboard
+                          .writeText(targetCwd)
+                          .then(() => {
+                            setCwdCopied(true);
+                            flashNotice(t.app.cwdCopiedNotice);
+                            if (cwdCopyTimerRef.current !== null) {
+                              window.clearTimeout(cwdCopyTimerRef.current);
+                            }
+                            cwdCopyTimerRef.current = window.setTimeout(() => {
+                              setCwdCopied(false);
+                              cwdCopyTimerRef.current = null;
+                            }, 1600);
+                          })
+                          .catch(() => undefined);
                       }}
-                      title={activeThread.cwd || settings.defaultCwd}
                     >
-                      cwd: {activeThread.cwd || settings.defaultCwd}
-                    </div>
+                      <FolderOpen size={12} className="cwd-pill-icon" aria-hidden="true" />
+                      <span className="cwd-pill-path">
+                        {activeThread.cwd || settings.defaultCwd}
+                      </span>
+                      <span className="cwd-pill-copy" aria-hidden="true">
+                        {cwdCopied ? <Check size={11} /> : <Copy size={11} />}
+                      </span>
+                    </button>
                   )}
                 </div>
               </aside>
@@ -3916,15 +4025,22 @@ export function App() {
                     </button>
                     <button
                       type="button"
-                      className="ctrl-btn icon-only"
+                      className={`ctrl-btn icon-only${unreadChatsCount > 0 ? " has-badge" : ""}`}
                       style={{ width: 32, height: 32 }}
-                      aria-label={t.app.openHistoryAriaLabel}
+                      aria-label={
+                        unreadChatsCount > 0
+                          ? `${t.app.openHistoryAriaLabel} (${formatMessage(t.app.unreadChatsAriaLabel, { count: unreadChatsCount })})`
+                          : t.app.openHistoryAriaLabel
+                      }
                       aria-expanded={historyOpen}
                       aria-controls="history-overlay-drawer"
                       onClick={() => setHistoryOpen((prev) => !prev)}
                       title={t.app.historyTitle}
                     >
                       <PanelRight size={16} aria-hidden="true" />
+                      {unreadChatsCount > 0 && (
+                        <span className="ctrl-btn-badge" aria-hidden="true" />
+                      )}
                     </button>
                   </div>
                 </div>
@@ -3969,6 +4085,43 @@ export function App() {
                             </>
                           )}
                         </p>
+                        <div className="empty-starter-chips">
+                          {t.app.starterPrompts.map((item) => (
+                            <button
+                              key={item.label}
+                              type="button"
+                              className="empty-starter-chip"
+                              onClick={() => {
+                                setComposerText(item.prompt);
+                                window.setTimeout(() => {
+                                  const el = inputRef.current;
+                                  if (!el) return;
+                                  el.focus();
+                                  el.setSelectionRange(item.prompt.length, item.prompt.length);
+                                }, 10);
+                              }}
+                            >
+                              {item.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="empty-shortcuts-hint" aria-hidden="true">
+                          <span>
+                            <kbd className="kbd-hint">Ctrl+K</kbd> {t.app.shortcutsHint.history}
+                          </span>
+                          <span>
+                            <kbd className="kbd-hint">Ctrl+N</kbd> {t.app.shortcutsHint.newChat}
+                          </span>
+                          <span>
+                            <kbd className="kbd-hint">Ctrl+,</kbd> {t.app.shortcutsHint.settings}
+                          </span>
+                          <span>
+                            <kbd className="kbd-hint">/</kbd> {t.app.shortcutsHint.commands}
+                          </span>
+                          <span>
+                            <kbd className="kbd-hint">@</kbd> {t.app.shortcutsHint.files}
+                          </span>
+                        </div>
                       </div>
                     ) : (
                       <>
@@ -4006,6 +4159,7 @@ export function App() {
                                 void handleResolvePermission(msgId, reqId, decision)
                               }
                               onJumpToMessage={handleJumpToMessage}
+                              onReply={(m) => startReplyToMessage(m)}
                             />
                           );
                         })}
@@ -4026,19 +4180,23 @@ export function App() {
                 </div>
 
                 <div className="composer-wrap">
-                  {slashMatches.length > 0 && (
+                  {activeAutocompleteKind === "slash" && (
                     <div
                       className="autocomplete-pop"
                       role="listbox"
                       aria-label={t.app.slashCommandsAriaLabel}
                     >
-                      {slashMatches.map((cmd) => (
+                      {slashMatches.map((cmd, idx) => (
                         <button
                           key={cmd.name}
                           type="button"
-                          className="autocomplete-item"
+                          role="option"
+                          aria-selected={idx === autocompleteIndex}
+                          className={`autocomplete-item${idx === autocompleteIndex ? " is-active" : ""}`}
+                          onMouseEnter={() => setAutocompleteIndex(idx)}
                           onClick={() => {
                             setComposerText(`${cmd.name} `);
+                            setAutocompleteDismissed(true);
                             inputRef.current?.focus();
                           }}
                         >
@@ -4049,18 +4207,24 @@ export function App() {
                     </div>
                   )}
 
-                  {pathSuggestions.length > 0 && (
+                  {activeAutocompleteKind === "path" && (
                     <div
                       className="autocomplete-pop"
                       role="listbox"
                       aria-label={t.app.pathSuggestionsAriaLabel}
                     >
-                      {pathSuggestions.map((m) => (
+                      {pathSuggestions.map((m, idx) => (
                         <button
                           key={m.absolutePath}
                           type="button"
-                          className="autocomplete-item"
-                          onClick={() => handleSelectPathSuggestion(m)}
+                          role="option"
+                          aria-selected={idx === autocompleteIndex}
+                          className={`autocomplete-item${idx === autocompleteIndex ? " is-active" : ""}`}
+                          onMouseEnter={() => setAutocompleteIndex(idx)}
+                          onClick={() => {
+                            handleSelectPathSuggestion(m);
+                            setAutocompleteDismissed(true);
+                          }}
                         >
                           <FolderOpen size={12} aria-hidden="true" />
                           <code>@{m.relativePath}</code>
@@ -4161,6 +4325,48 @@ export function App() {
                       onChange={(e) => setComposerText(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.nativeEvent.isComposing) return;
+                        if (activeAutocompleteKind !== null) {
+                          const listLen =
+                            activeAutocompleteKind === "slash"
+                              ? slashMatches.length
+                              : pathSuggestions.length;
+                          if (listLen > 0) {
+                            if (e.key === "ArrowDown") {
+                              e.preventDefault();
+                              setAutocompleteIndex((prev) => (prev + 1) % listLen);
+                              return;
+                            }
+                            if (e.key === "ArrowUp") {
+                              e.preventDefault();
+                              setAutocompleteIndex((prev) => (prev - 1 + listLen) % listLen);
+                              return;
+                            }
+                            if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+                              e.preventDefault();
+                              const safeIdx = Math.min(autocompleteIndex, listLen - 1);
+                              if (activeAutocompleteKind === "slash") {
+                                const cmd = slashMatches[safeIdx];
+                                if (cmd) {
+                                  setComposerText(`${cmd.name} `);
+                                  setAutocompleteDismissed(true);
+                                }
+                              } else {
+                                const match = pathSuggestions[safeIdx];
+                                if (match) {
+                                  handleSelectPathSuggestion(match);
+                                  setAutocompleteDismissed(true);
+                                }
+                              }
+                              return;
+                            }
+                            if (e.key === "Escape") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setAutocompleteDismissed(true);
+                              return;
+                            }
+                          }
+                        }
                         if (e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
                           e.currentTarget.form?.requestSubmit();
@@ -4247,14 +4453,6 @@ export function App() {
                             activeThread.screenCaptureEnabled
                               ? t.app.screenCaptureActiveTitle
                               : t.app.screenCaptureEnableTitle
-                          }
-                          style={
-                            activeThread.screenCaptureEnabled
-                              ? {
-                                  color: "var(--accent)",
-                                  background: "var(--accent-soft, rgba(99, 102, 241, 0.16))",
-                                }
-                              : undefined
                           }
                           onClick={() => {
                             const next = !activeThread.screenCaptureEnabled;

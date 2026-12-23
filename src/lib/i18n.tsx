@@ -55,6 +55,17 @@ export interface Translations {
     newChat: string;
     openHistoryAriaLabel: string;
     historyTitle: string;
+    unreadChatsAriaLabel: string;
+    copyCwdTitle: string;
+    cwdCopiedNotice: string;
+    starterPrompts: Array<{ label: string; prompt: string }>;
+    shortcutsHint: {
+      history: string;
+      newChat: string;
+      settings: string;
+      commands: string;
+      files: string;
+    };
     tauriNotConnectedPrefix: string;
     tauriNotConnectedSuffix: string;
     binaryNotFoundPrefix: string;
@@ -181,6 +192,8 @@ export interface Translations {
     denyAlways: string;
     streamingSuffix: string;
     copyCodeAriaLabel: string;
+    copyMessageAriaLabel: string;
+    replyMessageAriaLabel: string;
     callout: {
       note: string;
       tip: string;
@@ -534,6 +547,34 @@ const en: Translations = {
     newChat: "New",
     openHistoryAriaLabel: "Open chat history",
     historyTitle: "Chat history",
+    unreadChatsAriaLabel: "{count} unread conversation(s)",
+    copyCwdTitle: "Click to copy working directory",
+    cwdCopiedNotice: "Working directory copied.",
+    starterPrompts: [
+      {
+        label: "Explore repo",
+        prompt: "Give me a quick overview of this project's structure and key files.",
+      },
+      {
+        label: "Debug an issue",
+        prompt: "Help me investigate and fix a bug in ",
+      },
+      {
+        label: "Draft a plan",
+        prompt: "Help me plan the implementation of ",
+      },
+      {
+        label: "Review changes",
+        prompt: "Review the latest git diff and flag any risks or edge cases.",
+      },
+    ],
+    shortcutsHint: {
+      history: "History",
+      newChat: "New chat",
+      settings: "Settings",
+      commands: "Commands",
+      files: "Files",
+    },
     tauriNotConnectedPrefix: "Tauri backend not connected. Start the desktop app with",
     tauriNotConnectedSuffix: ".",
     binaryNotFoundPrefix: "Binary",
@@ -681,6 +722,8 @@ const en: Translations = {
     denyAlways: "Always deny",
     streamingSuffix: " · streaming…",
     copyCodeAriaLabel: "Copy code",
+    copyMessageAriaLabel: "Copy message",
+    replyMessageAriaLabel: "Reply to message",
     callout: {
       note: "Note",
       tip: "Tip",
@@ -1051,6 +1094,34 @@ const it: Translations = {
     newChat: "Nuova",
     openHistoryAriaLabel: "Apri cronologia chat",
     historyTitle: "Cronologia chat",
+    unreadChatsAriaLabel: "{count} conversazioni non lette",
+    copyCwdTitle: "Clicca per copiare la cartella di lavoro",
+    cwdCopiedNotice: "Cartella di lavoro copiata.",
+    starterPrompts: [
+      {
+        label: "Esplora repo",
+        prompt: "Dammi una panoramica rapida della struttura e dei file principali di questo progetto.",
+      },
+      {
+        label: "Debug problema",
+        prompt: "Aiutami a indagare e risolvere un bug in ",
+      },
+      {
+        label: "Stendi un piano",
+        prompt: "Aiutami a pianificare l'implementazione di ",
+      },
+      {
+        label: "Revisiona modifiche",
+        prompt: "Revisiona l'ultimo git diff e segnala eventuali rischi o edge case.",
+      },
+    ],
+    shortcutsHint: {
+      history: "Cronologia",
+      newChat: "Nuova chat",
+      settings: "Impostazioni",
+      commands: "Comandi",
+      files: "File",
+    },
     tauriNotConnectedPrefix: "Backend Tauri non connesso. Avvia l'app desktop con",
     tauriNotConnectedSuffix: ".",
     binaryNotFoundPrefix: "Binario",
@@ -1198,6 +1269,8 @@ const it: Translations = {
     denyAlways: "Nega sempre",
     streamingSuffix: " · streaming…",
     copyCodeAriaLabel: "Copia codice",
+    copyMessageAriaLabel: "Copia messaggio",
+    replyMessageAriaLabel: "Rispondi al messaggio",
     callout: {
       note: "Note",
       tip: "Tip",

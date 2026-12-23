@@ -628,7 +628,9 @@ textarea:focus-visible {
   width: 100%;
   height: 190px;
   border-radius: var(--radius-lg);
-  background: var(--bg-canvas);
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(var(--dot-grid) 1px, transparent 1px);
+  background-size: 14px 14px;
   border: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -892,6 +894,18 @@ textarea:focus-visible {
   max-width: 86%;
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
+  animation: msg-appear 140ms var(--ease-state);
+}
+
+@keyframes msg-appear {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .msg-row.user {
@@ -1017,7 +1031,8 @@ textarea:focus-visible {
 }
 
 .composer-card:focus-within {
-  border-color: var(--border-strong);
+  border-color: color-mix(in srgb, var(--dot-blue) 55%, var(--border-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dot-blue) 14%, transparent);
 }
 
 /* Citazione / risposta stile WhatsApp (composer e sopra il messaggio) */
@@ -1163,6 +1178,16 @@ textarea:focus-visible {
 .composer-icon-btn:hover {
   color: var(--ink);
   background: var(--bg-control);
+}
+
+.composer-icon-btn.is-active {
+  color: var(--accent-blue-text);
+  background: color-mix(in srgb, var(--dot-blue) 16%, transparent);
+}
+
+.composer-icon-btn.is-active:hover {
+  color: var(--accent-blue-text);
+  background: color-mix(in srgb, var(--dot-blue) 24%, transparent);
 }
 
 .composer-selectors {
@@ -2578,8 +2603,13 @@ html.dark .msg-markdown [data-color="pink"] {
   font-size: 12px;
 }
 
-.autocomplete-item:hover {
+.autocomplete-item:hover,
+.autocomplete-item.is-active {
   background: var(--bg-control);
+}
+
+.autocomplete-item.is-active {
+  box-shadow: inset 2px 0 0 var(--dot-blue);
 }
 
 .attach-btn.is-recording {
@@ -4172,6 +4202,205 @@ button:disabled {
 .settings-inline-row .text-input {
   flex: 1;
   min-width: 0;
+}
+
+/* -------------------------------------------------------------------------- */
+/* UI/UX polish: message hover actions, cwd pill, starter chips, unread badge */
+/* -------------------------------------------------------------------------- */
+
+.msg-footer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.msg-row.user .msg-footer-row {
+  flex-direction: row-reverse;
+}
+
+.msg-hover-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--duration-state) var(--ease-state);
+}
+
+.msg-row:hover .msg-hover-actions,
+.msg-row:focus-within .msg-hover-actions {
+  opacity: 1;
+}
+
+.msg-hover-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color var(--duration-state) var(--ease-state),
+    background-color var(--duration-state) var(--ease-state),
+    border-color var(--duration-state) var(--ease-state);
+}
+
+.msg-hover-btn:hover {
+  color: var(--ink);
+  background: var(--bg-control);
+  border-color: var(--border-subtle);
+}
+
+.msg-hover-btn.is-copied {
+  color: var(--accent-green-text);
+}
+
+.cwd-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--duration-state) var(--ease-state),
+    background-color var(--duration-state) var(--ease-state),
+    border-color var(--duration-state) var(--ease-state);
+}
+
+.cwd-pill:hover {
+  color: var(--ink);
+  background: var(--bg-elevated);
+  border-color: var(--border-subtle);
+}
+
+.cwd-pill.is-copied {
+  color: var(--accent-green-text);
+  border-color: color-mix(in srgb, var(--dot-green) 40%, var(--border-subtle));
+  background: color-mix(in srgb, var(--dot-green) 10%, var(--bg-elevated));
+}
+
+.cwd-pill-icon {
+  flex-shrink: 0;
+}
+
+.cwd-pill-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cwd-pill-copy {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+  transition: opacity var(--duration-state) var(--ease-state);
+}
+
+.cwd-pill:hover .cwd-pill-copy,
+.cwd-pill:focus-visible .cwd-pill-copy,
+.cwd-pill.is-copied .cwd-pill-copy {
+  opacity: 1;
+}
+
+.empty-starter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 440px;
+  margin-top: 6px;
+}
+
+.empty-starter-chip {
+  padding: 5px 11px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--duration-state) var(--ease-state),
+    border-color var(--duration-state) var(--ease-state),
+    color var(--duration-state) var(--ease-state);
+}
+
+.empty-starter-chip:hover {
+  background: var(--bg-control);
+  border-color: color-mix(in srgb, var(--dot-blue) 45%, var(--border-strong));
+}
+
+.empty-shortcuts-hint {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 12px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.empty-shortcuts-hint > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kbd-hint {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 15px;
+}
+
+.ctrl-btn.has-badge {
+  position: relative;
+}
+
+.ctrl-btn-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--dot-blue);
+  box-shadow: 0 0 0 2px var(--bg-panel);
+}
+
+.history-item-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.history-unread-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--dot-blue);
+  flex-shrink: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

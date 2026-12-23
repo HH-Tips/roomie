@@ -35,15 +35,20 @@ export function HistoryDrawer({
   const [draftTitle, setDraftTitle] = useState("");
   const [visibleLimit, setVisibleLimit] = useState(HISTORY_PAGE_SIZE);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const skipBlurCommitRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen) {
       setEditingId(null);
       setDraftTitle("");
-    } else {
-      setVisibleLimit(HISTORY_PAGE_SIZE);
+      return undefined;
     }
+    setVisibleLimit(HISTORY_PAGE_SIZE);
+    const focusTimer = window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 40);
+    return () => window.clearTimeout(focusTimer);
   }, [isOpen]);
 
   useEffect(() => {
@@ -157,6 +162,7 @@ export function HistoryDrawer({
             aria-hidden="true"
           />
           <input
+            ref={searchInputRef}
             type="search"
             className="history-search"
             placeholder={t.history.searchPlaceholder}
@@ -234,7 +240,12 @@ export function HistoryDrawer({
                             className="history-item-main"
                             onClick={() => onSelect(item.id)}
                           >
-                            <span className="history-item-title">{item.title}</span>
+                            <span className="history-item-title-row">
+                              {item.unread && item.id !== activeId && (
+                                <span className="history-unread-dot" aria-hidden="true" />
+                              )}
+                              <span className="history-item-title">{item.title}</span>
+                            </span>
                             <span className="mono-muted">{item.meta}</span>
                             {normalized && searchHits?.[item.id]?.snippet && (
                               <span className="history-item-snippet">
