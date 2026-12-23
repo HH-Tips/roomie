@@ -529,6 +529,7 @@ export function App() {
   >({});
   const acpSessionIdsRef = useRef<Record<string, string>>({});
   const liveToThreadRef = useRef<Record<string, string>>({});
+  const pendingAvailableCommandsRef = useRef<Record<string, AvailableCommand[]>>({});
   const preconnectAttemptedRef = useRef<Set<string>>(new Set());
   const resizeStartRef = useRef<{
     side: "left" | "right" | "bottom";
@@ -1120,6 +1121,10 @@ export function App() {
           return;
         }
 
+        if (event.kind === "available_commands_updated") {
+          pendingAvailableCommandsRef.current[event.sessionId] = event.commands;
+        }
+
         const threadId =
           event.kind === "permission_requested"
             ? liveToThreadRef.current[event.request.sessionId]
@@ -1293,6 +1298,13 @@ export function App() {
             }
 
             if (event.kind === "available_commands_updated") {
+              const cachedHarness = lastHarnessConfigRef.current[item.harnessId];
+              if (cachedHarness && event.commands.length > 0) {
+                lastHarnessConfigRef.current[item.harnessId] = {
+                  ...cachedHarness,
+                  availableCommands: event.commands,
+                };
+              }
               return {
                 ...item,
                 availableCommands: event.commands,
@@ -2637,11 +2649,19 @@ export function App() {
       );
       const nextOptions = applied.options;
       const nextModelId = applied.modelId ?? threadModelId;
+      const pendingCmds = pendingAvailableCommandsRef.current[created.sessionId];
+      const nextCommands =
+        pendingCmds && pendingCmds.length > 0
+          ? pendingCmds
+          : created.availableCommands;
       if (nextOptions.length > 0) {
         lastHarnessConfigRef.current[targetHarnessId] = {
           modelId: nextModelId,
           configOptions: nextOptions.map((o) => ({ ...o })),
-          availableCommands: created.availableCommands,
+          availableCommands:
+            nextCommands.length > 0
+              ? nextCommands
+              : (lastHarnessConfigRef.current[targetHarnessId]?.availableCommands ?? []),
         };
       }
       setHistory((prev) =>
@@ -2651,7 +2671,10 @@ export function App() {
                 ...s,
                 cwd: created.cwd,
                 configOptions: nextOptions,
-                availableCommands: created.availableCommands,
+                availableCommands:
+                  nextCommands.length > 0
+                    ? nextCommands
+                    : (s.availableCommands ?? []),
                 modelId: applied.modelId ?? s.modelId,
                 acpSessionIds: {
                   ...(s.acpSessionIds ?? {}),
@@ -3203,12 +3226,20 @@ export function App() {
       );
       let nextOptions = appliedOpenCode.options;
       let nextModelId = appliedOpenCode.modelId ?? "";
+      const pendingOpenCodeCmds = pendingAvailableCommandsRef.current[created.sessionId];
+      const nextOpenCodeCommands =
+        pendingOpenCodeCmds && pendingOpenCodeCmds.length > 0
+          ? pendingOpenCodeCmds
+          : created.availableCommands;
 
       if (nextOptions.length > 0) {
         lastHarnessConfigRef.current.opencode = {
           modelId: nextModelId,
           configOptions: nextOptions.map((o) => ({ ...o })),
-          availableCommands: created.availableCommands,
+          availableCommands:
+            nextOpenCodeCommands.length > 0
+              ? nextOpenCodeCommands
+              : (lastHarnessConfigRef.current.opencode?.availableCommands ?? []),
         };
       }
 
@@ -3226,7 +3257,10 @@ export function App() {
           return {
             ...item,
             configOptions: nextOptions.map((o) => ({ ...o })),
-            availableCommands: [...created.availableCommands],
+            availableCommands:
+              nextOpenCodeCommands.length > 0
+                ? [...nextOpenCodeCommands]
+                : (item.availableCommands ?? []),
             modelId:
               isTarget && nextModelId
                 ? nextModelId
@@ -3600,6 +3634,11 @@ export function App() {
           );
           const mergedOptions = applied.options;
           const nextModel = applied.modelId;
+          const pendingSendCmds = pendingAvailableCommandsRef.current[created.sessionId];
+          const nextSendCommands =
+            pendingSendCmds && pendingSendCmds.length > 0
+              ? pendingSendCmds
+              : created.availableCommands;
           rememberLastConfigOptions(
             harnessId,
             configOptionsToMap(mergedOptions),
@@ -3609,7 +3648,10 @@ export function App() {
             lastHarnessConfigRef.current[harnessId] = {
               modelId: nextModel ?? activeThread.modelId,
               configOptions: mergedOptions.map((o) => ({ ...o })),
-              availableCommands: created.availableCommands,
+              availableCommands:
+                nextSendCommands.length > 0
+                  ? nextSendCommands
+                  : (lastHarnessConfigRef.current[harnessId]?.availableCommands ?? []),
             };
           }
           setHistory((prev) =>
@@ -3619,7 +3661,10 @@ export function App() {
                     ...item,
                     cwd: created.cwd,
                     configOptions: mergedOptions,
-                    availableCommands: created.availableCommands,
+                    availableCommands:
+                      nextSendCommands.length > 0
+                        ? nextSendCommands
+                        : (item.availableCommands ?? []),
                     modelId: nextModel ?? item.modelId,
                     acpSessionIds: {
                       ...(item.acpSessionIds ?? {}),
