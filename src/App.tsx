@@ -463,6 +463,8 @@ export function App() {
   const [replyTarget, setReplyTarget] = useState<ReplyQuote | null>(null);
   const [autocompleteIndex, setAutocompleteIndex] = useState(0);
   const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
+  const autocompleteListRef = useRef<HTMLDivElement | null>(null);
+  const autocompleteScrollNeededRef = useRef(false);
   const [cwdCopied, setCwdCopied] = useState(false);
   const cwdCopyTimerRef = useRef<number | null>(null);
   const [contextMenu, setContextMenu] = useState<{
@@ -596,7 +598,27 @@ export function App() {
   useEffect(() => {
     setAutocompleteIndex(0);
     setAutocompleteDismissed(false);
+    if (autocompleteListRef.current) {
+      autocompleteListRef.current.scrollTop = 0;
+    }
   }, [composerText]);
+
+  useEffect(() => {
+    if (!activeAutocompleteKind || !autocompleteScrollNeededRef.current) return;
+    autocompleteScrollNeededRef.current = false;
+    const listEl = autocompleteListRef.current;
+    const activeEl = listEl?.querySelector<HTMLElement>(
+      ".autocomplete-item.is-active",
+    );
+    if (!listEl || !activeEl) return;
+    const listRect = listEl.getBoundingClientRect();
+    const itemRect = activeEl.getBoundingClientRect();
+    if (itemRect.top < listRect.top) {
+      listEl.scrollTop -= listRect.top - itemRect.top + 4;
+    } else if (itemRect.bottom > listRect.bottom) {
+      listEl.scrollTop += itemRect.bottom - listRect.bottom + 4;
+    }
+  }, [autocompleteIndex, activeAutocompleteKind]);
 
   useEffect(() => {
     return () => {
@@ -4182,6 +4204,7 @@ export function App() {
                 <div className="composer-wrap">
                   {activeAutocompleteKind === "slash" && (
                     <div
+                      ref={autocompleteListRef}
                       className="autocomplete-pop"
                       role="listbox"
                       aria-label={t.app.slashCommandsAriaLabel}
@@ -4209,6 +4232,7 @@ export function App() {
 
                   {activeAutocompleteKind === "path" && (
                     <div
+                      ref={autocompleteListRef}
                       className="autocomplete-pop"
                       role="listbox"
                       aria-label={t.app.pathSuggestionsAriaLabel}
@@ -4333,11 +4357,13 @@ export function App() {
                           if (listLen > 0) {
                             if (e.key === "ArrowDown") {
                               e.preventDefault();
+                              autocompleteScrollNeededRef.current = true;
                               setAutocompleteIndex((prev) => (prev + 1) % listLen);
                               return;
                             }
                             if (e.key === "ArrowUp") {
                               e.preventDefault();
+                              autocompleteScrollNeededRef.current = true;
                               setAutocompleteIndex((prev) => (prev - 1 + listLen) % listLen);
                               return;
                             }
