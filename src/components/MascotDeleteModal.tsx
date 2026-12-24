@@ -77,8 +77,7 @@ export function MascotDeleteModal({
           </div>
           <button
             type="button"
-            className="ctrl-btn icon-only"
-            style={{ width: 28, height: 28 }}
+            className="modal-close-btn"
             aria-label={t.mascotDelete.cancelAriaLabel}
             disabled={busy}
             onClick={onCancel}

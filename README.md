@@ -176,7 +176,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --release --features full
 - **`@path` references and `/` commands:** type `@` to search and attach files from the active `cwd`, or `/` to browse dynamic commands exposed by the harness (`available_commands_update`).
 - **Attachments and images:** use the `+` button, drag files onto the drawer, or paste images with `Ctrl+V`. Non-image files inside `cwd` are sent as `resource_link` (`file://...`) without the 512 KB limit.
 - **In-app context menu:** right-click a message to **Reply quoting**, **Copy selection**, **Copy message**, **Paste into prompt**, or **Select all in message**.
-- **Stop and history:** cancel an in-flight turn (`session/cancel`). Open **Chat history** from the top-right panel icon for full-text search (SQLite FTS5), inline-rename, or delete conversations. Chats are saved automatically in `roomie.db` (migrating any legacy `history.json`) and reattached to their original ACP session on restart.
+- **Stop and history:** cancel an in-flight turn (`session/cancel`). Toggle the unified **Workspace Sidebar** (`Ctrl+B`, or `Ctrl+K` to jump straight to search) for companion status, harness switching, clickable `cwd`, full-text search (SQLite FTS5), inline-rename, or delete conversations. Chats are saved automatically in `roomie.db` (migrating any legacy `history.json`) and reattached to their original ACP session on restart.
 - **Opt-in screen capture (`roomie-screen`):** the monitor toggle in the composer toolbar is off by default for each chat. When enabled, the agent can call `capture_screen` (temporarily hiding `roomie` during capture, with no image saved permanently).
 
 #### Remote Providers (OpenAI / Anthropic compatible)
@@ -221,14 +221,15 @@ roomie/
 │       └── en/                 # English screenshots used in the English README section
 ├── src/                        # React + TypeScript + Vite frontend
 │   ├── components/             # BitMascot, CollapsedHandle, ContextMenu,
-│   │                           # CustomSelect, HandoffModal, HistoryDrawer,
-│   │                           # MessageItem, RichMessageContent,
-│   │                           # SettingsPanel, SkillDeleteModal, TooltipOverlay
+│   │                           # CustomSelect, HandoffModal, MessageItem,
+│   │                           # RichMessageContent, SettingsPanel,
+│   │                           # SkillDeleteModal, TooltipOverlay, WorkspaceSidebar
 │   ├── lib/                    # i18n.tsx (en/it), ipc.ts (single Tauri wrapper),
 │   │                           # composerList.ts, mascotEmotion.ts, security.ts
+│   ├── styles/                 # Modular CSS (tokens, shell, chat, settings, overlays)
 │   ├── types/                  # TS types mirrored with Rust (drawer, acp, providers, context)
 │   ├── App.tsx                 # Drawer shell + real-time ACP v1 streaming
-│   └── styles.css              # Dark/light semantic tokens derived from Stitch
+│   └── styles.css              # Design system stylesheet entry point
 ├── src-tauri/                  # Rust / Tauri v2 backend
 │   ├── icons/                  # icon.png used by tauri::generate_context!()
 │   ├── src/
@@ -472,7 +473,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --release --features full
 - **Riferimenti `@path` e comandi `/`:** digita `@` per cercare e allegare file della `cwd` attiva, oppure `/` per aprire i comandi esposti dinamicamente dall'harness (`available_commands_update`).
 - **Allegati e immagini:** usa il pulsante `+`, trascina file nel drawer o incolla immagini con `Ctrl+V`. I file non-immagine presenti nella `cwd` vengono inviati come `resource_link` (`file://...`) senza limite di 512 KB.
 - **Menu contestuale in-app:** fai click destro su un messaggio per **Rispondi citando**, **Copia selezione**, **Copia messaggio**, **Incolla nel prompt** o **Seleziona tutto nel messaggio**.
-- **Stop e cronologia:** durante uno streaming puoi interrompere il turno (`session/cancel`). Apri la **Cronologia chat** dall'icona pannello in alto a destra per cercare full-text (SQLite FTS5), rinominare inline o eliminare conversazioni. Le chat vengono salvate automaticamente in `roomie.db` (migrando eventuale `history.json` legacy) e riagganciate alla sessione ACP originale al riavvio.
+- **Stop e cronologia:** durante uno streaming puoi interrompere il turno (`session/cancel`). Mostra o nascondi la **barra laterale unificata** (`Ctrl+B`, oppure `Ctrl+K` per andare direttamente alla ricerca) con stato mascotte, switcher harness, `cwd` cliccabile, ricerca full-text (SQLite FTS5), rinomina inline ed eliminazione conversazioni. Le chat vengono salvate automaticamente in `roomie.db` (migrando eventuale `history.json` legacy) e riagganciate alla sessione ACP originale al riavvio.
 - **Cattura schermo opt-in (`roomie-screen`):** nella barra del composer il toggle monitor è disattivato di default per ogni chat. Quando lo attivi, l'agente può chiamare `capture_screen` (con `roomie` nascosto temporaneamente durante lo scatto e nessuna immagine salvata in modo permanente).
 
 #### Provider Remoti (OpenAI / Anthropic compatibili)
@@ -517,14 +518,15 @@ roomie/
 │       └── en/                 # Screenshot inglesi usati nella sezione inglese del README
 ├── src/                        # Frontend React + TypeScript + Vite
 │   ├── components/             # BitMascot, CollapsedHandle, ContextMenu,
-│   │                           # CustomSelect, HandoffModal, HistoryDrawer,
-│   │                           # MessageItem, RichMessageContent,
-│   │                           # SettingsPanel, SkillDeleteModal, TooltipOverlay
+│   │                           # CustomSelect, HandoffModal, MessageItem,
+│   │                           # RichMessageContent, SettingsPanel,
+│   │                           # SkillDeleteModal, TooltipOverlay, WorkspaceSidebar
 │   ├── lib/                    # i18n.tsx (en/it), ipc.ts (unico wrapper Tauri),
 │   │                           # composerList.ts, mascotEmotion.ts, security.ts
+│   ├── styles/                 # CSS modulare (tokens, shell, chat, settings, overlays)
 │   ├── types/                  # Tipi TS specchiati con Rust (drawer, acp, providers, context)
 │   ├── App.tsx                 # Shell drawer + streaming ACP v1 in tempo reale
-│   └── styles.css              # Token semantici dark/light derivati da Stitch
+│   └── styles.css              # Entry point del design system CSS
 ├── src-tauri/                  # Backend Rust / Tauri v2
 │   ├── icons/                  # icon.png usata da tauri::generate_context!()
 │   ├── src/

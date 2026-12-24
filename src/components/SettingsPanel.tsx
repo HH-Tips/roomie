@@ -7,6 +7,8 @@ import {
 } from "react";
 import {
   AppWindow,
+  BookOpen,
+  Bot,
   Check,
   ChevronDown,
   ChevronUp,
@@ -22,6 +24,8 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  SlidersHorizontal,
+  Smile,
   Sparkles,
   Sun,
   Trash2,
@@ -381,13 +385,17 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
     { id: "system", label: t.settings.general.themeSystem, icon: Contrast },
   ];
 
-  const sections: Array<{ id: SettingsSection; label: string }> = [
-    { id: "general", label: t.settings.sections.general },
-    { id: "harnesses", label: t.settings.sections.harnesses },
-    { id: "providers", label: t.settings.sections.providers },
-    { id: "mcp", label: t.settings.sections.mcp },
-    { id: "skills", label: t.settings.sections.skills },
-    { id: "mascot", label: t.settings.sections.mascot },
+  const sections: Array<{
+    id: SettingsSection;
+    label: string;
+    icon: typeof SlidersHorizontal;
+  }> = [
+    { id: "general", label: t.settings.sections.general, icon: SlidersHorizontal },
+    { id: "harnesses", label: t.settings.sections.harnesses, icon: Bot },
+    { id: "providers", label: t.settings.sections.providers, icon: Sparkles },
+    { id: "mcp", label: t.settings.sections.mcp, icon: Plug },
+    { id: "skills", label: t.settings.sections.skills, icon: BookOpen },
+    { id: "mascot", label: t.settings.sections.mascot, icon: Smile },
   ];
 
   const [generalDraft, setGeneralDraft] = useState<GeneralDraft>(() =>
@@ -929,6 +937,27 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
     }
   };
 
+  const getSectionBadge = (id: SettingsSection): number | null => {
+    if (id === "harnesses") {
+      return harnesses.filter((h) => h.available).length;
+    }
+    if (id === "providers") {
+      return providers.length > 0 ? providers.length : null;
+    }
+    if (id === "mcp") {
+      const enabledCount = mcpServers.filter((m) => m.enabled).length;
+      return enabledCount > 0 ? enabledCount : null;
+    }
+    if (id === "skills") {
+      const enabledCount = skillsOverview.skills.filter((sk) => sk.enabled).length;
+      return enabledCount > 0 ? enabledCount : null;
+    }
+    if (id === "mascot") {
+      return mascotsOverview.mascots.length > 1 ? mascotsOverview.mascots.length : null;
+    }
+    return null;
+  };
+
   return (
     <div
       role="tabpanel"
@@ -936,31 +965,53 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       aria-labelledby="tab-settings"
       className="settings-panel"
     >
-      <div
-        className="settings-subnav"
+      <nav
+        className="settings-sidebar"
         role="tablist"
+        aria-orientation="vertical"
         aria-label={t.settings.subnavAriaLabel}
       >
-        {sections.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            role="tab"
-            aria-selected={section === s.id}
-            className={`settings-subnav-btn${section === s.id ? " is-active" : ""}`}
-            onClick={() => {
-              if (s.id === section) return;
-              requestLeaveGeneral(() => setSection(s.id));
-            }}
-          >
-            {s.label}
-          </button>
-        ))}
-      </div>
+        <div className="settings-sidebar-heading">{t.app.tabSettings}</div>
+        <div className="settings-sidebar-list">
+          {sections.map((s) => {
+            const Icon = s.icon;
+            const badge = getSectionBadge(s.id);
+            const showDirtyDot = s.id === "general" && hasGeneralChanges;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                role="tab"
+                aria-selected={section === s.id}
+                className={`settings-subnav-btn${section === s.id ? " is-active" : ""}`}
+                onClick={() => {
+                  if (s.id === section) return;
+                  requestLeaveGeneral(() => setSection(s.id));
+                }}
+              >
+                <span className="settings-subnav-left">
+                  <Icon size={15} className="settings-subnav-icon" aria-hidden="true" />
+                  <span className="settings-subnav-label">{s.label}</span>
+                </span>
+                {showDirtyDot ? (
+                  <span className="settings-dirty-dot" aria-hidden="true" />
+                ) : badge !== null ? (
+                  <span className="settings-subnav-badge">{badge}</span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
+      <div className="settings-content-col">
       <div className="settings-scroll">
         {section === "general" && (
           <div className="settings-stack">
+            <header className="settings-section-header">
+              <h2 className="settings-section-title">{t.settings.sections.general}</h2>
+              <p className="settings-intro">{t.settings.general.subtitle}</p>
+            </header>
             <SettingsGroup title={t.settings.general.appearanceGroup}>
               <SettingsRow title={t.settings.general.themeLabel}>
                 <div
@@ -1411,7 +1462,10 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
 
         {section === "harnesses" && (
           <div className="settings-stack">
-            <p className="settings-intro">{t.settings.harnesses.intro}</p>
+            <header className="settings-section-header">
+              <h2 className="settings-section-title">{t.settings.sections.harnesses}</h2>
+              <p className="settings-intro">{t.settings.harnesses.intro}</p>
+            </header>
 
             {(() => {
               const disabledList = settings.disabledHarnesses ?? [];
@@ -1431,6 +1485,18 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
                 nextActive.splice(targetIdx, 0, moved);
                 onUpdate({ harnessOrder: [...nextActive, ...disabledIds] });
               };
+
+              if (displayHarnesses.length === 0) {
+                return (
+                  <div className="settings-list">
+                    <div className="settings-row">
+                      <div className="setting-desc">
+                        {t.settings.harnesses.empty}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
 
               return displayHarnesses.map((h) => {
                 const isEnabled = !disabledSet.has(h.id);
@@ -1559,7 +1625,10 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
 
         {section === "providers" && (
           <div className="settings-stack">
-            <p className="settings-intro">{t.settings.providers.intro}</p>
+            <header className="settings-section-header">
+              <h2 className="settings-section-title">{t.settings.sections.providers}</h2>
+              <p className="settings-intro">{t.settings.providers.intro}</p>
+            </header>
 
             <SettingsGroup title={t.settings.providers.groupTitle}>
               {providers.length === 0 ? (
@@ -1865,10 +1934,13 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
 
         {section === "mcp" && (
           <div className="settings-stack">
-            <p className="settings-intro">
-              {t.settings.mcp.introPrefix} <code>config.toml</code>
-              {t.settings.mcp.introSuffix}
-            </p>
+            <header className="settings-section-header">
+              <h2 className="settings-section-title">{t.settings.sections.mcp}</h2>
+              <p className="settings-intro">
+                {t.settings.mcp.introPrefix} <code>config.toml</code>
+                {t.settings.mcp.introSuffix}
+              </p>
+            </header>
 
             <SettingsGroup title={t.settings.mcp.roomieGroupTitle}>
               <div className="settings-row">
@@ -2089,12 +2161,15 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
 
         {section === "skills" && (
           <div className="settings-stack">
-            <p className="settings-intro">
-              {t.settings.skills.introPrefix}
-              <code>SKILL.md</code>
-              {t.settings.skills.introMiddle} <code>roomie-skills</code>{" "}
-              {t.settings.skills.introSuffix}
-            </p>
+            <header className="settings-section-header">
+              <h2 className="settings-section-title">{t.settings.sections.skills}</h2>
+              <p className="settings-intro">
+                {t.settings.skills.introPrefix}
+                <code>SKILL.md</code>
+                {t.settings.skills.introMiddle} <code>roomie-skills</code>{" "}
+                {t.settings.skills.introSuffix}
+              </p>
+            </header>
 
             <SettingsGroup title={t.settings.skills.availableGroupTitle}>
               <div className="settings-row">
@@ -2293,10 +2368,17 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
 
           return (
             <div className="settings-stack">
+              <header className="settings-section-header">
+                <h2 className="settings-section-title">{t.settings.sections.mascot}</h2>
+                <p className="settings-intro">{t.settings.mascot.groupDesc}</p>
+              </header>
               <SettingsGroup title={t.settings.mascot.groupTitle}>
                 <div className="settings-row">
                   <div className="settings-row-label">
-                    <div className="setting-desc">{t.settings.mascot.groupDesc}</div>
+                    <div className="setting-title">
+                      {t.settings.mascot.groupTitle}{" "}
+                      <span className="cap-badge">{mascotsOverview.mascots.length}</span>
+                    </div>
                   </div>
                   <div className="provider-actions">
                     <button
@@ -2358,6 +2440,7 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
                   </div>
                 )}
 
+                {mascotsOverview.mascots.length > 0 && (
                 <div className="mascot-grid-wrap">
                   <div className="mascot-grid">
                     {mascotsOverview.mascots.map((m) => {
@@ -2451,6 +2534,7 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
                     })}
                   </div>
                 </div>
+                )}
 
                 {mascotsOverview.mascotsDir && (
                   <div className="settings-row">
@@ -2513,6 +2597,7 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
           </div>
         </div>
       )}
+      </div>
 
       {pendingLeaveAction && (
         <UnsavedSettingsModal

@@ -14,18 +14,22 @@ import {
 import {
   ArrowDown,
   ArrowRight,
-  Check,
+  ArrowUpRight,
+  Bug,
   ChevronUp,
   ClipboardPaste,
+  Compass,
   Copy,
   ExternalLink,
   FolderOpen,
+  GitCompare,
+  ListChecks,
   Loader2,
   MessageSquare,
   Mic,
   Monitor,
   MonitorOff,
-  PanelRight,
+  PanelLeft,
   Paperclip,
   Pin,
   Plug,
@@ -37,13 +41,11 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
-  SquarePen,
   TextSelect,
   X,
 } from "lucide-react";
 import {
   BitMascot,
-  BitToolboxBadge,
   resolveBitMascotState,
   type BitMascotEmotion,
 } from "@/components/BitMascot";
@@ -56,7 +58,7 @@ import { MascotDeleteModal } from "@/components/MascotDeleteModal";
 import { McpDeleteModal } from "@/components/McpDeleteModal";
 import { McpSaveModal } from "@/components/McpSaveModal";
 import { SkillDeleteModal } from "@/components/SkillDeleteModal";
-import { HistoryDrawer } from "@/components/HistoryDrawer";
+import { WorkspaceSidebar } from "@/components/WorkspaceSidebar";
 import { MessageItem } from "@/components/MessageItem";
 import {
   SettingsPanel,
@@ -438,7 +440,15 @@ export function App() {
   const [pttState, setPttState] = useState<"idle" | "recording" | "transcribing">("idle");
   const [activeTab, setActiveTab] = useState<DrawerTab>("chat");
   const settingsPanelRef = useRef<SettingsPanelHandle>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1024,
+  );
+  const isCompactViewport = viewportWidth < 860;
+  const userCollapsedSidebarRef = useRef(false);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 860 : true,
+  );
+  const [searchFocusTick, setSearchFocusTick] = useState(0);
   const [historyQuery, setHistoryQuery] = useState("");
   const [historySearchHits, setHistorySearchHits] = useState<
     Record<string, HistorySearchHit> | undefined
@@ -1866,8 +1876,27 @@ export function App() {
   }, [visibleMessages.length, highlightMessageElement]);
 
   useEffect(() => {
+    let prevCompact = window.innerWidth < 860;
+    const onResize = () => {
+      const nextWidth = window.innerWidth;
+      setViewportWidth(nextWidth);
+      const nextCompact = nextWidth < 860;
+      if (nextCompact !== prevCompact) {
+        prevCompact = nextCompact;
+        if (nextCompact) {
+          setSidebarOpen(false);
+        } else if (!userCollapsedSidebarRef.current) {
+          setSidebarOpen(true);
+        }
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
     const trimmed = historyQuery.trim();
-    if (!historyOpen || !tauriConnected || trimmed.length < 2) {
+    if (!sidebarOpen || !tauriConnected || trimmed.length < 2) {
       setHistorySearchHits(undefined);
       return;
     }
@@ -1895,7 +1924,7 @@ export function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [historyOpen, historyQuery, tauriConnected]);
+  }, [sidebarOpen, historyQuery, tauriConnected]);
 
   const isFeedNearBottom = (el: HTMLDivElement): boolean =>
     el.scrollHeight - el.scrollTop - el.clientHeight <= SCROLL_BOTTOM_THRESHOLD_PX;
@@ -2029,14 +2058,41 @@ export function App() {
         const lower = e.key.toLowerCase();
         if (lower === "k") {
           e.preventDefault();
-          const toggleHistory = () => {
+          const openSearch = () => {
             setActiveTab("chat");
-            setHistoryOpen((prev) => !prev);
+            if (isCompactViewport && sidebarOpen && document.activeElement?.classList.contains("sidebar-search")) {
+              setSidebarOpen(false);
+              return;
+            }
+            if (!sidebarOpen) {
+              userCollapsedSidebarRef.current = false;
+              setSidebarOpen(true);
+            }
+            setSearchFocusTick((n) => n + 1);
           };
           if (activeTab === "settings" && settingsPanelRef.current) {
-            settingsPanelRef.current.requestLeave(toggleHistory);
+            settingsPanelRef.current.requestLeave(openSearch);
           } else {
-            toggleHistory();
+            openSearch();
+          }
+          return;
+        }
+        if (lower === "b") {
+          e.preventDefault();
+          const toggleSidebar = () => {
+            setActiveTab("chat");
+            setSidebarOpen((prev) => {
+              const next = !prev;
+              if (!isCompactViewport) {
+                userCollapsedSidebarRef.current = !next;
+              }
+              return next;
+            });
+          };
+          if (activeTab === "settings" && settingsPanelRef.current) {
+            settingsPanelRef.current.requestLeave(toggleSidebar);
+          } else {
+            toggleSidebar();
           }
           return;
         }
@@ -2058,7 +2114,9 @@ export function App() {
               setActiveTab("chat");
             }
           } else {
-            setHistoryOpen(false);
+            if (isCompactViewport) {
+              setSidebarOpen(false);
+            }
             setActiveTab("settings");
           }
           return;
@@ -2072,8 +2130,8 @@ export function App() {
         setHandoffState(null);
         return;
       }
-      if (historyOpen) {
-        setHistoryOpen(false);
+      if (isCompactViewport && sidebarOpen) {
+        setSidebarOpen(false);
         return;
       }
       if (pttState === "recording") {
@@ -2097,7 +2155,8 @@ export function App() {
     activeTab,
     contextMenu,
     handoffState,
-    historyOpen,
+    sidebarOpen,
+    isCompactViewport,
     pttState,
     replyTarget,
   ]);
@@ -2151,7 +2210,7 @@ export function App() {
   const handleCollapse = async () => {
     if (drawerState.isNormalWindow) return;
     clearTimers();
-    setHistoryOpen(false);
+    if (isCompactViewport) setSidebarOpen(false);
     if (!tauriConnected) {
       setDrawerState((prev) => ({ ...prev, isOpen: false }));
       return;
@@ -2372,7 +2431,7 @@ export function App() {
       !drawerState.isOpen ||
       drawerState.isPinned ||
       !settings.autoHide ||
-      historyOpen ||
+      (isCompactViewport && sidebarOpen) ||
       pttState !== "idle" ||
       isResizing ||
       isDragging ||
@@ -2546,7 +2605,7 @@ export function App() {
       return [fresh, ...pruned];
     });
     setActiveHistoryId(fresh.id);
-    setHistoryOpen(false);
+    if (isCompactViewport) setSidebarOpen(false);
     setActiveTab("chat");
     window.setTimeout(() => inputRef.current?.focus(), 40);
   };
@@ -3921,6 +3980,37 @@ export function App() {
         >
           <header className="drawer-header">
             <div className="header-left">
+              {activeTab === "chat" && (
+                <button
+                  type="button"
+                  className={`ctrl-btn icon-only topbar-sidebar-btn${sidebarOpen ? " is-active" : ""}${
+                    !sidebarOpen && unreadChatsCount > 0 ? " has-badge" : ""
+                  }`}
+                  aria-label={
+                    !sidebarOpen && unreadChatsCount > 0
+                      ? `${t.app.toggleSidebarAriaLabel} (${formatMessage(t.app.unreadChatsAriaLabel, { count: unreadChatsCount })})`
+                      : t.app.toggleSidebarAriaLabel
+                  }
+                  aria-expanded={sidebarOpen}
+                  aria-controls="workspace-sidebar"
+                  title={t.app.toggleSidebarTitle}
+                  onClick={() => {
+                    setSidebarOpen((prev) => {
+                      const next = !prev;
+                      if (!isCompactViewport) {
+                        userCollapsedSidebarRef.current = !next;
+                      }
+                      return next;
+                    });
+                  }}
+                >
+                  <PanelLeft size={15} aria-hidden="true" />
+                  {!sidebarOpen && unreadChatsCount > 0 && (
+                    <span className="ctrl-btn-badge" aria-hidden="true" />
+                  )}
+                </button>
+              )}
+
               <div className="brand">
                 <span className="brand-icon" aria-hidden="true">
                   <BitMascot
@@ -3954,7 +4044,7 @@ export function App() {
                     }
                   }}
                 >
-                  <MessageSquare size={15} aria-hidden="true" />
+                  <MessageSquare size={14} aria-hidden="true" />
                   <span>{t.app.tabChat}</span>
                 </button>
                 <button
@@ -3966,13 +4056,45 @@ export function App() {
                   className="tab-btn"
                   onClick={() => setActiveTab("settings")}
                 >
-                  <SlidersHorizontal size={15} aria-hidden="true" />
+                  <SlidersHorizontal size={14} aria-hidden="true" />
                   <span>{t.app.tabSettings}</span>
                 </button>
               </div>
             </div>
 
+            {activeTab === "chat" && (
+              <div className="header-center">
+                <span
+                  className={`status-dot ${
+                    activeThread.isRunning ? "blue pulsing" : bitStatusDotClass
+                  }`}
+                  aria-hidden="true"
+                />
+                <h1 className="topbar-thread-title" title={activeThread.title}>
+                  {activeThread.title}
+                </h1>
+                {!sidebarOpen && (
+                  <span className="topbar-harness-pill">
+                    {activeHarness?.displayName ?? activeThread.harnessId}
+                  </span>
+                )}
+              </div>
+            )}
+
             <div className="header-right">
+              {activeTab === "chat" && (
+                <button
+                  type="button"
+                  className="ctrl-btn topbar-handoff-btn"
+                  disabled={!tauriConnected}
+                  onClick={() => void handleOpenHandoff()}
+                  title={t.app.openInTitle}
+                >
+                  <ExternalLink size={13} aria-hidden="true" />
+                  <span className="topbar-handoff-label">{t.app.openIn}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 className={`perm-badge ${drawerState.permissionProfile}`}
@@ -3987,13 +4109,13 @@ export function App() {
                 <>
                   <button
                     type="button"
-                    className="ctrl-btn"
+                    className={`ctrl-btn topbar-pin-btn${drawerState.isPinned ? " is-pinned" : ""}`}
                     aria-pressed={drawerState.isPinned}
                     onClick={() => void handleTogglePin()}
                     title={t.app.pinTitle}
                   >
-                    <Pin size={14} className="pin-icon" aria-hidden="true" />
-                    <span>
+                    <Pin size={13} className="pin-icon" aria-hidden="true" />
+                    <span className="topbar-pin-label">
                       {drawerState.isPinned ? t.app.pinnedLabel : t.app.autoCollapseLabel}
                     </span>
                   </button>
@@ -4005,7 +4127,7 @@ export function App() {
                     title={t.app.collapseAriaLabel}
                     onClick={() => void handleCollapse()}
                   >
-                    <ChevronUp size={17} aria-hidden="true" />
+                    <ChevronUp size={16} aria-hidden="true" />
                   </button>
                 </>
               )}
@@ -4019,192 +4141,76 @@ export function App() {
               aria-labelledby="tab-chat"
               className="chat-panel"
             >
-              <aside className="assistant-pane">
-                <div className="assistant-top">
-                  <div className="pane-meta">
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                      <span
-                        className={`status-dot ${
-                          activeHarness?.state === "connected"
-                            ? "green"
-                            : activeHarness?.state === "auth_required"
-                              ? "amber"
-                              : activeHarness?.available
-                                ? "blue"
-                                : ""
-                        }`}
-                        style={
-                          activeHarness && !activeHarness.available && activeHarness.state === "stopped"
-                            ? { background: "var(--border-strong)" }
-                            : undefined
-                        }
-                        aria-hidden="true"
-                      />
-                      <span>{activeHarness?.displayName ?? activeThread.harnessId}</span>
-                    </span>
-                    <span className="mono-muted">ACP v1</span>
-                  </div>
-
-                  <div className="avatar-frame">
-                    <div className="avatar-emblem">
-                      <BitMascot
-                        state={bitMascotState}
-                        harnessId={activeThread.harnessId}
-                        mascot={activeMascotDef}
-                        emotion={activeMascotEmotion}
-                        interactive={drawerState.isOpen}
-                      />
-                    </div>
-                    {bitMascotState === "tool_call" && <BitToolboxBadge />}
-                    <div className="avatar-status-strip">
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                        <span
-                          className={`status-dot ${bitStatusDotClass}`}
-                          aria-hidden="true"
-                        />
-                        <span>{bitStatusLabel}</span>
-                      </span>
-                      <span className="mono-muted">{activeThread.harnessId}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="quick-actions">
-                  <span className="quick-actions-label">{t.app.harnessLabel}</span>
-                  <div className="harness-switcher">
-                    {orderedHarnesses
-                      .filter(
-                        (h) => !(settings.disabledHarnesses ?? []).includes(h.id),
-                      )
-                      .map((h) => {
-                      const selected = h.id === activeThread.harnessId;
-                      return (
-                        <button
-                          key={h.id}
-                          type="button"
-                          className={`harness-chip${selected ? " is-selected" : ""}`}
-                          title={
-                            h.available
-                              ? h.resolvedBinary ?? h.displayName
-                              : formatMessage(t.app.binaryNotFoundInPath, {
-                                  command: h.command,
-                                })
+              <WorkspaceSidebar
+                isOpen={sidebarOpen}
+                isCompact={isCompactViewport}
+                drawerIsOpen={drawerState.isOpen}
+                activeHarness={activeHarness}
+                activeHarnessId={activeThread.harnessId}
+                enabledHarnesses={orderedHarnesses.filter(
+                  (h) => !(settings.disabledHarnesses ?? []).includes(h.id),
+                )}
+                bitMascotState={bitMascotState}
+                activeMascotDef={activeMascotDef}
+                activeMascotEmotion={activeMascotEmotion}
+                bitStatusDotClass={bitStatusDotClass}
+                bitStatusLabel={bitStatusLabel}
+                cwd={activeThread.cwd || settings.defaultCwd || ""}
+                cwdCopied={cwdCopied}
+                onCopyCwd={() => {
+                  const targetCwd = activeThread.cwd || settings.defaultCwd;
+                  if (!targetCwd || !navigator.clipboard?.writeText) return;
+                  void navigator.clipboard
+                    .writeText(targetCwd)
+                    .then(() => {
+                      setCwdCopied(true);
+                      flashNotice(t.app.cwdCopiedNotice);
+                      if (cwdCopyTimerRef.current !== null) {
+                        window.clearTimeout(cwdCopyTimerRef.current);
+                      }
+                      cwdCopyTimerRef.current = window.setTimeout(() => {
+                        setCwdCopied(false);
+                        cwdCopyTimerRef.current = null;
+                      }, 1600);
+                    })
+                    .catch(() => undefined);
+                }}
+                onSelectHarness={(harnessId) => handleSelectHarness(harnessId)}
+                onNewChat={() => handleNewChat()}
+                items={history}
+                activeId={activeThread.id}
+                query={historyQuery}
+                searchHits={historySearchHits}
+                searchFocusTick={searchFocusTick}
+                onQueryChange={setHistoryQuery}
+                onSelect={(id) => {
+                  setActiveHistoryId(id);
+                  setHistory((prev) =>
+                    prev
+                      .filter((s) => {
+                        if (s.id !== id && s.messages.length === 0 && !s.isRunning) {
+                          const liveId = acpSessionIdsRef.current[s.id];
+                          if (liveId && tauriConnected) {
+                            void ipc.closeSession(liveId).catch(() => undefined);
+                            delete liveToThreadRef.current[liveId];
                           }
-                          onClick={() => handleSelectHarness(h.id)}
-                        >
-                          <span
-                            className={`status-dot ${
-                              h.state === "connected"
-                                ? "green"
-                                : h.available
-                                  ? "blue"
-                                  : ""
-                            }`}
-                            style={
-                              !h.available && h.state !== "connected"
-                                ? { background: "var(--border-strong)" }
-                                : undefined
-                            }
-                            aria-hidden="true"
-                          />
-                          <span>{h.displayName}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {(activeThread.cwd || settings.defaultCwd) && (
-                    <button
-                      type="button"
-                      className={`cwd-pill${cwdCopied ? " is-copied" : ""}`}
-                      title={t.app.copyCwdTitle}
-                      onClick={() => {
-                        const targetCwd = activeThread.cwd || settings.defaultCwd;
-                        if (!targetCwd || !navigator.clipboard?.writeText) return;
-                        void navigator.clipboard
-                          .writeText(targetCwd)
-                          .then(() => {
-                            setCwdCopied(true);
-                            flashNotice(t.app.cwdCopiedNotice);
-                            if (cwdCopyTimerRef.current !== null) {
-                              window.clearTimeout(cwdCopyTimerRef.current);
-                            }
-                            cwdCopyTimerRef.current = window.setTimeout(() => {
-                              setCwdCopied(false);
-                              cwdCopyTimerRef.current = null;
-                            }, 1600);
-                          })
-                          .catch(() => undefined);
-                      }}
-                    >
-                      <FolderOpen size={12} className="cwd-pill-icon" aria-hidden="true" />
-                      <span className="cwd-pill-path">
-                        {activeThread.cwd || settings.defaultCwd}
-                      </span>
-                      <span className="cwd-pill-copy" aria-hidden="true">
-                        {cwdCopied ? <Check size={11} /> : <Copy size={11} />}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              </aside>
+                          delete acpSessionIdsRef.current[s.id];
+                          return false;
+                        }
+                        return true;
+                      })
+                      .map((s) => (s.id === id ? { ...s, unread: false } : s)),
+                  );
+                  if (isCompactViewport) {
+                    setSidebarOpen(false);
+                  }
+                }}
+                onRename={handleRenameSession}
+                onDelete={handleCloseSession}
+                onClose={() => setSidebarOpen(false)}
+              />
 
               <div className="chat-main">
-                <div className="chat-subheader">
-                  <div className="chat-title-group">
-                    <span
-                      className={`status-dot ${
-                        activeThread.isRunning ? "blue pulsing" : "green"
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <h1 className="chat-title">{activeThread.title}</h1>
-                  </div>
-
-                  <div className="chat-subheader-actions">
-                    <button
-                      type="button"
-                      className="btn-with-icon"
-                      disabled={!tauriConnected}
-                      onClick={() => void handleOpenHandoff()}
-                      title={t.app.openInTitle}
-                    >
-                      <ExternalLink size={14} aria-hidden="true" />
-                      <span>{t.app.openIn}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-with-icon"
-                      onClick={() => handleNewChat()}
-                    >
-                      <SquarePen
-                        size={14}
-                        aria-hidden="true"
-                        style={{ color: "var(--dot-blue)" }}
-                      />
-                      <span>{t.app.newChat}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`ctrl-btn icon-only${unreadChatsCount > 0 ? " has-badge" : ""}`}
-                      style={{ width: 32, height: 32 }}
-                      aria-label={
-                        unreadChatsCount > 0
-                          ? `${t.app.openHistoryAriaLabel} (${formatMessage(t.app.unreadChatsAriaLabel, { count: unreadChatsCount })})`
-                          : t.app.openHistoryAriaLabel
-                      }
-                      aria-expanded={historyOpen}
-                      aria-controls="history-overlay-drawer"
-                      onClick={() => setHistoryOpen((prev) => !prev)}
-                      title={t.app.historyTitle}
-                    >
-                      <PanelRight size={16} aria-hidden="true" />
-                      {unreadChatsCount > 0 && (
-                        <span className="ctrl-btn-badge" aria-hidden="true" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
                 <div className="messages-feed-wrap">
                   <div
                     ref={feedRef}
@@ -4213,13 +4219,13 @@ export function App() {
                   >
                     {activeThread.messages.length === 0 ? (
                       <div className="chat-empty-state">
-                        <div className="chat-empty-icon" aria-hidden="true">
+                        <div className="chat-empty-icon">
                           <BitMascot
                             state={bitMascotState}
                             harnessId={activeThread.harnessId}
                             mascot={activeMascotDef}
                             emotion={activeMascotEmotion}
-                            compact
+                            interactive={drawerState.isOpen}
                           />
                         </div>
                         <h2 className="chat-empty-title">
@@ -4245,29 +4251,52 @@ export function App() {
                             </>
                           )}
                         </p>
-                        <div className="empty-starter-chips">
-                          {t.app.starterPrompts.map((item) => (
-                            <button
-                              key={item.label}
-                              type="button"
-                              className="empty-starter-chip"
-                              onClick={() => {
-                                setComposerText(item.prompt);
-                                window.setTimeout(() => {
-                                  const el = inputRef.current;
-                                  if (!el) return;
-                                  el.focus();
-                                  el.setSelectionRange(item.prompt.length, item.prompt.length);
-                                }, 10);
-                              }}
-                            >
-                              {item.label}
-                            </button>
-                          ))}
+                        <div className="empty-starter-grid">
+                          {t.app.starterPrompts.map((item, idx) => {
+                            const StarterIcon =
+                              idx === 0
+                                ? Compass
+                                : idx === 1
+                                  ? Bug
+                                  : idx === 2
+                                    ? ListChecks
+                                    : GitCompare;
+                            return (
+                              <button
+                                key={item.label}
+                                type="button"
+                                className="empty-starter-card"
+                                onClick={() => {
+                                  setComposerText(item.prompt);
+                                  window.setTimeout(() => {
+                                    const el = inputRef.current;
+                                    if (!el) return;
+                                    el.focus();
+                                    el.setSelectionRange(item.prompt.length, item.prompt.length);
+                                  }, 10);
+                                }}
+                              >
+                                <span className="empty-starter-card-icon" aria-hidden="true">
+                                  <StarterIcon size={15} />
+                                </span>
+                                <span className="empty-starter-card-text">
+                                  <span className="empty-starter-card-label">{item.label}</span>
+                                </span>
+                                <ArrowUpRight
+                                  size={13}
+                                  className="empty-starter-card-arrow"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            );
+                          })}
                         </div>
                         <div className="empty-shortcuts-hint" aria-hidden="true">
                           <span>
                             <kbd className="kbd-hint">Ctrl+K</kbd> {t.app.shortcutsHint.history}
+                          </span>
+                          <span>
+                            <kbd className="kbd-hint">Ctrl+B</kbd> {t.app.shortcutsHint.sidebar}
                           </span>
                           <span>
                             <kbd className="kbd-hint">Ctrl+N</kbd> {t.app.shortcutsHint.newChat}
@@ -4343,6 +4372,7 @@ export function App() {
                 </div>
 
                 <div className="composer-wrap">
+                  <div className="composer-dock">
                   {activeAutocompleteKind === "slash" && (
                     <div
                       ref={autocompleteListRef}
@@ -4350,6 +4380,9 @@ export function App() {
                       role="listbox"
                       aria-label={t.app.slashCommandsAriaLabel}
                     >
+                      <div className="autocomplete-pop-header">
+                        {t.app.autocompleteCommandsLabel}
+                      </div>
                       {slashMatches.map((cmd, idx) => (
                         <button
                           key={cmd.name}
@@ -4378,6 +4411,9 @@ export function App() {
                       role="listbox"
                       aria-label={t.app.pathSuggestionsAriaLabel}
                     >
+                      <div className="autocomplete-pop-header">
+                        {t.app.autocompleteFilesLabel}
+                      </div>
                       {pathSuggestions.map((m, idx) => (
                         <button
                           key={m.absolutePath}
@@ -4703,6 +4739,8 @@ export function App() {
                           </>
                         )}
 
+                        <span className="composer-toolbar-divider" aria-hidden="true" />
+
                         {(activeThread.configOptions ?? []).length > 0 ? (
                           <div className="composer-selectors">
                             {(activeThread.configOptions ?? []).map((opt) => {
@@ -4780,39 +4818,8 @@ export function App() {
                       </div>
                     </div>
                   </form>
+                  </div>
                 </div>
-
-                <HistoryDrawer
-                  isOpen={historyOpen}
-                  items={history}
-                  activeId={activeThread.id}
-                  query={historyQuery}
-                  searchHits={historySearchHits}
-                  onQueryChange={setHistoryQuery}
-                  onSelect={(id) => {
-                    setActiveHistoryId(id);
-                    setHistory((prev) =>
-                      prev
-                        .filter((s) => {
-                          if (s.id !== id && s.messages.length === 0 && !s.isRunning) {
-                            const liveId = acpSessionIdsRef.current[s.id];
-                            if (liveId && tauriConnected) {
-                              void ipc.closeSession(liveId).catch(() => undefined);
-                              delete liveToThreadRef.current[liveId];
-                            }
-                            delete acpSessionIdsRef.current[s.id];
-                            return false;
-                          }
-                          return true;
-                        })
-                        .map((s) => (s.id === id ? { ...s, unread: false } : s)),
-                    );
-                    setHistoryOpen(false);
-                  }}
-                  onRename={handleRenameSession}
-                  onDelete={handleCloseSession}
-                  onClose={() => setHistoryOpen(false)}
-                />
               </div>
             </div>
           ) : (

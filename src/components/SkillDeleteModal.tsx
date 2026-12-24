@@ -68,8 +68,7 @@ export function SkillDeleteModal({
           </div>
           <button
             type="button"
-            className="ctrl-btn icon-only"
-            style={{ width: 28, height: 28 }}
+            className="modal-close-btn"
             aria-label={t.skillDelete.cancelAriaLabel}
             disabled={busy}
             onClick={onCancel}

@@ -55,11 +55,14 @@ export interface Translations {
     newChat: string;
     openHistoryAriaLabel: string;
     historyTitle: string;
+    toggleSidebarAriaLabel: string;
+    toggleSidebarTitle: string;
     unreadChatsAriaLabel: string;
     copyCwdTitle: string;
     cwdCopiedNotice: string;
     starterPrompts: Array<{ label: string; prompt: string }>;
     shortcutsHint: {
+      sidebar: string;
       history: string;
       newChat: string;
       settings: string;
@@ -76,6 +79,8 @@ export interface Translations {
     showOlderMessages: string;
     slashCommandsAriaLabel: string;
     pathSuggestionsAriaLabel: string;
+    autocompleteCommandsLabel: string;
+    autocompleteFilesLabel: string;
     attachmentsAriaLabel: string;
     fileRefTitle: string;
     removeAttachmentAriaLabel: string;
@@ -321,6 +326,7 @@ export interface Translations {
       };
     };
     general: {
+      subtitle: string;
       appearanceGroup: string;
       themeLabel: string;
       themeAriaLabel: string;
@@ -391,6 +397,7 @@ export interface Translations {
     };
     harnesses: {
       intro: string;
+      empty: string;
       disabled: string;
       notInstalled: string;
       states: Record<AdapterConnectionState, string>;
@@ -556,6 +563,8 @@ const en: Translations = {
     newChat: "New",
     openHistoryAriaLabel: "Open chat history",
     historyTitle: "Chat history",
+    toggleSidebarAriaLabel: "Toggle sidebar",
+    toggleSidebarTitle: "Toggle sidebar (Ctrl+B)",
     unreadChatsAriaLabel: "{count} unread conversation(s)",
     copyCwdTitle: "Click to copy working directory",
     cwdCopiedNotice: "Working directory copied.",
@@ -578,7 +587,8 @@ const en: Translations = {
       },
     ],
     shortcutsHint: {
-      history: "History",
+      sidebar: "Sidebar",
+      history: "Search",
       newChat: "New chat",
       settings: "Settings",
       commands: "Commands",
@@ -594,6 +604,8 @@ const en: Translations = {
     showOlderMessages: "Show {count} older messages ({total} hidden)",
     slashCommandsAriaLabel: "Slash commands",
     pathSuggestionsAriaLabel: "@path suggestions",
+    autocompleteCommandsLabel: "Commands",
+    autocompleteFilesLabel: "Files",
     attachmentsAriaLabel: "Attachments",
     fileRefTitle: "Reference in cwd: {path}",
     removeAttachmentAriaLabel: "Remove {name}",
@@ -692,7 +704,7 @@ const en: Translations = {
   history: {
     title: "Chat history",
     closeAriaLabel: "Close history",
-    searchPlaceholder: "Search conversations or harnesses...",
+    searchPlaceholder: "Search chats...",
     searchAriaLabel: "Search history",
     groupToday: "Today",
     groupYesterday: "Yesterday",
@@ -865,6 +877,7 @@ const en: Translations = {
       },
     },
     general: {
+      subtitle: "Customize appearance, drawer behavior, sessions, shortcuts, and dictation.",
       appearanceGroup: "Appearance",
       themeLabel: "Theme",
       themeAriaLabel: "Interface theme",
@@ -935,6 +948,7 @@ const en: Translations = {
     },
     harnesses: {
       intro: "ACP v1 harnesses in priority order. Available actions depend on the capabilities advertised by each agent.",
+      empty: "No ACP harnesses loaded yet. Start the desktop app via Tauri to detect installed harnesses.",
       disabled: "Disabled",
       notInstalled: "Not installed",
       states: {
@@ -1112,6 +1126,8 @@ const it: Translations = {
     newChat: "Nuova",
     openHistoryAriaLabel: "Apri cronologia chat",
     historyTitle: "Cronologia chat",
+    toggleSidebarAriaLabel: "Mostra/nascondi barra laterale",
+    toggleSidebarTitle: "Mostra/nascondi barra laterale (Ctrl+B)",
     unreadChatsAriaLabel: "{count} conversazioni non lette",
     copyCwdTitle: "Clicca per copiare la cartella di lavoro",
     cwdCopiedNotice: "Cartella di lavoro copiata.",
@@ -1134,7 +1150,8 @@ const it: Translations = {
       },
     ],
     shortcutsHint: {
-      history: "Cronologia",
+      sidebar: "Barra laterale",
+      history: "Cerca",
       newChat: "Nuova chat",
       settings: "Impostazioni",
       commands: "Comandi",
@@ -1150,6 +1167,8 @@ const it: Translations = {
     showOlderMessages: "Mostra {count} messaggi precedenti ({total} nascosti)",
     slashCommandsAriaLabel: "Comandi slash",
     pathSuggestionsAriaLabel: "Suggerimenti @path",
+    autocompleteCommandsLabel: "Comandi",
+    autocompleteFilesLabel: "File",
     attachmentsAriaLabel: "Allegati",
     fileRefTitle: "Riferimento in cwd: {path}",
     removeAttachmentAriaLabel: "Rimuovi {name}",
@@ -1248,7 +1267,7 @@ const it: Translations = {
   history: {
     title: "Cronologia chat",
     closeAriaLabel: "Chiudi cronologia",
-    searchPlaceholder: "Cerca conversazioni o harness...",
+    searchPlaceholder: "Cerca chat...",
     searchAriaLabel: "Cerca nella cronologia",
     groupToday: "Oggi",
     groupYesterday: "Ieri",
@@ -1421,6 +1440,7 @@ const it: Translations = {
       },
     },
     general: {
+      subtitle: "Personalizza aspetto, comportamento del drawer, sessioni, scorciatoie e dettatura.",
       appearanceGroup: "Aspetto",
       themeLabel: "Tema",
       themeAriaLabel: "Tema dell'interfaccia",
@@ -1491,6 +1511,7 @@ const it: Translations = {
     },
     harnesses: {
       intro: "Harness ACP v1 in ordine di priorità. Le azioni disponibili dipendono dalle capability annunciate da ciascun agente.",
+      empty: "Nessun harness ACP caricato. Avvia l'app desktop con Tauri per rilevare gli harness installati.",
       disabled: "Disattivato",
       notInstalled: "Non installato",
       states: {

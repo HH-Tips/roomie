@@ -107,22 +107,14 @@ export function CollapsedHandle({
         <span>{label}</span>
         {isFullAuto && (
           <span
+            className="collapsed-full-auto-tag"
             title={t.collapsedHandle.fullAutoTitle}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 3,
-              color: "var(--dot-coral)",
-              fontFamily: "var(--font-mono)",
-              fontSize: 11,
-              fontWeight: 600,
-            }}
           >
-            <ShieldAlert size={13} aria-hidden="true" />
+            <ShieldAlert size={12} aria-hidden="true" />
             FULL-AUTO
           </span>
         )}
-        <ChevronDown size={14} aria-hidden="true" style={{ color: "var(--ink-muted)" }} />
+        <ChevronDown size={13} className="collapsed-chevron" aria-hidden="true" />
       </div>
     </div>
   );

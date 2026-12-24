@@ -88,8 +88,7 @@ export function HandoffModal({
           </div>
           <button
             type="button"
-            className="ctrl-btn icon-only"
-            style={{ width: 28, height: 28 }}
+            className="modal-close-btn"
             aria-label={t.handoff.closeAriaLabel}
             onClick={onClose}
           >
@@ -117,8 +116,7 @@ export function HandoffModal({
             <code className="handoff-cmd">{plan.resumeCommand}</code>
             <button
               type="button"
-              className="ctrl-btn icon-only"
-              style={{ width: 28, height: 28 }}
+              className="modal-close-btn"
               aria-label={t.handoff.copyResumeCommandAriaLabel}
               onClick={() => void handleCopy()}
             >

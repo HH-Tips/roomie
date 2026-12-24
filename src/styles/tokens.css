@@ -1,0 +1,261 @@
+/* ==========================================================================
+   roomie — Design System Tokens ("Quiet Tactile Studio")
+   Warm Obsidian Dark + Soft Alabaster Light
+   ========================================================================== */
+
+:root {
+  /* Typography */
+  --font-display: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Spacing grid (4px / 8px) */
+  --gutter-xs: 4px;
+  --gutter-sm: 8px;
+  --gutter-md: 12px;
+  --gutter-lg: 16px;
+  --gutter-xl: 24px;
+  --section: 32px;
+
+  /* Radii */
+  --radius-xs: 5px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 13px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  /* Motion */
+  --duration-fast: 100ms;
+  --duration-state: 140ms;
+  --duration-drawer: 220ms;
+  --duration-drop: 280ms;
+  --ease-state: cubic-bezier(0.2, 0, 0, 1);
+  --ease-drop: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Semantic Accents (shared) */
+  --dot-blue: #3b82f6;
+  --dot-green: #10b981;
+  --dot-coral: #e11d48;
+  --warning-amber: #d97706;
+  --warning-bg: rgba(217, 119, 6, 0.1);
+  --warning-border: rgba(217, 119, 6, 0.35);
+
+  /* Soft Alabaster Studio (Light default) */
+  --accent-blue: #2563eb;
+  --accent-blue-soft: rgba(37, 99, 235, 0.09);
+  --accent-blue-border: rgba(37, 99, 235, 0.32);
+  --accent-blue-text: #1d4ed8;
+  --accent-green-text: #047857;
+  --accent-green-soft: rgba(16, 185, 129, 0.1);
+  --accent-green-border: rgba(16, 185, 129, 0.35);
+  --accent-coral-text: #be123c;
+  --accent-coral-soft: rgba(225, 29, 72, 0.09);
+  --accent-coral-border: rgba(225, 29, 72, 0.35);
+  --accent-amber-text: #b45309;
+
+  --bg-canvas: #eef0f3;
+  --bg-sidebar: #f6f7f9;
+  --bg-panel: #ffffff;
+  --bg-panel-low: #f8f9fb;
+  --bg-surface: #f7f8fa;
+  --bg-surface-hover: #eff1f5;
+  --bg-elevated: #ffffff;
+  --bg-control: #eceff3;
+  --bg-control-hover: #e2e6ec;
+  --bg-code: #f4f6f8;
+  --bg-user-bubble: #edf2fa;
+  --border-user-bubble: rgba(37, 99, 235, 0.18);
+
+  --ink: #14171c;
+  --ink-secondary: #4e5663;
+  --ink-muted: #788291;
+
+  --border-subtle: rgba(17, 24, 39, 0.07);
+  --border-default: rgba(17, 24, 39, 0.11);
+  --border-strong: rgba(17, 24, 39, 0.19);
+
+  --action-primary: #181c24;
+  --action-primary-hover: #272d38;
+  --on-action-primary: #ffffff;
+
+  --scrim: rgba(15, 20, 28, 0.36);
+  --shadow-preview: 0 24px 64px -16px rgba(15, 20, 28, 0.18),
+    0 4px 16px -4px rgba(15, 20, 28, 0.08),
+    0 0 0 1px rgba(17, 24, 39, 0.06);
+  --shadow-popover: 0 14px 36px -8px rgba(15, 20, 28, 0.16),
+    0 2px 8px -2px rgba(15, 20, 28, 0.08),
+    0 0 0 1px rgba(17, 24, 39, 0.08);
+  --shadow-drawer: 8px 0 32px -8px rgba(15, 20, 28, 0.18);
+  --shadow-composer: 0 1px 2px rgba(15, 20, 28, 0.04),
+    0 4px 14px -4px rgba(15, 20, 28, 0.06);
+  --scrollbar-thumb: rgba(17, 24, 39, 0.15);
+  --scrollbar-thumb-hover: rgba(17, 24, 39, 0.28);
+}
+
+html.dark {
+  /* Semantic Accents (Dark tuned) */
+  --dot-blue: #60a5fa;
+  --dot-green: #34d399;
+  --dot-coral: #fb7185;
+  --warning-amber: #f59e0b;
+  --warning-bg: rgba(245, 158, 11, 0.12);
+  --warning-border: rgba(245, 158, 11, 0.42);
+
+  /* Warm Obsidian Studio */
+  --accent-blue: #60a5fa;
+  --accent-blue-soft: rgba(96, 165, 250, 0.12);
+  --accent-blue-border: rgba(96, 165, 250, 0.36);
+  --accent-blue-text: #7db4ff;
+  --accent-green-text: #34d399;
+  --accent-green-soft: rgba(52, 211, 153, 0.11);
+  --accent-green-border: rgba(52, 211, 153, 0.38);
+  --accent-coral-text: #fb7185;
+  --accent-coral-soft: rgba(251, 113, 133, 0.14);
+  --accent-coral-border: rgba(251, 113, 133, 0.46);
+  --accent-amber-text: #fbbf24;
+
+  --bg-canvas: #101113;
+  --bg-sidebar: #131417;
+  --bg-panel: #17181c;
+  --bg-panel-low: #141519;
+  --bg-surface: #1d1f24;
+  --bg-surface-hover: #24272d;
+  --bg-elevated: #202228;
+  --bg-control: #272a32;
+  --bg-control-hover: #30343e;
+  --bg-code: #0e1013;
+  --bg-user-bubble: #202631;
+  --border-user-bubble: rgba(96, 165, 250, 0.22);
+
+  --ink: #eceef2;
+  --ink-secondary: #a4acb9;
+  --ink-muted: #707988;
+
+  --border-subtle: rgba(255, 255, 255, 0.065);
+  --border-default: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.17);
+
+  --action-primary: #eceef2;
+  --action-primary-hover: #ffffff;
+  --on-action-primary: #111215;
+
+  --scrim: rgba(8, 9, 12, 0.62);
+  --shadow-preview: 0 28px 72px -16px rgba(0, 0, 0, 0.65),
+    0 6px 20px -6px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-popover: 0 18px 44px -10px rgba(0, 0, 0, 0.68),
+    0 4px 12px -4px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.09);
+  --shadow-drawer: 12px 0 40px -8px rgba(0, 0, 0, 0.6);
+  --shadow-composer: 0 2px 6px rgba(0, 0, 0, 0.24),
+    0 8px 24px -8px rgba(0, 0, 0, 0.36);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.14);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.26);
+}
+
+/* ==========================================================================
+   Base Reset & Typography
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+}
+
+body {
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+}
+
+body.preview-stage {
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(
+    ellipse 80% 50% at 50% 0%,
+    rgba(96, 165, 250, 0.055),
+    transparent 70%
+  );
+}
+
+html:not(.dark) body.preview-stage {
+  background-image: radial-gradient(
+    ellipse 80% 50% at 50% 0%,
+    rgba(37, 99, 235, 0.045),
+    transparent 70%
+  );
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--dot-blue);
+  outline-offset: 2px;
+}
+
+code,
+kbd,
+pre {
+  font-family: var(--font-mono);
+}
+
+/* Unified Thin Scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: var(--radius-full);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+/* Accessibility: reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
