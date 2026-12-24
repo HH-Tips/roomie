@@ -439,12 +439,12 @@ function MarkdownLink({
         e.preventDefault();
         if (!(e.ctrlKey || e.metaKey)) return;
         if (safeExternal) {
-          void ipc.openExternalUrl(href).catch(() => {
-            // Fallback silenzioso se il browser di sistema non è disponibile.
+          void ipc.openExternalUrl(href).catch((err) => {
+            console.error("Failed to open external URL:", href, err);
           });
         } else if (localFile && href) {
-          void ipc.openLocalPath(href, cwd).catch(() => {
-            // Fallback silenzioso se il file non esiste o non è apribile.
+          void ipc.openLocalPath(href, cwd).catch((err) => {
+            console.error("Failed to open local path:", href, err);
           });
         }
       }}

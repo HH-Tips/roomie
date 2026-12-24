@@ -23,6 +23,7 @@ import {
   ExternalLink,
   FolderOpen,
   GitCompare,
+  Link2,
   ListChecks,
   Loader2,
   MessageSquare,
@@ -829,6 +830,8 @@ export function App() {
           },
         );
       } else {
+        const linkEl = target?.closest<HTMLAnchorElement>("a[href]");
+        const rawLinkHref = linkEl?.getAttribute("href")?.trim() || "";
         const msgRow = target?.closest<HTMLElement>("[data-message-id]");
         const messageId = msgRow?.dataset.messageId;
         const message = messageId
@@ -836,6 +839,19 @@ export function App() {
               .flatMap((s) => s.messages)
               .find((m) => m.id === messageId)
           : undefined;
+
+        if (rawLinkHref) {
+          items.push({
+            kind: "item",
+            id: "copy-link",
+            label: tr.app.contextMenu.copyLink,
+            icon: <Link2 size={14} />,
+            onSelect: () => {
+              void navigator.clipboard.writeText(rawLinkHref).catch(() => undefined);
+            },
+          });
+          items.push({ kind: "separator", id: "sep-link" });
+        }
 
         if (message) {
           const msgDisplay = resolveMessageDisplay(message);
@@ -4563,7 +4579,12 @@ export function App() {
                               key={msg.id}
                               message={msg}
                               showMeta={showMeta}
-                              cwd={activeThread.cwd || settings.defaultCwd || ""}
+                              cwd={
+                                activeThread.cwd ||
+                                settings.defaultCwd ||
+                                defaultCwdRef.current ||
+                                ""
+                              }
                               onResolvePermission={(msgId, reqId, decision) =>
                                 void handleResolvePermission(msgId, reqId, decision)
                               }

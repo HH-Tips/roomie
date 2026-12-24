@@ -79,7 +79,17 @@ pub fn drawer_open_external_url(url: String) -> AppResult<()> {
 
 #[tauri::command]
 pub fn drawer_open_local_path(path: String, cwd: Option<String>) -> AppResult<()> {
-    crate::platform::open_local_path(&path, cwd.as_deref())
+    let fallback_cwd;
+    let effective_cwd = match cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(c) => Some(c),
+        None => {
+            fallback_cwd = crate::context::default_cwd()
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned());
+            fallback_cwd.as_deref()
+        }
+    };
+    crate::platform::open_local_path(&path, effective_cwd)
 }
 
 #[tauri::command]

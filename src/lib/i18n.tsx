@@ -142,6 +142,7 @@ export interface Translations {
     handoffIdeOpenedNotice: string;
     contextMenu: {
       replyQuote: string;
+      copyLink: string;
       copySelection: string;
       copyMessage: string;
       pasteInPrompt: string;
@@ -677,6 +678,7 @@ const en: Translations = {
     handoffIdeOpenedNotice: "External IDE opened on the session cwd.",
     contextMenu: {
       replyQuote: "Reply quoting",
+      copyLink: "Copy link",
       copySelection: "Copy selection",
       copyMessage: "Copy message",
       pasteInPrompt: "Paste into prompt",
@@ -1250,6 +1252,7 @@ const it: Translations = {
     handoffIdeOpenedNotice: "IDE esterno aperto sulla cwd della sessione.",
     contextMenu: {
       replyQuote: "Rispondi citando",
+      copyLink: "Copia link",
       copySelection: "Copia selezione",
       copyMessage: "Copia messaggio",
       pasteInPrompt: "Incolla nel prompt",

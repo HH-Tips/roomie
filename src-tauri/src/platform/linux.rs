@@ -1779,6 +1779,9 @@ impl KeyringBackend for LinuxKeyring {
 pub(crate) fn open_external_url(url: &str) -> AppResult<()> {
     Command::new("xdg-open")
         .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|e| AppError::Platform(format!("impossibile aprire l'URL con xdg-open: {e}")))?;
     Ok(())
@@ -1788,6 +1791,9 @@ pub(crate) fn open_external_url(url: &str) -> AppResult<()> {
 pub(crate) fn open_local_path(path: &Path) -> AppResult<()> {
     Command::new("xdg-open")
         .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|e| AppError::Platform(format!("impossibile aprire il file con xdg-open: {e}")))?;
     Ok(())

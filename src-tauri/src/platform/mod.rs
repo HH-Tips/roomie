@@ -504,12 +504,33 @@ pub fn resolve_local_link_path(raw: &str, cwd: Option<&Path>) -> AppResult<PathB
     } else {
         let clean = strip_link_fragment_and_query(trimmed);
         let decoded = percent_decode_path(clean);
-        if decoded.trim().is_empty() {
+        let decoded_trimmed = decoded.trim();
+        if decoded_trimmed.is_empty() {
             return Err(crate::error::AppError::Validation(
                 "Percorso file vuoto".into(),
             ));
         }
-        let path = PathBuf::from(&decoded);
+        let path = if decoded_trimmed == "~"
+            || decoded_trimmed.starts_with("~/")
+            || decoded_trimmed.starts_with("~\\")
+        {
+            let home_var = home_env_var();
+            let home = std::env::var_os(home_var).ok_or_else(|| {
+                crate::error::AppError::Context(format!(
+                    "variabile ambiente {home_var} non impostata"
+                ))
+            })?;
+            let rest = decoded_trimmed
+                .trim_start_matches('~')
+                .trim_start_matches(['/', '\\']);
+            if rest.is_empty() {
+                PathBuf::from(home)
+            } else {
+                PathBuf::from(home).join(rest)
+            }
+        } else {
+            PathBuf::from(decoded_trimmed)
+        };
         if path.is_absolute() {
             path
         } else if let Some(base) = cwd.filter(|p| p.is_absolute()) {
