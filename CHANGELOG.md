@@ -18,6 +18,7 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
   - **Stili modulari:** sostituito il file monolitico `src/styles.css` (4.600+ righe) con 5 moduli focalizzati in `src/styles/` (`tokens.css`, `shell.css`, `chat.css`, `settings.css`, `overlays.css`) importati da `src/styles.css` e rimossi stili inline da handle collassato e modali.
 
 ### Fixed
+- **Rimosso bordo di focus blu interno al composer della chat (`src/styles/chat.css`):** aggiunta la regola `.composer-input:focus, .composer-input:focus-visible { outline: none; }` per evitare la sovrapposizione del contorno globale `textarea:focus-visible` all'anello di focus arrotondato di `.composer-card`.
 - **Layout responsive con CSS container queries, elenco task GFM e contrasto pulsanti (`src/styles/shell.css`, `src/styles/chat.css`, `src/styles/overlays.css`, `src/components/SettingsPanel.tsx`, `src/lib/i18n.tsx`):**
   - Usate `@container drawer` e `@container chat` per evitare overflow orizzontale nella top bar, badge orfani e troncamento delle card di avvio rapido sui drawer stretti (anche in Italiano + `Full-Auto`).
   - Rimosso il doppio pallino nelle task list Markdown GFM (`ul.contains-task-list`), migliorata la centratura sicura dello stato vuoto (`justify-content: safe center`) e impedita l'interruzione a metà parola nei blocchi `<code>` informativi.

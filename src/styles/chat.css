@@ -1582,6 +1582,12 @@ html.dark .msg-markdown [data-color="pink"] { color: #f9a8d4; }
   line-height: 1.5;
 }
 
+.composer-input:focus,
+.composer-input:focus-visible {
+  outline: none;
+  outline-offset: 0;
+}
+
 .composer-input::placeholder {
   color: var(--ink-muted);
 }
