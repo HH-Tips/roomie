@@ -12,7 +12,11 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
+import ReactMarkdown, {
+  defaultUrlTransform,
+  type Components,
+  type ExtraProps,
+} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -649,6 +653,14 @@ const MARKDOWN_COMPONENTS: Components = {
   },
 };
 
+function markdownUrlTransform(value: string): string {
+  const trimmed = value.trim();
+  if (/^file:\/\//i.test(trimmed) || /^[a-zA-Z]:[\\/]/.test(trimmed)) {
+    return trimmed;
+  }
+  return defaultUrlTransform(value);
+}
+
 export const RichMessageContent = memo(function RichMessageContent({
   content,
   isStreaming,
@@ -661,6 +673,7 @@ export const RichMessageContent = memo(function RichMessageContent({
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}
           rehypePlugins={REHYPE_PLUGINS as never}
+          urlTransform={markdownUrlTransform}
           components={MARKDOWN_COMPONENTS}
         >
           {displayContent}
