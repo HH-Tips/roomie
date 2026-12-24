@@ -1,13 +1,39 @@
 use std::path::Path;
 
 use crate::context::{
-    default_cwd, resolve_file_in_cwd, scan_secrets, search_paths_in_cwd, PathMatch, SecretFinding,
+    default_cwd, resolve_file_in_cwd, scan_secrets, search_paths_in_cwd, validate_absolute_cwd,
+    PathMatch, SecretFinding,
 };
 use crate::error::AppResult;
+use crate::platform::current_folder_picker;
 
 #[tauri::command]
 pub fn context_default_cwd() -> AppResult<String> {
     Ok(default_cwd()?.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn context_pick_directory(
+    initial_dir: Option<String>,
+    title: Option<String>,
+) -> AppResult<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let initial = initial_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from);
+        let picked = current_folder_picker().pick_directory(initial.as_deref(), title.as_deref())?;
+        match picked {
+            Some(path) => {
+                let valid = validate_absolute_cwd(&path)?;
+                Ok(Some(valid.to_string_lossy().into_owned()))
+            }
+            None => Ok(None),
+        }
+    })
+    .await
+    .map_err(|e| crate::error::AppError::Platform(format!("task selettore cartelle fallito: {e}")))?
 }
 
 #[tauri::command]

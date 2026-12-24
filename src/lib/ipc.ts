@@ -401,6 +401,17 @@ export const ipc = {
     return invoke<string>("context_default_cwd");
   },
 
+  async pickDirectory(
+    initialDir?: string,
+    title?: string,
+  ): Promise<string | null> {
+    requireTauri();
+    return invoke<string | null>("context_pick_directory", {
+      initialDir: initialDir ?? null,
+      title: title ?? null,
+    });
+  },
+
   async searchPaths(cwd: string, query: string): Promise<PathMatch[]> {
     requireTauri();
     return invoke<PathMatch[]>("context_search_paths", { cwd, query });

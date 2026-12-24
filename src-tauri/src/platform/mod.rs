@@ -737,6 +737,15 @@ pub trait AudioRecorderBackend: Send + Sync {
     fn cancel_recording(&self);
 }
 
+/// Selettore nativo di directory tramite il file manager/dialog del sistema operativo.
+pub trait FolderPickerBackend: Send + Sync {
+    fn pick_directory(
+        &self,
+        initial_dir: Option<&Path>,
+        title: Option<&str>,
+    ) -> AppResult<Option<PathBuf>>;
+}
+
 /// Bundle factory per tutti i servizi OS astratti.
 pub fn current_overlay() -> Box<dyn PlatformOverlay> {
     #[cfg(target_os = "linux")]
@@ -836,6 +845,21 @@ pub fn current_launcher() -> Box<dyn TerminalLauncher> {
     #[cfg(target_os = "windows")]
     {
         Box::new(windows::WindowsLauncher)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Box::new(UnsupportedPlatform)
+    }
+}
+
+pub fn current_folder_picker() -> Box<dyn FolderPickerBackend> {
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxFolderPicker)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsFolderPicker)
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
@@ -1073,6 +1097,19 @@ impl AudioRecorderBackend for UnsupportedPlatform {
     }
 
     fn cancel_recording(&self) {}
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+impl FolderPickerBackend for UnsupportedPlatform {
+    fn pick_directory(
+        &self,
+        _initial_dir: Option<&Path>,
+        _title: Option<&str>,
+    ) -> AppResult<Option<PathBuf>> {
+        Err(crate::error::AppError::Platform(
+            "selettore cartelle non supportato su questa piattaforma".into(),
+        ))
+    }
 }
 
 #[cfg(test)]

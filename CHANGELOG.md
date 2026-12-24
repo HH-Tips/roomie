@@ -6,6 +6,7 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 ## [Unreleased]
 
 ### Added
+- **Selettore directory di lavoro tramite esplora risorse (`src-tauri/src/platform/`, `src-tauri/src/commands/context.rs`, `src-tauri/src/lib.rs`, `src/lib/ipc.ts`, `src/lib/i18n.tsx`, `src/components/WorkspaceSidebar.tsx`, `src/styles/shell.css`, `src/App.tsx`):** aggiunto nella pill `cwd` della barra laterale un pulsante dedicato per cambiare la directory di lavoro della chat attiva tramite il selettore cartelle nativo del sistema operativo (`kdialog` con fallback `zenity` su Linux; `FolderBrowserDialog` via PowerShell su Windows), con sospensione dell'auto-collasso mentre la finestra è aperta e riavvio pulito della sessione ACP sulla nuova `cwd`.
 - **Barra laterale ridimensionabile (`src/components/WorkspaceSidebar.tsx`, `src/App.tsx`, `src/styles/shell.css`, `src/lib/i18n.tsx`):** aggiunta una maniglia di ridimensionamento verticale sul bordo destro di `WorkspaceSidebar` (`200–440 px`, con doppio clic per ripristinare `252 px`, supporto tastiera `ArrowLeft`/`ArrowRight`, sospensione dell'auto-collasso durante il trascinamento e persistenza della larghezza in `localStorage`).
 
 ### Changed

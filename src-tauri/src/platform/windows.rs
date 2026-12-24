@@ -44,8 +44,9 @@ use crate::platform::{
     is_quns_fullscreen_state, is_rect_covering_monitor, parse_hotkey_spec,
     position_top_center_with_width, resize_and_center_top_edge, resolve_target_monitor,
     safe_scale_factor, win32_virtual_key, ActiveWindowBackend, AudioRecorderBackend,
-    AutostartBackend, ClipboardBackend, GlobalHotkeyBackend, KeyringBackend, NotificationBackend,
-    OverlayBackend, PlatformOverlay, ScreenshotBackend, TerminalLauncher, KEYRING_SERVICE,
+    AutostartBackend, ClipboardBackend, FolderPickerBackend, GlobalHotkeyBackend, KeyringBackend,
+    NotificationBackend, OverlayBackend, PlatformOverlay, ScreenshotBackend, TerminalLauncher,
+    KEYRING_SERVICE,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -1176,6 +1177,58 @@ impl AudioRecorderBackend for WindowsAudioRecorder {
         let _ = mci_exec("close roomie_ptt");
         if let Some(p) = wav_path {
             let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+pub struct WindowsFolderPicker;
+
+impl FolderPickerBackend for WindowsFolderPicker {
+    fn pick_directory(
+        &self,
+        initial_dir: Option<&Path>,
+        title: Option<&str>,
+    ) -> AppResult<Option<PathBuf>> {
+        let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+$dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+$dlg.ShowNewFolderButton = $true
+if ($env:ROOMIE_PICK_TITLE) { $dlg.Description = $env:ROOMIE_PICK_TITLE }
+if ($env:ROOMIE_PICK_INITIAL_DIR -and (Test-Path -LiteralPath $env:ROOMIE_PICK_INITIAL_DIR)) {
+  $dlg.SelectedPath = $env:ROOMIE_PICK_INITIAL_DIR
+}
+if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+  [Console]::Out.Write($dlg.SelectedPath)
+}
+"#;
+        let mut cmd = Command::new("powershell");
+        cmd.creation_flags(CREATE_NO_WINDOW)
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(dir) = initial_dir.filter(|p| p.is_dir()) {
+            cmd.env("ROOMIE_PICK_INITIAL_DIR", dir.as_os_str());
+        }
+        if let Some(title) = title.filter(|s| !s.trim().is_empty()) {
+            cmd.env("ROOMIE_PICK_TITLE", title.trim());
+        }
+        let out = cmd
+            .output()
+            .map_err(|e| AppError::Platform(format!("avvio selettore cartelle Windows fallito: {e}")))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(AppError::Platform(if stderr.is_empty() {
+                "selettore cartelle Windows terminato con errore".into()
+            } else {
+                format!("selettore cartelle Windows fallito: {stderr}")
+            }));
+        }
+        let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if raw.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(PathBuf::from(raw)))
         }
     }
 }

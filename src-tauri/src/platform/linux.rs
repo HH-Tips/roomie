@@ -14,8 +14,8 @@ use crate::platform::{
     format_xdg_shortcut_trigger, parse_hotkey_spec, position_top_center_with_width,
     resize_and_center_top_edge, resolve_target_monitor, safe_scale_factor, x11_keysym_name,
     ActiveWindowBackend, AudioRecorderBackend, AutostartBackend, ClipboardBackend,
-    GlobalHotkeyBackend, KeyringBackend, NotificationBackend, OverlayBackend, ParsedHotkey,
-    PlatformOverlay, ScreenshotBackend, TerminalLauncher, COLLAPSED_HANDLE_WIDTH_PX,
+    FolderPickerBackend, GlobalHotkeyBackend, KeyringBackend, NotificationBackend, OverlayBackend,
+    ParsedHotkey, PlatformOverlay, ScreenshotBackend, TerminalLauncher, COLLAPSED_HANDLE_WIDTH_PX,
     KEYRING_SERVICE,
 };
 
@@ -2651,6 +2651,88 @@ impl AudioRecorderBackend for LinuxAudioRecorder {
     }
 }
 
+pub struct LinuxFolderPicker;
+
+fn parse_directory_picker_output(stdout: &[u8]) -> Option<PathBuf> {
+    let raw = String::from_utf8_lossy(stdout).trim().to_string();
+    if raw.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(raw))
+    }
+}
+
+impl FolderPickerBackend for LinuxFolderPicker {
+    fn pick_directory(
+        &self,
+        initial_dir: Option<&Path>,
+        title: Option<&str>,
+    ) -> AppResult<Option<PathBuf>> {
+        // 1. Preferisci kdialog su KDE Plasma / desktop Qt.
+        let mut kdialog = Command::new("kdialog");
+        kdialog.arg("--getexistingdirectory");
+        if let Some(dir) = initial_dir.filter(|p| p.is_dir()) {
+            kdialog.arg(dir);
+        }
+        if let Some(title) = title.filter(|s| !s.trim().is_empty()) {
+            kdialog.arg("--title").arg(title.trim());
+        }
+        match kdialog.output() {
+            Ok(out) => {
+                if out.status.success() {
+                    return Ok(parse_directory_picker_output(&out.stdout));
+                }
+                if out.status.code() == Some(1) {
+                    return Ok(None);
+                }
+                // Errore inatteso: prova il fallback zenity.
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(AppError::Platform(format!(
+                    "impossibile avviare kdialog: {err}"
+                )));
+            }
+        }
+
+        // 2. Fallback zenity per GNOME / GTK.
+        let mut zenity = Command::new("zenity");
+        zenity.arg("--file-selection").arg("--directory");
+        if let Some(dir) = initial_dir.filter(|p| p.is_dir()) {
+            let mut value = dir.to_string_lossy().into_owned();
+            if !value.ends_with('/') {
+                value.push('/');
+            }
+            zenity.arg(format!("--filename={value}"));
+        }
+        if let Some(title) = title.filter(|s| !s.trim().is_empty()) {
+            zenity.arg(format!("--title={}", title.trim()));
+        }
+        match zenity.output() {
+            Ok(out) => {
+                if out.status.success() {
+                    Ok(parse_directory_picker_output(&out.stdout))
+                } else if out.status.code() == Some(1) {
+                    Ok(None)
+                } else {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    Err(AppError::Platform(if stderr.is_empty() {
+                        "selettore cartelle terminato con errore".into()
+                    } else {
+                        format!("selettore cartelle fallito: {stderr}")
+                    }))
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(AppError::Platform(
+                "nessun selettore cartelle nativo trovato (installa kdialog o zenity)".into(),
+            )),
+            Err(err) => Err(AppError::Platform(format!(
+                "impossibile avviare zenity: {err}"
+            ))),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2752,6 +2834,16 @@ mod tests {
         assert!(!parse_xprop_window_fullscreen(
             "WM_CLASS(STRING) = \"roomie\", \"roomie\"\n_NET_WM_STATE(ATOM) = _NET_WM_STATE_FULLSCREEN"
         ));
+    }
+
+    #[test]
+    fn parse_directory_picker_output_trims_and_handles_empty() {
+        assert_eq!(parse_directory_picker_output(b""), None);
+        assert_eq!(parse_directory_picker_output(b"   \n"), None);
+        assert_eq!(
+            parse_directory_picker_output(b"/home/user/project\n"),
+            Some(PathBuf::from("/home/user/project"))
+        );
     }
 }
 

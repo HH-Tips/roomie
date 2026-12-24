@@ -62,6 +62,11 @@ export interface Translations {
     unreadChatsAriaLabel: string;
     copyCwdTitle: string;
     cwdCopiedNotice: string;
+    changeCwdTitle: string;
+    cwdPickerTitle: string;
+    cwdChangedNotice: string;
+    waitResponseBeforeSwitchCwd: string;
+    cwdSwitchDesktopOnlyNotice: string;
     starterPrompts: Array<{ label: string; prompt: string }>;
     shortcutsHint: {
       sidebar: string;
@@ -572,6 +577,11 @@ const en: Translations = {
     unreadChatsAriaLabel: "{count} unread conversation(s)",
     copyCwdTitle: "Click to copy working directory",
     cwdCopiedNotice: "Working directory copied.",
+    changeCwdTitle: "Change working directory",
+    cwdPickerTitle: "Select working directory",
+    cwdChangedNotice: "Working directory changed: {cwd}",
+    waitResponseBeforeSwitchCwd: "Wait for the current response before changing the working directory.",
+    cwdSwitchDesktopOnlyNotice: "Folder picker is only available in the desktop app.",
     starterPrompts: [
       {
         label: "Explore repo",
@@ -1137,6 +1147,11 @@ const it: Translations = {
     unreadChatsAriaLabel: "{count} conversazioni non lette",
     copyCwdTitle: "Clicca per copiare la cartella di lavoro",
     cwdCopiedNotice: "Cartella di lavoro copiata.",
+    changeCwdTitle: "Cambia cartella di lavoro",
+    cwdPickerTitle: "Seleziona cartella di lavoro",
+    cwdChangedNotice: "Cartella di lavoro cambiata: {cwd}",
+    waitResponseBeforeSwitchCwd: "Attendi la fine della risposta prima di cambiare la cartella di lavoro.",
+    cwdSwitchDesktopOnlyNotice: "Il selettore cartelle è disponibile solo nell'app desktop.",
     starterPrompts: [
       {
         label: "Esplora repo",

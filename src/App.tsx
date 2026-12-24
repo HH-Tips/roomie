@@ -503,6 +503,8 @@ export function App() {
   const autocompleteListRef = useRef<HTMLDivElement | null>(null);
   const autocompleteScrollNeededRef = useRef(false);
   const [cwdCopied, setCwdCopied] = useState(false);
+  const [isPickingCwd, setIsPickingCwd] = useState(false);
+  const isPickingCwdRef = useRef(false);
   const cwdCopyTimerRef = useRef<number | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -2454,6 +2456,7 @@ export function App() {
       isResizing ||
       isResizingSidebar ||
       isDragging ||
+      isPickingCwdRef.current ||
       Boolean(handoffState) ||
       Boolean(document.querySelector('[data-roomie-modal-open="true"]')) ||
       Boolean(document.querySelector('[data-roomie-select-open="true"]')) ||
@@ -2679,6 +2682,71 @@ export function App() {
       flashNotice(
         formatMessage(tr.app.switchedHarnessNotice, { harness: harnessId }),
       );
+    }
+  };
+
+  const handleChangeCwd = async () => {
+    const tr = getTranslations(languageRef.current);
+    if (!tauriConnected) {
+      flashNotice(tr.app.cwdSwitchDesktopOnlyNotice);
+      return;
+    }
+    if (isPickingCwdRef.current) return;
+    const thread = activeThread;
+    if (thread.isRunning) {
+      flashNotice(tr.app.waitResponseBeforeSwitchCwd);
+      return;
+    }
+    const currentCwd = thread.cwd || latestSettingsRef.current.defaultCwd || "";
+    isPickingCwdRef.current = true;
+    setIsPickingCwd(true);
+    try {
+      const picked = await ipc.pickDirectory(
+        currentCwd || undefined,
+        tr.app.cwdPickerTitle,
+      );
+      if (!picked || picked === currentCwd) return;
+
+      const targetThreadId = thread.id;
+      const targetHarnessId = thread.harnessId;
+      const hasHistory = thread.messages.length > 0;
+      const prevLiveId = acpSessionIdsRef.current[targetThreadId];
+      if (prevLiveId) {
+        delete liveToThreadRef.current[prevLiveId];
+        delete acpSessionIdsRef.current[targetThreadId];
+        void ipc.closeSession(prevLiveId).catch(() => undefined);
+      }
+      preconnectAttemptedRef.current.delete(
+        `${targetThreadId}:${targetHarnessId}`,
+      );
+
+      if (activeIdRef.current === targetThreadId) {
+        activeCwdRef.current = picked;
+      }
+
+      setHistory((prev) =>
+        prev.map((s) => {
+          if (s.id !== targetThreadId) return s;
+          const dirtySet = new Set(s.contextDirtyHarnesses ?? []);
+          if (hasHistory && s.harnessId) {
+            dirtySet.add(s.harnessId);
+          }
+          const nextAcpSessionIds = { ...(s.acpSessionIds ?? {}) };
+          delete nextAcpSessionIds[s.harnessId];
+          return {
+            ...s,
+            cwd: picked,
+            acpSessionIds: nextAcpSessionIds,
+            contextDirtyHarnesses: Array.from(dirtySet),
+          };
+        }),
+      );
+      flashNotice(formatMessage(tr.app.cwdChangedNotice, { cwd: picked }));
+    } catch (err) {
+      setStatusNotice(formatIpcError(err));
+    } finally {
+      isPickingCwdRef.current = false;
+      setIsPickingCwd(false);
     }
   };
 
@@ -4175,6 +4243,7 @@ export function App() {
                 bitStatusLabel={bitStatusLabel}
                 cwd={activeThread.cwd || settings.defaultCwd || ""}
                 cwdCopied={cwdCopied}
+                cwdChangeDisabled={activeThread.isRunning || isPickingCwd}
                 onCopyCwd={() => {
                   const targetCwd = activeThread.cwd || settings.defaultCwd;
                   if (!targetCwd || !navigator.clipboard?.writeText) return;
@@ -4193,6 +4262,7 @@ export function App() {
                     })
                     .catch(() => undefined);
                 }}
+                onChangeCwd={() => void handleChangeCwd()}
                 onSelectHarness={(harnessId) => handleSelectHarness(harnessId)}
                 onNewChat={() => handleNewChat()}
                 items={history}

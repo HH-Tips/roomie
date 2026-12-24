@@ -890,24 +890,20 @@ html.dark .perm-badge.full_auto {
 .cwd-pill {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   width: 100%;
-  padding: 4px 7px;
+  padding: 2px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: var(--bg-panel-low);
   color: var(--ink-muted);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  text-align: left;
-  cursor: pointer;
   transition: color var(--duration-fast) var(--ease-state),
     background-color var(--duration-fast) var(--ease-state),
     border-color var(--duration-fast) var(--ease-state);
 }
 
-.cwd-pill:hover {
-  color: var(--ink);
+.cwd-pill:hover,
+.cwd-pill:focus-within {
   border-color: var(--border-default);
 }
 
@@ -915,6 +911,37 @@ html.dark .perm-badge.full_auto {
   color: var(--accent-green-text);
   border-color: var(--accent-green-border);
   background: var(--accent-green-soft);
+}
+
+.cwd-pill-copy-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 5px;
+  border-radius: calc(var(--radius-sm) - 2px);
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-state),
+    background-color var(--duration-fast) var(--ease-state);
+}
+
+.cwd-pill-copy-btn:hover,
+.cwd-pill-copy-btn:focus-visible {
+  color: var(--ink);
+  background: var(--bg-surface);
+}
+
+.cwd-pill.is-copied .cwd-pill-copy-btn:hover,
+.cwd-pill.is-copied .cwd-pill-copy-btn:focus-visible {
+  color: var(--accent-green-text);
+  background: transparent;
 }
 
 .cwd-pill-icon {
@@ -937,10 +964,37 @@ html.dark .perm-badge.full_auto {
   transition: opacity var(--duration-fast) var(--ease-state);
 }
 
-.cwd-pill:hover .cwd-pill-copy,
-.cwd-pill:focus-visible .cwd-pill-copy,
+.cwd-pill-copy-btn:hover .cwd-pill-copy,
+.cwd-pill-copy-btn:focus-visible .cwd-pill-copy,
 .cwd-pill.is-copied .cwd-pill-copy {
   opacity: 1;
+}
+
+.cwd-pill-change-btn {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: calc(var(--radius-sm) - 2px);
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-state),
+    background-color var(--duration-fast) var(--ease-state);
+}
+
+.cwd-pill-change-btn:hover:not(:disabled),
+.cwd-pill-change-btn:focus-visible:not(:disabled) {
+  color: var(--ink);
+  background: var(--bg-surface);
+}
+
+.cwd-pill-change-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* Sidebar Actions (New Chat + Search) */

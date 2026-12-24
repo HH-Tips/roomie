@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   FolderOpen,
+  FolderSearch,
   History,
   Pencil,
   Search,
@@ -44,7 +45,9 @@ interface WorkspaceSidebarProps {
   bitStatusLabel: string;
   cwd: string;
   cwdCopied: boolean;
+  cwdChangeDisabled?: boolean;
   onCopyCwd: () => void;
+  onChangeCwd: () => void;
   onSelectHarness: (harnessId: string) => void;
   onNewChat: () => void;
   items: HistoryItem[];
@@ -77,7 +80,9 @@ export function WorkspaceSidebar({
   bitStatusLabel,
   cwd,
   cwdCopied,
+  cwdChangeDisabled = false,
   onCopyCwd,
+  onChangeCwd,
   onSelectHarness,
   onNewChat,
   items,
@@ -354,18 +359,31 @@ export function WorkspaceSidebar({
             )}
 
             {cwd && (
-              <button
-                type="button"
-                className={`cwd-pill${cwdCopied ? " is-copied" : ""}`}
-                title={t.app.copyCwdTitle}
-                onClick={onCopyCwd}
-              >
-                <FolderOpen size={12} className="cwd-pill-icon" aria-hidden="true" />
-                <span className="cwd-pill-path">{cwd}</span>
-                <span className="cwd-pill-copy" aria-hidden="true">
-                  {cwdCopied ? <Check size={11} /> : <Copy size={11} />}
-                </span>
-              </button>
+              <div className={`cwd-pill${cwdCopied ? " is-copied" : ""}`}>
+                <button
+                  type="button"
+                  className="cwd-pill-copy-btn"
+                  title={t.app.copyCwdTitle}
+                  aria-label={t.app.copyCwdTitle}
+                  onClick={onCopyCwd}
+                >
+                  <FolderOpen size={12} className="cwd-pill-icon" aria-hidden="true" />
+                  <span className="cwd-pill-path">{cwd}</span>
+                  <span className="cwd-pill-copy" aria-hidden="true">
+                    {cwdCopied ? <Check size={11} /> : <Copy size={11} />}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="cwd-pill-change-btn"
+                  title={t.app.changeCwdTitle}
+                  aria-label={t.app.changeCwdTitle}
+                  disabled={cwdChangeDisabled}
+                  onClick={onChangeCwd}
+                >
+                  <FolderSearch size={12} aria-hidden="true" />
+                </button>
+              </div>
             )}
           </div>
 

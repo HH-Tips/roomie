@@ -959,6 +959,7 @@ pub fn run() {
             commands::providers::providers_delete_secret,
             commands::providers::providers_discover_local,
             commands::context::context_default_cwd,
+            commands::context::context_pick_directory,
             commands::context::context_search_paths,
             commands::context::context_resolve_file_in_cwd,
             commands::context::context_scan_secrets,
