@@ -7,12 +7,23 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 
 const DEFAULT_MAX_DEPTH: usize = 5;
 const DEFAULT_MAX_RESULTS: usize = 40;
+const MAX_IMAGE_FILE_BYTES: u64 = 15 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageFileData {
+    pub name: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub data_url: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -252,6 +263,65 @@ fn walk_dir(
     }
 }
 
+/// Legge un file immagine locale assoluto e lo restituisce come data URL base64.
+pub fn read_image_file(path: &Path) -> AppResult<ImageFileData> {
+    if !path.is_absolute() {
+        return Err(AppError::Validation(
+            "il percorso del file immagine deve essere assoluto".into(),
+        ));
+    }
+    if !path.exists() {
+        return Err(AppError::NotFound(format!(
+            "il file '{}' non esiste",
+            path.display()
+        )));
+    }
+    if !path.is_file() {
+        return Err(AppError::Validation(format!(
+            "'{}' non è un file",
+            path.display()
+        )));
+    }
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let ext = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let mime_type = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        _ => return Err(AppError::Validation("formato immagine non supportato".into())),
+    };
+    let meta = fs::metadata(&canonical)?;
+    let size_bytes = meta.len();
+    if size_bytes > MAX_IMAGE_FILE_BYTES {
+        return Err(AppError::Validation(format!(
+            "immagine troppo grande ({} byte, massimo {} byte)",
+            size_bytes, MAX_IMAGE_FILE_BYTES
+        )));
+    }
+    let bytes = fs::read(&canonical)?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let name = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("image")
+        .to_string();
+    Ok(ImageFileData {
+        name,
+        mime_type: mime_type.to_string(),
+        size_bytes,
+        data_url: format!("data:{mime_type};base64,{encoded}"),
+    })
+}
+
 /// Scansione euristica pre-invio per avvisare l'utente di potenziali segreti nel contesto opt-in.
 pub fn scan_secrets(text: &str) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
@@ -378,5 +448,33 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn read_image_file_validates_extension_and_absolute_path() {
+        let dir = make_temp_dir("img");
+        let png_path = dir.join("sample.png");
+        let jpeg_path = dir.join("photo.JPEG");
+        let txt_path = dir.join("notes.txt");
+        let png_bytes = b"\x89PNG\r\n\x1a\nfake";
+        let jpg_bytes = b"\xff\xd8\xff\xe0fake";
+        fs::write(&png_path, png_bytes).expect("write png");
+        fs::write(&jpeg_path, jpg_bytes).expect("write jpeg");
+        fs::write(&txt_path, b"not an image").expect("write txt");
+
+        let png = read_image_file(&png_path).expect("read png");
+        assert_eq!(png.name, "sample.png");
+        assert_eq!(png.mime_type, "image/png");
+        assert_eq!(png.size_bytes, png_bytes.len() as u64);
+        assert!(png.data_url.starts_with("data:image/png;base64,"));
+
+        let jpg = read_image_file(&jpeg_path).expect("read jpeg");
+        assert_eq!(jpg.mime_type, "image/jpeg");
+        assert!(jpg.data_url.starts_with("data:image/jpeg;base64,"));
+
+        assert!(read_image_file(&txt_path).is_err());
+        assert!(read_image_file(Path::new("relative/sample.png")).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -32,6 +32,7 @@ export type {
 
 export type {
   AttachedFileItem,
+  ImageFileData,
   PathMatch,
   SecretFinding,
   SttBackendKind,
@@ -49,6 +50,7 @@ export type {
   HistoryItem,
   HistorySearchHit,
   Language,
+  MessageAttachment,
   PermissionProfile,
   ReplyQuote,
   ThemeMode,

@@ -206,6 +206,9 @@ export interface Translations {
     copyCodeAriaLabel: string;
     copyMessageAriaLabel: string;
     replyMessageAriaLabel: string;
+    attachmentsAriaLabel: string;
+    openImagePreviewAriaLabel: string;
+    closeImagePreviewAriaLabel: string;
     questionCardAriaLabel: string;
     questionSingleHint: string;
     questionMultiHint: string;
@@ -759,6 +762,9 @@ const en: Translations = {
     copyCodeAriaLabel: "Copy code",
     copyMessageAriaLabel: "Copy message",
     replyMessageAriaLabel: "Reply to message",
+    attachmentsAriaLabel: "Message attachments",
+    openImagePreviewAriaLabel: "Preview image {name}",
+    closeImagePreviewAriaLabel: "Close image preview",
     questionCardAriaLabel: "Agent question",
     questionSingleHint: "Single choice",
     questionMultiHint: "Multiple choice",
@@ -1329,6 +1335,9 @@ const it: Translations = {
     copyCodeAriaLabel: "Copia codice",
     copyMessageAriaLabel: "Copia messaggio",
     replyMessageAriaLabel: "Rispondi al messaggio",
+    attachmentsAriaLabel: "Allegati del messaggio",
+    openImagePreviewAriaLabel: "Anteprima immagine {name}",
+    closeImagePreviewAriaLabel: "Chiudi anteprima immagine",
     questionCardAriaLabel: "Domanda dell'agente",
     questionSingleHint: "Scelta singola",
     questionMultiHint: "Scelta multipla",

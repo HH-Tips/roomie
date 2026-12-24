@@ -82,6 +82,18 @@ export interface ReplyQuote {
   excerpt: string;
 }
 
+/** Allegato strutturato visualizzato sopra il messaggio. */
+export interface MessageAttachment {
+  id: string;
+  name: string;
+  kind: "file" | "file_ref" | "image";
+  mimeType?: string;
+  sizeBytes?: number;
+  relativePath?: string;
+  /** Anteprima immagine compatta (data URL) per visualizzazione sopra il messaggio. */
+  previewDataUrl?: string;
+}
+
 /** Messaggio arricchito nella chat con tool call, diff e richieste permessi ACP v1. */
 export interface ChatMessage {
   id: string;
@@ -99,7 +111,7 @@ export interface ChatMessage {
   toolCallsAfterText?: boolean;
   permissionRequest?: PermissionRequestItem;
   questionRequest?: UserQuestionRequest;
-  attachments?: string[];
+  attachments?: Array<MessageAttachment | string>;
 }
 
 /** Sessione persistente visualizzata nei tab paralleli e nella cronologia. */

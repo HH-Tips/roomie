@@ -639,3 +639,80 @@ ul[role="listbox"].custom-select-menu,
   pointer-events: none;
   transition: opacity 100ms var(--ease-state);
 }
+
+/* ==========================================================================
+   Message Image Attachment Lightbox
+   ========================================================================== */
+
+.image-lightbox-backdrop {
+  z-index: 2200;
+  padding: 20px;
+}
+
+.image-lightbox-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: min(92vw, 980px);
+  max-height: 88vh;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-popover);
+}
+
+.image-lightbox-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-default);
+  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 2;
+  transition: background-color var(--duration-fast) var(--ease-state),
+    border-color var(--duration-fast) var(--ease-state);
+}
+
+.image-lightbox-close:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+
+.image-lightbox-img {
+  display: block;
+  max-width: min(88vw, 956px);
+  max-height: 76vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  background: var(--bg-panel-low);
+}
+
+.image-lightbox-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px;
+}
+
+.image-lightbox-name {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -4,8 +4,8 @@ use std::sync::Arc;
 use tauri::{State, WebviewWindow};
 
 use crate::context::{
-    default_cwd, resolve_file_in_cwd, scan_secrets, search_paths_in_cwd, validate_absolute_cwd,
-    PathMatch, SecretFinding,
+    default_cwd, read_image_file, resolve_file_in_cwd, scan_secrets, search_paths_in_cwd,
+    validate_absolute_cwd, ImageFileData, PathMatch, SecretFinding,
 };
 use crate::error::AppResult;
 use crate::platform::{current_folder_picker, PlatformOverlay};
@@ -70,6 +70,11 @@ pub fn context_resolve_file_in_cwd(
     size_bytes: Option<u64>,
 ) -> AppResult<Option<PathMatch>> {
     resolve_file_in_cwd(Path::new(&cwd), &name_or_path, size_bytes)
+}
+
+#[tauri::command]
+pub fn context_read_image_file(path: String) -> AppResult<ImageFileData> {
+    read_image_file(Path::new(&path))
 }
 
 #[tauri::command]

@@ -962,6 +962,7 @@ pub fn run() {
             commands::context::context_pick_directory,
             commands::context::context_search_paths,
             commands::context::context_resolve_file_in_cwd,
+            commands::context::context_read_image_file,
             commands::context::context_scan_secrets,
             commands::handoff::handoff_preview,
             commands::handoff::handoff_open_terminal,

@@ -30,7 +30,6 @@ import {
   Monitor,
   MonitorOff,
   PanelLeft,
-  Paperclip,
   Pin,
   Plug,
   Plus,
@@ -64,7 +63,18 @@ import {
   SIDEBAR_MIN_WIDTH,
   WorkspaceSidebar,
 } from "@/components/WorkspaceSidebar";
+import {
+  AttachmentFileIcon,
+} from "@/components/MessageAttachments";
 import { MessageItem } from "@/components/MessageItem";
+import {
+  createImageThumbnailDataUrl,
+  getAttachmentFallbackSummary,
+  inferMimeTypeFromName,
+  isImageFileName,
+  MAX_PERSISTED_PREVIEW_CHARS,
+  resolveMessageDisplay,
+} from "@/lib/attachments";
 import {
   SettingsPanel,
   type SettingsPanelHandle,
@@ -115,6 +125,7 @@ import type {
   HistorySearchHit,
   Language,
   McpServerConfig,
+  MessageAttachment,
   PathMatch,
   PermissionDecision,
   PermissionProfile,
@@ -206,9 +217,15 @@ const MAX_SINGLE_MESSAGE_CHARS = 3000;
  * una sola volta quando si cambia harness o quando `session/resume` fallisce.
  */
 function buildConversationContextHint(messages: ChatMessage[]): string | null {
-  const usable = messages.filter(
-    (m) => !m.streaming && !m.error && m.content.trim().length > 0,
-  );
+  const usable = messages
+    .filter((m) => !m.streaming && !m.error)
+    .map((m) => {
+      const display = resolveMessageDisplay(m);
+      const summary = getAttachmentFallbackSummary(display.attachments, "Attachments");
+      const combined = [display.text.trim(), summary].filter(Boolean).join("\n");
+      return { role: m.role, body: combined };
+    })
+    .filter((m) => m.body.length > 0);
   if (usable.length === 0) return null;
 
   const chunks: string[] = [];
@@ -217,7 +234,7 @@ function buildConversationContextHint(messages: ChatMessage[]): string | null {
   for (let i = usable.length - 1; i >= 0; i -= 1) {
     const m = usable[i];
     const roleLabel = m.role === "user" ? "User" : "Assistant";
-    let body = m.content.trim();
+    let body = m.body;
     if (body.length > MAX_SINGLE_MESSAGE_CHARS) {
       body = `${body.slice(0, MAX_SINGLE_MESSAGE_CHARS)}\n[...truncated...]`;
     }
@@ -379,6 +396,21 @@ function sanitizeHistoryForPersistence(items: HistoryItem[]): HistoryItem[] {
         ...msg,
         streaming: false,
         loadingLabel: undefined,
+        ...(msg.attachments && msg.attachments.length > 0
+          ? {
+              attachments: msg.attachments.map((att) => {
+                if (typeof att === "string") return att;
+                if (
+                  att.previewDataUrl &&
+                  att.previewDataUrl.length > MAX_PERSISTED_PREVIEW_CHARS
+                ) {
+                  const { previewDataUrl: _drop, ...rest } = att;
+                  return rest;
+                }
+                return att;
+              }),
+            }
+          : {}),
       })),
     }));
 }
@@ -620,8 +652,13 @@ export function App() {
   );
 
   const startReplyToMessage = useCallback(
-    (message: { id: string; role: "user" | "assistant"; content: string }, quoteText?: string) => {
-      const source = (quoteText ?? message.content).trim();
+    (message: ChatMessage, quoteText?: string) => {
+      const display = resolveMessageDisplay(message);
+      const fallback = getAttachmentFallbackSummary(
+        display.attachments,
+        getTranslations(languageRef.current).app.attachmentsAriaLabel,
+      );
+      const source = (quoteText ?? (display.text || fallback)).trim();
       if (!source) return;
       const excerpt =
         source.length > 260 ? `${source.slice(0, 260).trimEnd()}…` : source;
@@ -801,7 +838,13 @@ export function App() {
           : undefined;
 
         if (message) {
-          const quoteSource = selectionText.trim() || message.content.trim();
+          const msgDisplay = resolveMessageDisplay(message);
+          const attachmentFallback = getAttachmentFallbackSummary(
+            msgDisplay.attachments,
+            tr.app.attachmentsAriaLabel,
+          );
+          const quoteSource =
+            selectionText.trim() || msgDisplay.text.trim() || attachmentFallback;
           items.push({
             kind: "item",
             id: "reply-quote",
@@ -832,9 +875,9 @@ export function App() {
               id: "copy-message",
               label: tr.app.contextMenu.copyMessage,
               icon: <Copy size={14} />,
-              disabled: !message.content,
+              disabled: !msgDisplay.text,
               onSelect: () => {
-                void navigator.clipboard.writeText(message.content).catch(() => undefined);
+                void navigator.clipboard.writeText(msgDisplay.text).catch(() => undefined);
               },
             },
             { kind: "separator", id: "sep-msg" },
@@ -3057,13 +3100,37 @@ export function App() {
         if (payload.type === "drop") {
           setIsDragging(false);
           const cwd = activeCwdRef.current;
-          if (!cwd) {
-            flashNotice(getTranslations(languageRef.current).app.setCwdForPathAttachmentNotice);
-            return;
-          }
           const paths = payload.paths ?? [];
           for (let idx = 0; idx < paths.length; idx++) {
             const droppedPath = paths[idx];
+            const fileName = droppedPath.split(/[\\/]/).pop() ?? droppedPath;
+            if (isImageFileName(fileName)) {
+              try {
+                const img = await ipc.readImageFile(droppedPath);
+                const thumbnailDataUrl = await createImageThumbnailDataUrl(img.dataUrl);
+                const id = `imgdrop-${Date.now()}-${idx}`;
+                setAttachments((prev) => [
+                  ...prev,
+                  {
+                    id,
+                    name: img.name,
+                    kind: "image",
+                    mimeType: img.mimeType,
+                    sizeBytes: img.sizeBytes,
+                    dataUrl: img.dataUrl,
+                    thumbnailDataUrl,
+                    absolutePath: droppedPath,
+                  },
+                ]);
+              } catch (err) {
+                flashNotice(formatIpcError(err));
+              }
+              continue;
+            }
+            if (!cwd) {
+              flashNotice(getTranslations(languageRef.current).app.setCwdForPathAttachmentNotice);
+              continue;
+            }
             try {
               const match = await ipc.resolveFileInCwd(cwd, droppedPath);
               if (match) {
@@ -3075,7 +3142,7 @@ export function App() {
                     id,
                     name,
                     kind: "file_ref",
-                    mimeType: "application/octet-stream",
+                    mimeType: inferMimeTypeFromName(name),
                     uri: match.fileUri,
                     relativePath: match.relativePath,
                     absolutePath: match.absolutePath,
@@ -3118,20 +3185,31 @@ export function App() {
     const cwd = activeCwdRef.current;
     Array.from(files).forEach((file, idx) => {
       const id = `f-${Date.now()}-${idx}`;
-      if (file.type.startsWith("image/")) {
+      if (file.type.startsWith("image/") || (!file.type && isImageFileName(file.name))) {
+        const mimeType = file.type || inferMimeTypeFromName(file.name);
         const reader = new FileReader();
         reader.onload = () => {
+          const rawDataUrl = typeof reader.result === "string" ? reader.result : undefined;
+          if (!rawDataUrl) return;
           setAttachments((prev) => [
             ...prev,
             {
               id,
               name: file.name,
               kind: "image",
-              mimeType: file.type,
+              mimeType,
               sizeBytes: file.size,
-              dataUrl: typeof reader.result === "string" ? reader.result : undefined,
+              dataUrl: rawDataUrl,
             },
           ]);
+          void createImageThumbnailDataUrl(rawDataUrl).then((thumbnailDataUrl) => {
+            if (!thumbnailDataUrl) return;
+            setAttachments((prev) =>
+              prev.map((item) =>
+                item.id === id ? { ...item, thumbnailDataUrl } : item,
+              ),
+            );
+          });
         };
         reader.readAsDataURL(file);
         return;
@@ -3147,7 +3225,7 @@ export function App() {
                 id,
                 name: file.name,
                 kind: "file",
-                mimeType: file.type || "text/plain",
+                mimeType: file.type || inferMimeTypeFromName(file.name),
                 sizeBytes: file.size,
                 textContent:
                   typeof reader.result === "string" ? reader.result : undefined,
@@ -3176,7 +3254,7 @@ export function App() {
                   id,
                   name: file.name,
                   kind: "file_ref",
-                  mimeType: file.type || "application/octet-stream",
+                  mimeType: file.type || inferMimeTypeFromName(file.name),
                   sizeBytes: file.size,
                   uri: match.fileUri,
                   relativePath: match.relativePath,
@@ -3222,16 +3300,28 @@ export function App() {
         if (!file) continue;
         const reader = new FileReader();
         reader.onload = () => {
+          const rawDataUrl = typeof reader.result === "string" ? reader.result : undefined;
+          if (!rawDataUrl) return;
+          const id = `img-${Date.now()}`;
           setAttachments((prev) => [
             ...prev,
             {
-              id: `img-${Date.now()}`,
+              id,
               name: file.name || "clipboard-image.png",
               kind: "image",
               mimeType: file.type,
-              dataUrl: typeof reader.result === "string" ? reader.result : undefined,
+              sizeBytes: file.size,
+              dataUrl: rawDataUrl,
             },
           ]);
+          void createImageThumbnailDataUrl(rawDataUrl).then((thumbnailDataUrl) => {
+            if (!thumbnailDataUrl) return;
+            setAttachments((prev) =>
+              prev.map((att) =>
+                att.id === id ? { ...att, thumbnailDataUrl } : att,
+              ),
+            );
+          });
         };
         reader.readAsDataURL(file);
         flashNotice(getTranslations(languageRef.current).app.imagePastedNotice);
@@ -3661,23 +3751,27 @@ export function App() {
 
     const tr = getTranslations(languageRef.current);
     const time = nowTime(languageRef.current);
-    const attachmentNames = attachments.map((a) => a.name);
-    const displayContent = [
-      text,
-      attachmentNames.length > 0
-        ? `\n[${tr.app.attachmentsAriaLabel}: ${attachmentNames.join(", ")}]`
-        : "",
-    ]
-      .filter(Boolean)
-      .join("");
+    const messageAttachments: MessageAttachment[] = attachments.map((file) => ({
+      id: file.id,
+      name: file.name,
+      kind: file.kind,
+      mimeType: file.mimeType,
+      sizeBytes: file.sizeBytes,
+      ...(file.relativePath ? { relativePath: file.relativePath } : {}),
+      ...(file.kind === "image" && (file.thumbnailDataUrl || file.dataUrl)
+        ? { previewDataUrl: file.thumbnailDataUrl ?? file.dataUrl }
+        : {}),
+    }));
 
     const activeReply = replyTarget;
+    const userMsgId = `u-${Date.now()}`;
     const userMsg: ChatMessage = {
-      id: `u-${Date.now()}`,
+      id: userMsgId,
       role: "user",
-      content: displayContent || tr.app.attachmentsAriaLabel,
+      content: text,
       timestamp: `${tr.common.you} · ${time}`,
       ...(activeReply ? { replyTo: activeReply } : {}),
+      ...(messageAttachments.length > 0 ? { attachments: messageAttachments } : {}),
     };
 
     const threadId = activeThread.id;
@@ -3723,6 +3817,40 @@ export function App() {
     setAttachments([]);
     setReplyTarget(null);
     setPathSuggestions([]);
+
+    for (const file of snapshotAttachments) {
+      if (
+        file.kind === "image" &&
+        !file.thumbnailDataUrl &&
+        file.dataUrl &&
+        file.dataUrl.length > MAX_PERSISTED_PREVIEW_CHARS
+      ) {
+        void createImageThumbnailDataUrl(file.dataUrl).then((thumbnailDataUrl) => {
+          if (!thumbnailDataUrl) return;
+          setHistory((prev) =>
+            prev.map((item) =>
+              item.id !== threadId
+                ? item
+                : {
+                    ...item,
+                    messages: item.messages.map((m) =>
+                      m.id !== userMsgId || !m.attachments
+                        ? m
+                        : {
+                            ...m,
+                            attachments: m.attachments.map((att) =>
+                              typeof att !== "string" && att.id === file.id
+                                ? { ...att, previewDataUrl: thumbnailDataUrl }
+                                : att,
+                            ),
+                          },
+                    ),
+                  },
+            ),
+          );
+        });
+      }
+    }
 
     void (async () => {
       try {
@@ -4535,10 +4663,20 @@ export function App() {
                     <div className="attachments-bar" aria-label={t.app.attachmentsAriaLabel}>
                       {attachments.map((file) => (
                         <span key={file.id} className="attachment-chip">
-                          {file.kind === "file_ref" ? (
-                            <FolderOpen size={11} aria-hidden="true" />
+                          {file.kind === "image" && (file.thumbnailDataUrl || file.dataUrl) ? (
+                            <img
+                              src={file.thumbnailDataUrl ?? file.dataUrl}
+                              alt=""
+                              className="attachment-chip-thumb"
+                            />
                           ) : (
-                            <Paperclip size={11} aria-hidden="true" />
+                            <AttachmentFileIcon
+                              name={file.name}
+                              kind={file.kind}
+                              mimeType={file.mimeType}
+                              size={13}
+                              className="attachment-chip-icon"
+                            />
                           )}
                           <span
                             className="attachment-name"

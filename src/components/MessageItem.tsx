@@ -15,7 +15,9 @@ import {
   Terminal,
   X,
 } from "lucide-react";
+import { MessageAttachments } from "@/components/MessageAttachments";
 import { RichMessageContent } from "@/components/RichMessageContent";
+import { resolveMessageDisplay } from "@/lib/attachments";
 import { formatMessage, useI18n } from "@/lib/i18n";
 import type {
   ChatMessage,
@@ -484,10 +486,15 @@ export const MessageItem = memo(function MessageItem({
     };
   }, []);
 
+  const { text: displayContent, attachments: resolvedAttachments } = useMemo(
+    () => resolveMessageDisplay(message),
+    [message],
+  );
+
   const handleCopyMessage = () => {
-    if (!message.content || !navigator.clipboard?.writeText) return;
+    if (!displayContent || !navigator.clipboard?.writeText) return;
     void navigator.clipboard
-      .writeText(message.content)
+      .writeText(displayContent)
       .then(() => {
         setCopied(true);
         if (copyTimerRef.current !== null) {
@@ -507,7 +514,7 @@ export const MessageItem = memo(function MessageItem({
   const perm = message.permissionRequest;
   const isWaitingFirstChunk =
     Boolean(message.streaming) &&
-    !message.content &&
+    !displayContent &&
     !message.error &&
     !message.thought &&
     toolCalls.length === 0 &&
@@ -627,7 +634,11 @@ export const MessageItem = memo(function MessageItem({
           </button>
         )}
 
-        {(isWaitingFirstChunk || message.content || message.error || message.compacted) && (
+        {resolvedAttachments.length > 0 && (
+          <MessageAttachments attachments={resolvedAttachments} />
+        )}
+
+        {(isWaitingFirstChunk || displayContent || message.error || message.compacted) && (
           <div className={`msg-bubble${message.error ? " is-error" : ""}`}>
             {message.compacted && (
               <div className="compacted-badge">{t.message.contextCompacted}</div>
@@ -654,7 +665,7 @@ export const MessageItem = memo(function MessageItem({
               </div>
             ) : (
               <RichMessageContent
-                content={message.content}
+                content={displayContent}
                 isStreaming={message.streaming}
               />
             )}
@@ -760,7 +771,11 @@ export const MessageItem = memo(function MessageItem({
           </div>
         )}
 
-        {(showMeta || message.streaming || (!message.streaming && Boolean(message.content))) && (
+        {(showMeta ||
+          message.streaming ||
+          (!message.streaming &&
+            (Boolean(displayContent) ||
+              (Boolean(onReply) && resolvedAttachments.length > 0)))) && (
           <div className="msg-footer-row">
             {(showMeta || message.streaming) && (
               <span className="mono-muted">
@@ -768,34 +783,38 @@ export const MessageItem = memo(function MessageItem({
                 {message.streaming ? t.message.streamingSuffix : ""}
               </span>
             )}
-            {!message.streaming && Boolean(message.content) && (
-              <div className="msg-hover-actions">
-                <button
-                  type="button"
-                  className={`msg-hover-btn${copied ? " is-copied" : ""}`}
-                  onClick={handleCopyMessage}
-                  aria-label={t.message.copyMessageAriaLabel}
-                  title={copied ? t.common.copied : t.message.copyMessageAriaLabel}
-                >
-                  {copied ? (
-                    <Check size={12} aria-hidden="true" />
-                  ) : (
-                    <Copy size={12} aria-hidden="true" />
+            {!message.streaming &&
+              (Boolean(displayContent) ||
+                (Boolean(onReply) && resolvedAttachments.length > 0)) && (
+                <div className="msg-hover-actions">
+                  {Boolean(displayContent) && (
+                    <button
+                      type="button"
+                      className={`msg-hover-btn${copied ? " is-copied" : ""}`}
+                      onClick={handleCopyMessage}
+                      aria-label={t.message.copyMessageAriaLabel}
+                      title={copied ? t.common.copied : t.message.copyMessageAriaLabel}
+                    >
+                      {copied ? (
+                        <Check size={12} aria-hidden="true" />
+                      ) : (
+                        <Copy size={12} aria-hidden="true" />
+                      )}
+                    </button>
                   )}
-                </button>
-                {onReply && (
-                  <button
-                    type="button"
-                    className="msg-hover-btn"
-                    onClick={() => onReply(message)}
-                    aria-label={t.message.replyMessageAriaLabel}
-                    title={t.message.replyMessageAriaLabel}
-                  >
-                    <Reply size={12} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            )}
+                  {onReply && (
+                    <button
+                      type="button"
+                      className="msg-hover-btn"
+                      onClick={() => onReply(message)}
+                      aria-label={t.message.replyMessageAriaLabel}
+                      title={t.message.replyMessageAriaLabel}
+                    >
+                      <Reply size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              )}
           </div>
         )}
       </div>

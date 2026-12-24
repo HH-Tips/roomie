@@ -19,10 +19,18 @@ export interface AttachedFileItem {
   mimeType: string;
   sizeBytes?: number;
   dataUrl?: string;
+  thumbnailDataUrl?: string;
   textContent?: string;
   uri?: string;
   relativePath?: string;
   absolutePath?: string;
+}
+
+export interface ImageFileData {
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
 }
 
 export type SttBackendKind =

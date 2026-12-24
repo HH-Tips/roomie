@@ -12,6 +12,7 @@ import type {
   HarnessDescriptor,
   HistoryItem,
   HistorySearchHit,
+  ImageFileData,
   LocalDiscoveryCandidate,
   MascotDefinition,
   MascotDeleteRequest,
@@ -428,6 +429,11 @@ export const ipc = {
       nameOrPath,
       sizeBytes: sizeBytes ?? null,
     });
+  },
+
+  async readImageFile(path: string): Promise<ImageFileData> {
+    requireTauri();
+    return invoke<ImageFileData>("context_read_image_file", { path });
   },
 
   async scanSecrets(text: string): Promise<SecretFinding[]> {
