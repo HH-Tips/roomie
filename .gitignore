@@ -20,6 +20,7 @@ Thumbs.db
 .vscode/
 !.vscode/extensions.json
 .idea/
+install.sh
 
 # Frontend (Node / Vite)
 node_modules/
