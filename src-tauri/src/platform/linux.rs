@@ -2,11 +2,11 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 
 use gtk::glib::object::ObjectType;
-use gtk::glib::prelude::ToVariant;
-use gtk::prelude::{GtkWindowExt, WidgetExt};
+use gtk::glib::prelude::{ObjectExt, ToVariant};
+use gtk::prelude::{CssProviderExt, GtkWindowExt, WidgetExt};
 
 use crate::error::{AppError, AppResult};
 use crate::platform::{
@@ -1176,6 +1176,86 @@ impl LinuxOverlay {
     }
 }
 
+const ROOMIE_GTK_SCROLLBAR_CSS: &str = r#"
+scrollbar,
+scrollbar.vertical,
+scrollbar.horizontal,
+scrollbar trough,
+scrollbar.vertical trough,
+scrollbar.horizontal trough,
+scrollbar:hover trough,
+scrollbar.vertical:hover trough,
+scrollbar.horizontal:hover trough {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+
+scrollbar.vertical slider,
+scrollbar.vertical:hover slider,
+scrollbar.vertical slider:hover,
+scrollbar.vertical slider:active {
+  min-width: 6px;
+  min-height: 28px;
+  margin: 0;
+  border: none;
+  box-shadow: none;
+  border-radius: 9999px;
+  background-image: none;
+}
+
+scrollbar.horizontal slider,
+scrollbar.horizontal:hover slider,
+scrollbar.horizontal slider:hover,
+scrollbar.horizontal slider:active {
+  min-height: 6px;
+  min-width: 28px;
+  margin: 0;
+  border: none;
+  box-shadow: none;
+  border-radius: 9999px;
+  background-image: none;
+}
+
+scrollbar slider {
+  background-color: rgba(148, 163, 184, 0.28);
+}
+
+scrollbar slider:hover,
+scrollbar slider:active {
+  background-color: rgba(148, 163, 184, 0.48);
+}
+"#;
+
+static GTK_SCROLLBARS_CONFIGURED: Once = Once::new();
+
+fn configure_gtk_scrollbars(window: &tauri::WebviewWindow) {
+    GTK_SCROLLBARS_CONFIGURED.call_once(|| {
+        let _ = run_on_gtk_main_sync(window, || {
+            if let Some(settings) = gtk::Settings::default() {
+                settings.set_property("gtk-overlay-scrolling", false);
+            }
+            if let Some(screen) = gtk::gdk::Screen::default() {
+                let provider = gtk::CssProvider::new();
+                if provider
+                    .load_from_data(ROOMIE_GTK_SCROLLBAR_CSS.as_bytes())
+                    .is_ok()
+                {
+                    gtk::StyleContext::add_provider_for_screen(
+                        &screen,
+                        &provider,
+                        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                    );
+                }
+            }
+            Ok(())
+        });
+    });
+}
+
 impl PlatformOverlay for LinuxOverlay {
     fn backend(&self) -> OverlayBackend {
         if self.normal_window_active.load(Ordering::Acquire) {
@@ -1222,6 +1302,7 @@ impl PlatformOverlay for LinuxOverlay {
         initial_height_px: u16,
         prefer_normal_window: bool,
     ) -> AppResult<()> {
+        configure_gtk_scrollbars(window);
         let on_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
         let on_kde = is_kde_session();
 
