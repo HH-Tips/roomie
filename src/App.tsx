@@ -58,7 +58,12 @@ import { MascotDeleteModal } from "@/components/MascotDeleteModal";
 import { McpDeleteModal } from "@/components/McpDeleteModal";
 import { McpSaveModal } from "@/components/McpSaveModal";
 import { SkillDeleteModal } from "@/components/SkillDeleteModal";
-import { WorkspaceSidebar } from "@/components/WorkspaceSidebar";
+import {
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  WorkspaceSidebar,
+} from "@/components/WorkspaceSidebar";
 import { MessageItem } from "@/components/MessageItem";
 import {
   SettingsPanel,
@@ -448,6 +453,27 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 860 : true,
   );
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    if (typeof window === "undefined") return SIDEBAR_DEFAULT_WIDTH;
+    try {
+      const raw = Number(window.localStorage.getItem("roomie.sidebarWidth"));
+      if (Number.isFinite(raw) && raw >= SIDEBAR_MIN_WIDTH && raw <= SIDEBAR_MAX_WIDTH) {
+        return Math.round(raw);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return SIDEBAR_DEFAULT_WIDTH;
+  });
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("roomie.sidebarWidth", String(Math.round(sidebarWidth)));
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [sidebarWidth]);
   const [searchFocusTick, setSearchFocusTick] = useState(0);
   const [historyQuery, setHistoryQuery] = useState("");
   const [historySearchHits, setHistorySearchHits] = useState<
@@ -2079,21 +2105,13 @@ export function App() {
         }
         if (lower === "b") {
           e.preventDefault();
-          const toggleSidebar = () => {
-            setActiveTab("chat");
-            setSidebarOpen((prev) => {
-              const next = !prev;
-              if (!isCompactViewport) {
-                userCollapsedSidebarRef.current = !next;
-              }
-              return next;
-            });
-          };
-          if (activeTab === "settings" && settingsPanelRef.current) {
-            settingsPanelRef.current.requestLeave(toggleSidebar);
-          } else {
-            toggleSidebar();
-          }
+          setSidebarOpen((prev) => {
+            const next = !prev;
+            if (!isCompactViewport) {
+              userCollapsedSidebarRef.current = !next;
+            }
+            return next;
+          });
           return;
         }
         if (lower === "n") {
@@ -2434,6 +2452,7 @@ export function App() {
       (isCompactViewport && sidebarOpen) ||
       pttState !== "idle" ||
       isResizing ||
+      isResizingSidebar ||
       isDragging ||
       Boolean(handoffState) ||
       Boolean(document.querySelector('[data-roomie-modal-open="true"]')) ||
@@ -3980,36 +3999,34 @@ export function App() {
         >
           <header className="drawer-header">
             <div className="header-left">
-              {activeTab === "chat" && (
-                <button
-                  type="button"
-                  className={`ctrl-btn icon-only topbar-sidebar-btn${sidebarOpen ? " is-active" : ""}${
-                    !sidebarOpen && unreadChatsCount > 0 ? " has-badge" : ""
-                  }`}
-                  aria-label={
-                    !sidebarOpen && unreadChatsCount > 0
-                      ? `${t.app.toggleSidebarAriaLabel} (${formatMessage(t.app.unreadChatsAriaLabel, { count: unreadChatsCount })})`
-                      : t.app.toggleSidebarAriaLabel
-                  }
-                  aria-expanded={sidebarOpen}
-                  aria-controls="workspace-sidebar"
-                  title={t.app.toggleSidebarTitle}
-                  onClick={() => {
-                    setSidebarOpen((prev) => {
-                      const next = !prev;
-                      if (!isCompactViewport) {
-                        userCollapsedSidebarRef.current = !next;
-                      }
-                      return next;
-                    });
-                  }}
-                >
-                  <PanelLeft size={15} aria-hidden="true" />
-                  {!sidebarOpen && unreadChatsCount > 0 && (
-                    <span className="ctrl-btn-badge" aria-hidden="true" />
-                  )}
-                </button>
-              )}
+              <button
+                type="button"
+                className={`ctrl-btn icon-only topbar-sidebar-btn${sidebarOpen ? " is-active" : ""}${
+                  !sidebarOpen && unreadChatsCount > 0 ? " has-badge" : ""
+                }`}
+                aria-label={
+                  !sidebarOpen && unreadChatsCount > 0
+                    ? `${t.app.toggleSidebarAriaLabel} (${formatMessage(t.app.unreadChatsAriaLabel, { count: unreadChatsCount })})`
+                    : t.app.toggleSidebarAriaLabel
+                }
+                aria-expanded={sidebarOpen}
+                aria-controls={activeTab === "chat" ? "workspace-sidebar" : "settings-sidebar"}
+                title={t.app.toggleSidebarTitle}
+                onClick={() => {
+                  setSidebarOpen((prev) => {
+                    const next = !prev;
+                    if (!isCompactViewport) {
+                      userCollapsedSidebarRef.current = !next;
+                    }
+                    return next;
+                  });
+                }}
+              >
+                <PanelLeft size={15} aria-hidden="true" />
+                {!sidebarOpen && unreadChatsCount > 0 && (
+                  <span className="ctrl-btn-badge" aria-hidden="true" />
+                )}
+              </button>
 
               <div className="brand">
                 <span className="brand-icon" aria-hidden="true">
@@ -4144,6 +4161,7 @@ export function App() {
               <WorkspaceSidebar
                 isOpen={sidebarOpen}
                 isCompact={isCompactViewport}
+                width={sidebarWidth}
                 drawerIsOpen={drawerState.isOpen}
                 activeHarness={activeHarness}
                 activeHarnessId={activeThread.harnessId}
@@ -4207,6 +4225,9 @@ export function App() {
                 }}
                 onRename={handleRenameSession}
                 onDelete={handleCloseSession}
+                onResizeWidth={setSidebarWidth}
+                onResetWidth={() => setSidebarWidth(SIDEBAR_DEFAULT_WIDTH)}
+                onResizingChange={setIsResizingSidebar}
                 onClose={() => setSidebarOpen(false)}
               />
 
@@ -4826,6 +4847,7 @@ export function App() {
             <SettingsPanel
               ref={settingsPanelRef}
               settings={settings}
+              sidebarOpen={sidebarOpen}
               sttConfig={sttConfig}
               sttHasApiKey={sttHasApiKey}
               activeHarnessId={activeThread.harnessId}

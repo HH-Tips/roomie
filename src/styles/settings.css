@@ -21,6 +21,21 @@
   flex-direction: column;
   gap: 6px;
   overflow-y: auto;
+  overflow-x: hidden;
+  transition: width var(--duration-drawer) var(--ease-state),
+    padding var(--duration-drawer) var(--ease-state),
+    border-color var(--duration-drawer) var(--ease-state),
+    opacity var(--duration-fast) var(--ease-state);
+}
+
+.settings-sidebar.is-collapsed {
+  width: 0;
+  min-width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-right-width: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .settings-sidebar-heading {
@@ -182,13 +197,16 @@
     flex-direction: column;
   }
 
-  .settings-sidebar {
+  .settings-sidebar,
+  .settings-sidebar.is-collapsed {
     width: 100%;
     padding: 8px 10px;
     border-right: none;
     border-bottom: 1px solid var(--border-subtle);
     overflow-x: auto;
     overflow-y: hidden;
+    opacity: 1;
+    pointer-events: auto;
   }
 
   .settings-sidebar-heading {

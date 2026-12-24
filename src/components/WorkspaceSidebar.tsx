@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   Check,
   Copy,
@@ -25,10 +25,14 @@ import type {
 } from "@/types";
 
 const HISTORY_PAGE_SIZE = 40;
+export const SIDEBAR_DEFAULT_WIDTH = 252;
+export const SIDEBAR_MIN_WIDTH = 200;
+export const SIDEBAR_MAX_WIDTH = 440;
 
 interface WorkspaceSidebarProps {
   isOpen: boolean;
   isCompact: boolean;
+  width: number;
   drawerIsOpen: boolean;
   activeHarness: HarnessDescriptor | undefined;
   activeHarnessId: string;
@@ -52,12 +56,16 @@ interface WorkspaceSidebarProps {
   onSelect: (id: string) => void;
   onRename?: (id: string, nextTitle: string) => void;
   onDelete?: (id: string) => void;
+  onResizeWidth: (nextWidth: number) => void;
+  onResetWidth: () => void;
+  onResizingChange?: (resizing: boolean) => void;
   onClose: () => void;
 }
 
 export function WorkspaceSidebar({
   isOpen,
   isCompact,
+  width,
   drawerIsOpen,
   activeHarness,
   activeHarnessId,
@@ -81,15 +89,67 @@ export function WorkspaceSidebar({
   onSelect,
   onRename,
   onDelete,
+  onResizeWidth,
+  onResetWidth,
+  onResizingChange,
   onClose,
 }: WorkspaceSidebarProps) {
   const { t } = useI18n();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
   const [visibleLimit, setVisibleLimit] = useState(HISTORY_PAGE_SIZE);
+  const [isResizing, setIsResizing] = useState(false);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const skipBlurCommitRef = useRef(false);
+  const resizeStartRef = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  const clampWidth = (raw: number) => {
+    const viewportCap =
+      typeof window !== "undefined"
+        ? Math.max(SIDEBAR_MIN_WIDTH, window.innerWidth - 320)
+        : SIDEBAR_MAX_WIDTH;
+    const max = Math.min(SIDEBAR_MAX_WIDTH, viewportCap);
+    return Math.round(Math.min(max, Math.max(SIDEBAR_MIN_WIDTH, raw)));
+  };
+
+  const handleResizePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (isCompact || !isOpen || e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    resizeStartRef.current = { startX: e.clientX, startWidth: width };
+    setIsResizing(true);
+    onResizingChange?.(true);
+  };
+
+  const handleResizePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const start = resizeStartRef.current;
+    if (!start) return;
+    const delta = e.clientX - start.startX;
+    onResizeWidth(clampWidth(start.startWidth + delta));
+  };
+
+  const handleResizePointerEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!resizeStartRef.current) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    resizeStartRef.current = null;
+    setIsResizing(false);
+    onResizingChange?.(false);
+  };
+
+  const handleResizeKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (isCompact || !isOpen) return;
+    const step = e.shiftKey ? 32 : 12;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      onResizeWidth(clampWidth(width - step));
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      onResizeWidth(clampWidth(width + step));
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) {
@@ -199,7 +259,12 @@ export function WorkspaceSidebar({
       )}
       <aside
         id="workspace-sidebar"
-        className={`workspace-sidebar${isOpen ? " is-open" : ""}${isCompact ? " is-compact" : ""}`}
+        className={`workspace-sidebar${isOpen ? " is-open" : ""}${isCompact ? " is-compact" : ""}${isResizing ? " is-resizing" : ""}`}
+        style={
+          !isCompact
+            ? ({ "--sidebar-width": `${width}px` } as CSSProperties)
+            : undefined
+        }
         aria-label={t.history.title}
         aria-hidden={!isOpen}
         inert={!isOpen ? true : undefined}
@@ -499,6 +564,25 @@ export function WorkspaceSidebar({
             )}
           </div>
         </div>
+        {!isCompact && isOpen && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t.app.resizeSidebarAriaLabel}
+            aria-valuemin={SIDEBAR_MIN_WIDTH}
+            aria-valuemax={SIDEBAR_MAX_WIDTH}
+            aria-valuenow={Math.round(width)}
+            tabIndex={0}
+            title={t.app.resizeSidebarTitle}
+            className={`sidebar-resize-handle${isResizing ? " is-resizing" : ""}`}
+            onPointerDown={handleResizePointerDown}
+            onPointerMove={handleResizePointerMove}
+            onPointerUp={handleResizePointerEnd}
+            onPointerCancel={handleResizePointerEnd}
+            onDoubleClick={onResetWidth}
+            onKeyDown={handleResizeKeyDown}
+          />
+        )}
       </aside>
     </>
   );

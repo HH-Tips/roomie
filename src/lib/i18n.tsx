@@ -57,6 +57,8 @@ export interface Translations {
     historyTitle: string;
     toggleSidebarAriaLabel: string;
     toggleSidebarTitle: string;
+    resizeSidebarAriaLabel: string;
+    resizeSidebarTitle: string;
     unreadChatsAriaLabel: string;
     copyCwdTitle: string;
     cwdCopiedNotice: string;
@@ -565,6 +567,8 @@ const en: Translations = {
     historyTitle: "Chat history",
     toggleSidebarAriaLabel: "Toggle sidebar",
     toggleSidebarTitle: "Toggle sidebar (Ctrl+B)",
+    resizeSidebarAriaLabel: "Resize sidebar",
+    resizeSidebarTitle: "Drag to resize sidebar (double-click to reset)",
     unreadChatsAriaLabel: "{count} unread conversation(s)",
     copyCwdTitle: "Click to copy working directory",
     cwdCopiedNotice: "Working directory copied.",
@@ -1128,6 +1132,8 @@ const it: Translations = {
     historyTitle: "Cronologia chat",
     toggleSidebarAriaLabel: "Mostra/nascondi barra laterale",
     toggleSidebarTitle: "Mostra/nascondi barra laterale (Ctrl+B)",
+    resizeSidebarAriaLabel: "Ridimensiona barra laterale",
+    resizeSidebarTitle: "Trascina per ridimensionare la barra laterale (doppio clic per ripristinare)",
     unreadChatsAriaLabel: "{count} conversazioni non lette",
     copyCwdTitle: "Clicca per copiare la cartella di lavoro",
     cwdCopiedNotice: "Cartella di lavoro copiata.",

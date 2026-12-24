@@ -159,6 +159,7 @@ function isSttConfigEqual(a: SttConfig, b: SttConfig): boolean {
 
 interface SettingsPanelProps {
   settings: DrawerSettings;
+  sidebarOpen?: boolean;
   sttConfig: SttConfig;
   sttHasApiKey: boolean;
   activeHarnessId: string;
@@ -341,6 +342,7 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
   function SettingsPanel(
     {
       settings,
+      sidebarOpen = true,
       sttConfig,
       sttHasApiKey,
       activeHarnessId,
@@ -966,10 +968,12 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       className="settings-panel"
     >
       <nav
-        className="settings-sidebar"
+        id="settings-sidebar"
+        className={`settings-sidebar${sidebarOpen ? "" : " is-collapsed"}`}
         role="tablist"
         aria-orientation="vertical"
         aria-label={t.settings.subnavAriaLabel}
+        aria-hidden={!sidebarOpen}
       >
         <div className="settings-sidebar-heading">{t.app.tabSettings}</div>
         <div className="settings-sidebar-list">

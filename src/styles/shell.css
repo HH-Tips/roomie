@@ -637,6 +637,7 @@ html.dark .perm-badge.full_auto {
 }
 
 .workspace-sidebar {
+  position: relative;
   flex-shrink: 0;
   width: 0;
   min-width: 0;
@@ -648,8 +649,45 @@ html.dark .perm-badge.full_auto {
 }
 
 .workspace-sidebar.is-open {
-  width: 252px;
+  width: var(--sidebar-width, 252px);
   border-right: 1px solid var(--border-subtle);
+}
+
+.workspace-sidebar.is-resizing {
+  transition: none;
+}
+
+.sidebar-resize-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 10;
+  touch-action: none;
+  user-select: none;
+}
+
+.sidebar-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 2px;
+  background: transparent;
+  transition: background-color var(--duration-fast) var(--ease-state);
+}
+
+.sidebar-resize-handle:hover::after,
+.sidebar-resize-handle:focus-visible::after,
+.sidebar-resize-handle.is-resizing::after {
+  background: var(--accent-blue);
+}
+
+.sidebar-resize-handle:focus-visible {
+  outline: none;
 }
 
 .workspace-sidebar.is-compact {
@@ -687,7 +725,7 @@ html.dark .perm-badge.full_auto {
 }
 
 .workspace-sidebar-inner {
-  width: 252px;
+  width: var(--sidebar-width, 252px);
   height: 100%;
   display: flex;
   flex-direction: column;

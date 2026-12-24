@@ -5,7 +5,11 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Added
+- **Barra laterale ridimensionabile (`src/components/WorkspaceSidebar.tsx`, `src/App.tsx`, `src/styles/shell.css`, `src/lib/i18n.tsx`):** aggiunta una maniglia di ridimensionamento verticale sul bordo destro di `WorkspaceSidebar` (`200–440 px`, con doppio clic per ripristinare `252 px`, supporto tastiera `ArrowLeft`/`ArrowRight`, sospensione dell'auto-collasso durante il trascinamento e persistenza della larghezza in `localStorage`).
+
 ### Changed
+- **Pulsante barra laterale sempre visibile anche in Impostazioni (`src/App.tsx`, `src/components/SettingsPanel.tsx`, `src/styles/settings.css`):** mantenuto il pulsante di collasso della barra laterale (e il comportamento di `Ctrl+B`) nella top bar anche quando è aperta la scheda **Impostazioni**, così l'icona e la scritta **Roomie** non si spostano nel cambio scheda; in modalità desktop il pulsante collassa ed espande la rail verticale delle impostazioni.
 - **Restyle completo UI/UX ("Quiet Tactile Studio") e architettura CSS modulare (`index.html`, `src/App.tsx`, `src/components/WorkspaceSidebar.tsx`, `src/components/SettingsPanel.tsx`, `src/components/CollapsedHandle.tsx`, `src/components/*Modal.tsx`, `src/lib/i18n.tsx`, `src/styles.css`, `src/styles/`):**
   - **Nuova palette e tipografia:** introdotti i temi *Warm Obsidian* (dark) e *Soft Alabaster* (light) con bordi hairline, gerarchia tipografica `Plus Jakarta Sans` + `Inter` + `JetBrains Mono` e favicon SVG inline (eliminato il 404 su `/favicon.ico`).
   - **Top bar unificata e `WorkspaceSidebar`:** sostituiti il doppio header chat e la coppia `.assistant-pane` + `HistoryDrawer.tsx` (rimosso) con un'unica top bar da `46 px` (toggle sidebar `Ctrl+B` con badge non letti, brand, switcher `Chat`/`Impostazioni`, titolo chat centrale, `Apri in…`, pill permessi, `Pin`, collasso) e una barra laterale unificata (card mascotte compatta, switcher harness a 2 colonne, pill `cwd` cliccabile, pulsante *Nuova chat*, ricerca inline FTS5 con `Ctrl+K` e cronologia raggruppata). Su viewport compatti si trasforma in overlay slide-over con scrim e chiusura con `Esc` senza bloccare l'auto-collasso in modalità desktop ancorata.
