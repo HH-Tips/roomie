@@ -860,12 +860,20 @@ pub fn run() {
                 }
             }
 
+            let initial_fs = overlay_for_setup.is_fullscreen_active();
             if let Ok(Some(initial_state)) =
-                state_for_setup.set_fullscreen_suppressed(overlay_for_setup.is_fullscreen_active())
+                state_for_setup.set_fullscreen_suppressed(initial_fs)
             {
+                if let Some(win) = get_main_window(app.handle()) {
+                    let _ = overlay_for_setup.set_fullscreen_suppressed(&win, initial_fs);
+                }
                 let _ = app
                     .handle()
                     .emit(crate::drawer::DRAWER_STATE_EVENT, &initial_state);
+            } else if initial_fs {
+                if let Some(win) = get_main_window(app.handle()) {
+                    let _ = overlay_for_setup.set_fullscreen_suppressed(&win, true);
+                }
             }
 
             let monitor_stop = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
@@ -898,6 +906,9 @@ pub fn run() {
                         if let Ok(Some(next_state)) =
                             monitor_state.set_fullscreen_suppressed(is_fs)
                         {
+                            if let Some(win) = get_main_window(&monitor_app) {
+                                let _ = monitor_overlay.set_fullscreen_suppressed(&win, is_fs);
+                            }
                             let _ =
                                 monitor_app.emit(crate::drawer::DRAWER_STATE_EVENT, &next_state);
                         }

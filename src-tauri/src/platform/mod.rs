@@ -774,6 +774,16 @@ pub trait PlatformOverlay: Send + Sync {
         Ok(())
     }
 
+    /// Notifica l'overlay quando un'app/gioco fullscreen è attivo, così quando il drawer è
+    /// collassato la finestra diventa completamente click-through e cede la priorità z-order.
+    fn set_fullscreen_suppressed(
+        &self,
+        _window: &tauri::WebviewWindow,
+        _suppressed: bool,
+    ) -> AppResult<()> {
+        Ok(())
+    }
+
     /// Espande temporaneamente la finestra OS durante il drag verticale e la ripristina al rilascio.
     /// Ritorna l'altezza massima logica consentita per il drawer (se disponibile).
     fn set_vertical_resize_active(

@@ -65,6 +65,12 @@
   cursor: pointer;
 }
 
+.hover-zone.is-fullscreen-suppressed {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .collapsed-handle-bar {
   margin-top: 2px;
   width: 176px;

@@ -442,6 +442,8 @@ function insertTextIntoInputElement(
 export function App() {
   const tauriConnected = isTauriRuntime();
   const [drawerState, setDrawerState] = useState<DrawerState>(DEFAULT_DRAWER_STATE);
+  const drawerStateRef = useRef<DrawerState>(drawerState);
+  drawerStateRef.current = drawerState;
   const [settings, setSettings] = useState<DrawerSettings>(DEFAULT_DRAWER_SETTINGS);
   const language: Language = settings.language === "it" ? "it" : "en";
   const t = getTranslations(language);
@@ -759,7 +761,24 @@ export function App() {
   useEffect(() => {
     const handleContextMenu = (e: MouseEvent) => {
       e.preventDefault();
+      if (
+        !drawerStateRef.current.isOpen ||
+        drawerStateRef.current.isFullscreenSuppressed ||
+        document.hidden
+      ) {
+        setContextMenu(null);
+        return;
+      }
       const target = e.target as HTMLElement | null;
+      if (
+        !target ||
+        target.closest(".hover-zone") ||
+        (!target.closest(".drawer-shell") &&
+          !target.closest('[data-roomie-modal-open="true"]'))
+      ) {
+        setContextMenu(null);
+        return;
+      }
       const selectionText = window.getSelection()?.toString() ?? "";
       const tr = getTranslations(languageRef.current);
       const items: ContextMenuEntry[] = [];
@@ -986,9 +1005,25 @@ export function App() {
       setContextMenu({ x: e.clientX, y: e.clientY, items });
     };
 
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        setContextMenu(null);
+      }
+    };
+
     document.addEventListener("contextmenu", handleContextMenu);
-    return () => document.removeEventListener("contextmenu", handleContextMenu);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("contextmenu", handleContextMenu);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!drawerState.isOpen || drawerState.isFullscreenSuppressed) {
+      setContextMenu(null);
+    }
+  }, [drawerState.isOpen, drawerState.isFullscreenSuppressed]);
 
   useEffect(() => {
     if (!tauriConnected) {
@@ -2289,6 +2324,7 @@ export function App() {
   const handleCollapse = async () => {
     if (drawerState.isNormalWindow) return;
     clearTimers();
+    setContextMenu(null);
     if (isCompactViewport) setSidebarOpen(false);
     if (!tauriConnected) {
       setDrawerState((prev) => ({ ...prev, isOpen: false }));
@@ -5281,7 +5317,7 @@ export function App() {
           }
         />
       )}
-      {contextMenu && (
+      {contextMenu && drawerState.isOpen && !drawerState.isFullscreenSuppressed && (
         <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}

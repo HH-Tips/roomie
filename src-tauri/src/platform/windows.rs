@@ -33,9 +33,9 @@ use windows_sys::Win32::UI::Shell::SHQueryUserNotificationState;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetDesktopWindow, GetForegroundWindow, GetMessageW, GetShellWindow,
     GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindow, PostThreadMessageW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, MSG,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_HOTKEY, WM_QUIT, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW,
+    IsWindow, PostThreadMessageW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST,
+    HWND_TOPMOST, MSG, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_HOTKEY,
+    WM_QUIT, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 use crate::error::{AppError, AppResult};
@@ -51,8 +51,8 @@ use crate::platform::{
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Applica gli stili estesi Win32 per l'overlay topmost (`WS_EX_TOOLWINDOW` e `WS_EX_NOACTIVATE` quando collassato).
-fn apply_win32_overlay_styles(hwnd: HWND, is_open: bool) {
+/// Applica gli stili estesi Win32 per l'overlay (`WS_EX_TOOLWINDOW` e `WS_EX_NOACTIVATE` quando collassato).
+fn apply_win32_overlay_styles(hwnd: HWND, is_open: bool, keep_topmost: bool) {
     if hwnd.is_null() {
         return;
     }
@@ -68,9 +68,14 @@ fn apply_win32_overlay_styles(hwnd: HWND, is_open: bool) {
         if next != current {
             SetWindowLongW(hwnd, GWL_EXSTYLE, next);
         }
+        let z_insert_after = if keep_topmost {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
         SetWindowPos(
             hwnd,
-            HWND_TOPMOST,
+            z_insert_after,
             0,
             0,
             0,
@@ -131,6 +136,7 @@ impl Default for HandleHotState {
 fn apply_win32_input_region(
     window: &tauri::WebviewWindow,
     is_open: bool,
+    keep_topmost: bool,
     shared: &HandleHotState,
 ) -> AppResult<()> {
     let hwnd = window
@@ -175,7 +181,7 @@ fn apply_win32_input_region(
 
     // Ri-applica sempre `WS_EX_TOOLWINDOW` / `WS_EX_NOACTIVATE` dopo `set_ignore_cursor_events`,
     // perché tao ricalcola `GWL_EXSTYLE` quando aggiorna il flag ignore-cursor.
-    apply_win32_overlay_styles(hwnd, is_open);
+    apply_win32_overlay_styles(hwnd, is_open, keep_topmost);
     Ok(())
 }
 
@@ -247,6 +253,8 @@ fn is_foreground_window_borderless_fullscreen() -> bool {
 pub struct WindowsOverlay {
     drawer_open: Arc<AtomicBool>,
     normal_window_active: Arc<AtomicBool>,
+    fullscreen_suppressed: Arc<AtomicBool>,
+    dialog_lowered: Arc<AtomicBool>,
     hot: Arc<HandleHotState>,
     poller_started: AtomicBool,
 }
@@ -256,6 +264,8 @@ impl Default for WindowsOverlay {
         Self {
             drawer_open: Arc::new(AtomicBool::new(true)),
             normal_window_active: Arc::new(AtomicBool::new(false)),
+            fullscreen_suppressed: Arc::new(AtomicBool::new(false)),
+            dialog_lowered: Arc::new(AtomicBool::new(false)),
             hot: Arc::new(HandleHotState::default()),
             poller_started: AtomicBool::new(false),
         }
@@ -267,6 +277,8 @@ fn spawn_cursor_poller(
     hwnd_raw: isize,
     drawer_open: Arc<AtomicBool>,
     normal_window_active: Arc<AtomicBool>,
+    fullscreen_suppressed: Arc<AtomicBool>,
+    dialog_lowered: Arc<AtomicBool>,
     hot: Arc<HandleHotState>,
 ) {
     let _ = std::thread::Builder::new()
@@ -284,6 +296,16 @@ fn spawn_cursor_poller(
                 if normal_window_active.load(Ordering::Relaxed)
                     || drawer_open.load(Ordering::Relaxed)
                 {
+                    continue;
+                }
+
+                if fullscreen_suppressed.load(Ordering::Acquire) {
+                    if !hot.ignoring.load(Ordering::Relaxed) {
+                        let _ = window.set_ignore_cursor_events(true);
+                        hot.ignoring.store(true, Ordering::Relaxed);
+                        let _ = window.set_always_on_top(false);
+                        apply_win32_overlay_styles(hwnd, false, false);
+                    }
                     continue;
                 }
 
@@ -317,9 +339,10 @@ fn spawn_cursor_poller(
                 let want_ignore = !inside;
 
                 if want_ignore != hot.ignoring.load(Ordering::Relaxed) {
+                    let keep_topmost = !dialog_lowered.load(Ordering::Acquire);
                     let _ = window.set_ignore_cursor_events(want_ignore);
                     hot.ignoring.store(want_ignore, Ordering::Relaxed);
-                    apply_win32_overlay_styles(hwnd, false);
+                    apply_win32_overlay_styles(hwnd, false, keep_topmost);
                 }
             }
         });
@@ -338,6 +361,18 @@ impl WindowsOverlay {
             *guard = None;
         }
         Ok(())
+    }
+    fn sync_overlay_interaction(&self, window: &tauri::WebviewWindow) -> AppResult<()> {
+        if self.normal_window_active.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let is_open = self.drawer_open.load(Ordering::Relaxed);
+        let fullscreen_suppressed = self.fullscreen_suppressed.load(Ordering::Acquire);
+        let dialog_lowered = self.dialog_lowered.load(Ordering::Acquire);
+        let should_lower = dialog_lowered || (!is_open && fullscreen_suppressed);
+        let keep_topmost = !should_lower;
+        let _ = window.set_always_on_top(keep_topmost);
+        apply_win32_input_region(window, is_open, keep_topmost, &self.hot)
     }
 }
 
@@ -362,6 +397,7 @@ impl PlatformOverlay for WindowsOverlay {
         self.normal_window_active
             .store(prefer_normal_window, Ordering::Release);
         self.hot.ignoring.store(false, Ordering::Relaxed);
+        self.poller_started.store(false, Ordering::Relaxed);
         if let Ok(mut guard) = self.hot.hot_rect.lock() {
             *guard = None;
         }
@@ -411,8 +447,12 @@ impl PlatformOverlay for WindowsOverlay {
         if let Ok(h) = window.hwnd() {
             strip_win32_window_chrome(h.0 as HWND);
         }
+        let is_open = self.drawer_open.load(Ordering::Relaxed);
+        let fullscreen_suppressed = self.fullscreen_suppressed.load(Ordering::Acquire);
+        let dialog_lowered = self.dialog_lowered.load(Ordering::Acquire);
+        let keep_topmost = !(dialog_lowered || (!is_open && fullscreen_suppressed));
         window
-            .set_always_on_top(true)
+            .set_always_on_top(keep_topmost)
             .map_err(|e| AppError::Platform(e.to_string()))?;
         window
             .set_skip_taskbar(true)
@@ -420,11 +460,7 @@ impl PlatformOverlay for WindowsOverlay {
         let _ = window.set_visible_on_all_workspaces(true);
         window.show().map_err(|e| AppError::Platform(e.to_string()))?;
         let _ = position_top_center_with_width(window, sized.map(|(w, _)| w));
-        let _ = apply_win32_input_region(
-            window,
-            self.drawer_open.load(Ordering::Relaxed),
-            &self.hot,
-        );
+        let _ = apply_win32_input_region(window, is_open, keep_topmost, &self.hot);
 
         if let Ok(h) = window.hwnd() {
             let hwnd_raw = h.0 as isize;
@@ -434,6 +470,8 @@ impl PlatformOverlay for WindowsOverlay {
                     hwnd_raw,
                     Arc::clone(&self.drawer_open),
                     Arc::clone(&self.normal_window_active),
+                    Arc::clone(&self.fullscreen_suppressed),
+                    Arc::clone(&self.dialog_lowered),
                     Arc::clone(&self.hot),
                 );
             }
@@ -450,7 +488,7 @@ impl PlatformOverlay for WindowsOverlay {
             return Ok(());
         }
         self.drawer_open.store(is_open, Ordering::Relaxed);
-        apply_win32_input_region(window, is_open, &self.hot)
+        self.sync_overlay_interaction(window)
     }
 
     fn set_dialog_overlay_lowered(
@@ -461,8 +499,23 @@ impl PlatformOverlay for WindowsOverlay {
         if self.normal_window_active.load(Ordering::Acquire) {
             return Ok(());
         }
-        let _ = window.set_always_on_top(!lowered);
-        Ok(())
+        self.dialog_lowered.store(lowered, Ordering::Release);
+        self.sync_overlay_interaction(window)
+    }
+
+    fn set_fullscreen_suppressed(
+        &self,
+        window: &tauri::WebviewWindow,
+        suppressed: bool,
+    ) -> AppResult<()> {
+        let prev = self.fullscreen_suppressed.swap(suppressed, Ordering::AcqRel);
+        if self.normal_window_active.load(Ordering::Acquire)
+            || self.drawer_open.load(Ordering::Relaxed)
+            || prev == suppressed
+        {
+            return Ok(());
+        }
+        self.sync_overlay_interaction(window)
     }
 
     fn sync_window_geometry(&self, window: &tauri::WebviewWindow, height_px: u16) -> AppResult<()> {
@@ -491,11 +544,7 @@ impl PlatformOverlay for WindowsOverlay {
 
         if needs_resize {
             let _ = resize_and_center_top_edge(window, height_px)?;
-            let _ = apply_win32_input_region(
-                window,
-                self.drawer_open.load(Ordering::Relaxed),
-                &self.hot,
-            );
+            let _ = self.sync_overlay_interaction(window);
         }
         Ok(())
     }

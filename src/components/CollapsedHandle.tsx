@@ -78,9 +78,10 @@ export function CollapsedHandle({
 
   return (
     <div
-      className="hover-zone"
+      className={`hover-zone${isFullscreenSuppressed ? " is-fullscreen-suppressed" : ""}`}
       role="button"
-      tabIndex={0}
+      tabIndex={isFullscreenSuppressed ? -1 : 0}
+      aria-hidden={isFullscreenSuppressed || undefined}
       aria-label={t.collapsedHandle.openAriaLabel}
       title={
         isFullscreenSuppressed
@@ -90,8 +91,16 @@ export function CollapsedHandle({
       onMouseEnter={onMouseEnter}
       onMouseMove={onMouseMove}
       onMouseLeave={onMouseLeave}
-      onClick={onClickOpen}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onClick={() => {
+        if (isFullscreenSuppressed) return;
+        onClickOpen();
+      }}
       onKeyDown={(e) => {
+        if (isFullscreenSuppressed) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onClickOpen();
