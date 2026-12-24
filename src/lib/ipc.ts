@@ -139,6 +139,14 @@ export const ipc = {
     await invoke<void>("drawer_open_external_url", { url });
   },
 
+  async openLocalPath(path: string, cwd?: string): Promise<void> {
+    requireTauri();
+    await invoke<void>("drawer_open_local_path", {
+      path,
+      cwd: cwd && cwd.trim() ? cwd.trim() : null,
+    });
+  },
+
   async loadHistory(): Promise<HistoryItem[]> {
     requireTauri();
     return invoke<HistoryItem[]>("drawer_load_history");

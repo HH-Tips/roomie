@@ -1,8 +1,10 @@
 import {
   Children,
   cloneElement,
+  createContext,
   isValidElement,
   memo,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -30,7 +32,10 @@ import { stripMascotEmotionTokens } from "@/lib/mascotEmotion";
 interface RichMessageContentProps {
   content: string;
   isStreaming?: boolean;
+  cwd?: string;
 }
+
+const MessageLinkCwdContext = createContext<string | undefined>(undefined);
 
 /**
  * Colori semantici supportati per il testo colorato inline nella chat.
@@ -262,7 +267,7 @@ const SANITIZE_SCHEMA: typeof defaultSchema = {
   },
   protocols: {
     ...defaultSchema.protocols,
-    href: ["http", "https", "mailto"],
+    href: ["http", "https", "mailto", "file"],
     src: ["http", "https", "data"],
   },
   strip: [
@@ -385,6 +390,68 @@ function isSafeExternalHref(href: string | undefined): href is string {
 
 function isHashHref(href: string | undefined): boolean {
   return Boolean(href && href.trim().startsWith("#"));
+}
+
+function isLocalFileHref(href: string | undefined): href is string {
+  if (!href) return false;
+  const trimmed = href.trim();
+  if (!trimmed || trimmed.startsWith("#")) return false;
+  if (/^file:\/\//i.test(trimmed)) return true;
+  if (trimmed.startsWith("//")) return false;
+  if (/^[a-zA-Z]:[\\/]/.test(trimmed)) return true;
+  // Rifiuta qualsiasi altro schema URI (es. javascript:, data:, vbscript:, ftp:, http:, mailto:).
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return false;
+  return true;
+}
+
+function MarkdownLink({
+  href,
+  title,
+  children,
+  onClick,
+  target: _target,
+  rel: _rel,
+  className: _className,
+  ...props
+}: ComponentPropsWithoutRef<"a"> & ExtraProps) {
+  const cwd = useContext(MessageLinkCwdContext);
+  const safeExternal = isSafeExternalHref(href);
+  const hashOnly = isHashHref(href);
+  const localFile = !safeExternal && isLocalFileHref(href);
+  const safeHref = safeExternal || hashOnly || localFile ? href : undefined;
+  const hintTitle =
+    safeExternal || localFile
+      ? `${title ? `${title} — ` : ""}${safeHref} (Ctrl+Click)`
+      : title;
+
+  return (
+    <a
+      {...props}
+      href={safeHref}
+      title={hintTitle}
+      target={safeExternal ? "_blank" : undefined}
+      rel={safeExternal ? "noopener noreferrer" : undefined}
+      data-link-kind={safeExternal ? "external" : localFile ? "file" : undefined}
+      className="md-link"
+      onClick={(e) => {
+        onClick?.(e);
+        if (e.defaultPrevented || hashOnly) return;
+        e.preventDefault();
+        if (!(e.ctrlKey || e.metaKey)) return;
+        if (safeExternal) {
+          void ipc.openExternalUrl(href).catch(() => {
+            // Fallback silenzioso se il browser di sistema non è disponibile.
+          });
+        } else if (localFile && href) {
+          void ipc.openLocalPath(href, cwd).catch(() => {
+            // Fallback silenzioso se il file non esiste o non è apribile.
+          });
+        }
+      }}
+    >
+      {children}
+    </a>
+  );
 }
 
 /**
@@ -516,43 +583,8 @@ const MARKDOWN_COMPONENTS: Components = {
     );
   },
 
-  a({
-    node: _node,
-    href,
-    title,
-    children,
-    onClick,
-    target: _target,
-    rel: _rel,
-    className: _className,
-    ...props
-  }: ComponentPropsWithoutRef<"a"> & ExtraProps) {
-    const safeExternal = isSafeExternalHref(href);
-    const hashOnly = isHashHref(href);
-    const safeHref = safeExternal || hashOnly ? href : undefined;
-
-    return (
-      <a
-        {...props}
-        href={safeHref}
-        title={title ?? safeHref}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="md-link"
-        onClick={(e) => {
-          onClick?.(e);
-          if (e.defaultPrevented || hashOnly) return;
-          e.preventDefault();
-          if (safeExternal) {
-            void ipc.openExternalUrl(href).catch(() => {
-              // Fallback silenzioso se il browser di sistema non è disponibile.
-            });
-          }
-        }}
-      >
-        {children}
-      </a>
-    );
+  a(props: ComponentPropsWithoutRef<"a"> & ExtraProps) {
+    return <MarkdownLink {...props} />;
   },
 
   blockquote({
@@ -620,20 +652,23 @@ const MARKDOWN_COMPONENTS: Components = {
 export const RichMessageContent = memo(function RichMessageContent({
   content,
   isStreaming,
+  cwd,
 }: RichMessageContentProps) {
   const displayContent = stripMascotEmotionTokens(content);
   return (
-    <div className="msg-markdown">
-      <ReactMarkdown
-        remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={REHYPE_PLUGINS as never}
-        components={MARKDOWN_COMPONENTS}
-      >
-        {displayContent}
-      </ReactMarkdown>
-      {isStreaming && content.length > 0 && (
-        <span className="stream-cursor" aria-hidden="true" />
-      )}
-    </div>
+    <MessageLinkCwdContext.Provider value={cwd}>
+      <div className="msg-markdown">
+        <ReactMarkdown
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={REHYPE_PLUGINS as never}
+          components={MARKDOWN_COMPONENTS}
+        >
+          {displayContent}
+        </ReactMarkdown>
+        {isStreaming && content.length > 0 && (
+          <span className="stream-cursor" aria-hidden="true" />
+        )}
+      </div>
+    </MessageLinkCwdContext.Provider>
   );
 });

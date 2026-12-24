@@ -769,6 +769,17 @@ pub(crate) fn open_external_url(url: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Apre un file o una cartella locale già validati con il gestore predefinito Windows.
+pub(crate) fn open_local_path(path: &Path) -> AppResult<()> {
+    Command::new("rundll32")
+        .creation_flags(CREATE_NO_WINDOW)
+        .arg("url.dll,FileProtocolHandler")
+        .arg(path)
+        .spawn()
+        .map_err(|e| AppError::Platform(format!("impossibile aprire il file su Windows: {e}")))?;
+    Ok(())
+}
+
 pub struct WindowsLauncher;
 
 impl TerminalLauncher for WindowsLauncher {

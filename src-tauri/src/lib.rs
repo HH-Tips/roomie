@@ -912,6 +912,7 @@ pub fn run() {
             commands::drawer::drawer_set_permission_profile,
             commands::drawer::drawer_set_vertical_resize,
             commands::drawer::drawer_open_external_url,
+            commands::drawer::drawer_open_local_path,
             commands::drawer::drawer_load_history,
             commands::drawer::drawer_save_history,
             commands::drawer::drawer_search_history,

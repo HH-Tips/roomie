@@ -427,6 +427,133 @@ pub fn open_external_url(raw: &str) -> AppResult<()> {
     }
 }
 
+/// Decodifica percent-encoding UTF-8 di base (es. `%20` -> spazio) senza dipendenze aggiuntive.
+fn percent_decode_path(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Rimuove eventuali `#fragment` (es. `#L10-L20`) e `?query` da un riferimento file.
+fn strip_link_fragment_and_query(raw: &str) -> &str {
+    let without_hash = raw.split('#').next().unwrap_or(raw);
+    without_hash.split('?').next().unwrap_or(without_hash)
+}
+
+/// Risolve un collegamento a file locale (`file://`, percorso assoluto o relativo rispetto a `cwd`).
+/// Rifiuta schemi non-`file`, caratteri di controllo e percorsi inesistenti.
+pub fn resolve_local_link_path(raw: &str, cwd: Option<&Path>) -> AppResult<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(crate::error::AppError::Validation(
+            "Percorso file vuoto".into(),
+        ));
+    }
+    if trimmed.chars().any(|c| matches!(c, '\0' | '\r' | '\n')) {
+        return Err(crate::error::AppError::Validation(
+            "Percorso file non valido".into(),
+        ));
+    }
+
+    let candidate: PathBuf = if trimmed.contains("://") || {
+        // Rileva schemi URI diversi da lettere di drive Windows (`C:\` / `C:/`).
+        let bytes = trimmed.as_bytes();
+        let is_win_drive = bytes.len() >= 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':';
+        !is_win_drive
+            && trimmed
+                .split_once(':')
+                .map(|(scheme, _)| {
+                    !scheme.is_empty()
+                        && !scheme.contains('/')
+                        && !scheme.contains('\\')
+                        && scheme
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+                })
+                .unwrap_or(false)
+    } {
+        let mut parsed = url::Url::parse(trimmed)
+            .map_err(|e| crate::error::AppError::Validation(format!("URI file non valido: {e}")))?;
+        if parsed.scheme() != "file" {
+            return Err(crate::error::AppError::Validation(format!(
+                "Schema file non consentito: {}",
+                parsed.scheme()
+            )));
+        }
+        parsed.set_fragment(None);
+        parsed.set_query(None);
+        parsed.to_file_path().map_err(|()| {
+            crate::error::AppError::Validation("Impossibile convertire l'URI file:// in percorso".into())
+        })?
+    } else {
+        let clean = strip_link_fragment_and_query(trimmed);
+        let decoded = percent_decode_path(clean);
+        if decoded.trim().is_empty() {
+            return Err(crate::error::AppError::Validation(
+                "Percorso file vuoto".into(),
+            ));
+        }
+        let path = PathBuf::from(&decoded);
+        if path.is_absolute() {
+            path
+        } else if let Some(base) = cwd.filter(|p| p.is_absolute()) {
+            base.join(path)
+        } else {
+            return Err(crate::error::AppError::Validation(
+                "Percorso relativo senza working directory (cwd) assoluta".into(),
+            ));
+        }
+    };
+
+    if !candidate.exists() {
+        return Err(crate::error::AppError::NotFound(format!(
+            "File o cartella non trovato: {}",
+            candidate.display()
+        )));
+    }
+    Ok(candidate.canonicalize().unwrap_or(candidate))
+}
+
+/// Apre un file o una cartella locale con l'applicazione predefinita del sistema.
+pub fn open_local_path(raw: &str, cwd: Option<&str>) -> AppResult<()> {
+    let cwd_path = cwd
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(Path::new);
+    let target = resolve_local_link_path(raw, cwd_path)?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::open_local_path(&target)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::open_local_path(&target)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = target;
+        Err(crate::error::AppError::Platform(
+            "apertura file locali non supportata su questa piattaforma".into(),
+        ))
+    }
+}
+
 /// Directory aggiuntive comuni dove possono risiedere CLI agentiche installate dall'utente.
 pub fn extra_binary_search_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -1153,6 +1280,43 @@ mod tests {
         assert!(validate_external_url("data:text/html,hi").is_err());
         assert!(validate_external_url("--flag").is_err());
         assert!(validate_external_url("").is_err());
+    }
+
+    #[test]
+    fn resolve_local_link_path_handles_file_uris_relative_and_fragments() {
+        let dir = std::env::temp_dir().join(format!(
+            "roomie-link-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let file = dir.join("note sample.md");
+        std::fs::write(&file, b"hello").expect("write temp file");
+
+        let canonical = file.canonicalize().expect("canonicalize");
+
+        let file_uri = url::Url::from_file_path(&file).expect("file url");
+        let file_uri_with_line = format!("{file_uri}#L10-L20");
+        assert_eq!(
+            resolve_local_link_path(&file_uri_with_line, None).expect("file uri resolves"),
+            canonical
+        );
+        assert_eq!(
+            resolve_local_link_path("note%20sample.md#L3", Some(&dir)).expect("relative resolves"),
+            canonical
+        );
+        assert_eq!(
+            resolve_local_link_path(&format!("{}#L1", file.display()), None)
+                .expect("abs path resolves"),
+            canonical
+        );
+
+        assert!(resolve_local_link_path("https://example.com", Some(&dir)).is_err());
+        assert!(resolve_local_link_path("javascript:alert(1)", Some(&dir)).is_err());
+        assert!(resolve_local_link_path("note sample.md", None).is_err());
+        assert!(resolve_local_link_path("missing.md", Some(&dir)).is_err());
+        assert!(resolve_local_link_path("", Some(&dir)).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

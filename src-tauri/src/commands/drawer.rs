@@ -78,6 +78,11 @@ pub fn drawer_open_external_url(url: String) -> AppResult<()> {
 }
 
 #[tauri::command]
+pub fn drawer_open_local_path(path: String, cwd: Option<String>) -> AppResult<()> {
+    crate::platform::open_local_path(&path, cwd.as_deref())
+}
+
+#[tauri::command]
 pub fn drawer_load_history(state: State<'_, Arc<AppState>>) -> AppResult<Vec<serde_json::Value>> {
     state.load_history()
 }

@@ -36,6 +36,7 @@ const MAX_INITIAL_OUTPUT_CHARS = 8000;
 interface MessageItemProps {
   message: ChatMessage;
   showMeta?: boolean;
+  cwd?: string;
   onResolvePermission?: (
     messageId: string,
     requestId: string,
@@ -463,6 +464,7 @@ function UserQuestionCard({
 export const MessageItem = memo(function MessageItem({
   message,
   showMeta = true,
+  cwd,
   onResolvePermission,
   onResolveUserQuestion,
   onJumpToMessage,
@@ -667,6 +669,7 @@ export const MessageItem = memo(function MessageItem({
               <RichMessageContent
                 content={displayContent}
                 isStreaming={message.streaming}
+                cwd={cwd}
               />
             )}
           </div>

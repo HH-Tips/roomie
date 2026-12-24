@@ -4563,6 +4563,7 @@ export function App() {
                               key={msg.id}
                               message={msg}
                               showMeta={showMeta}
+                              cwd={activeThread.cwd || settings.defaultCwd || ""}
                               onResolvePermission={(msgId, reqId, decision) =>
                                 void handleResolvePermission(msgId, reqId, decision)
                               }

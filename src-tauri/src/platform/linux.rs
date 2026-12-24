@@ -1784,6 +1784,15 @@ pub(crate) fn open_external_url(url: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Apre un file o una cartella locale già validati con il gestore predefinito Linux.
+pub(crate) fn open_local_path(path: &Path) -> AppResult<()> {
+    Command::new("xdg-open")
+        .arg(path)
+        .spawn()
+        .map_err(|e| AppError::Platform(format!("impossibile aprire il file con xdg-open: {e}")))?;
+    Ok(())
+}
+
 /// Avvio terminale o IDE esterno su Linux.
 pub struct LinuxLauncher;
 
