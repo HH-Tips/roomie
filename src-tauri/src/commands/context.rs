@@ -1,11 +1,25 @@
 use std::path::Path;
+use std::sync::Arc;
+
+use tauri::{State, WebviewWindow};
 
 use crate::context::{
     default_cwd, resolve_file_in_cwd, scan_secrets, search_paths_in_cwd, validate_absolute_cwd,
     PathMatch, SecretFinding,
 };
 use crate::error::AppResult;
-use crate::platform::current_folder_picker;
+use crate::platform::{current_folder_picker, PlatformOverlay};
+
+struct LoweredOverlayGuard {
+    overlay: Arc<dyn PlatformOverlay>,
+    window: WebviewWindow,
+}
+
+impl Drop for LoweredOverlayGuard {
+    fn drop(&mut self) {
+        let _ = self.overlay.set_dialog_overlay_lowered(&self.window, false);
+    }
+}
 
 #[tauri::command]
 pub fn context_default_cwd() -> AppResult<String> {
@@ -14,9 +28,17 @@ pub fn context_default_cwd() -> AppResult<String> {
 
 #[tauri::command]
 pub async fn context_pick_directory(
+    window: WebviewWindow,
+    overlay: State<'_, Arc<dyn PlatformOverlay>>,
     initial_dir: Option<String>,
     title: Option<String>,
 ) -> AppResult<Option<String>> {
+    let overlay_arc = Arc::clone(&*overlay);
+    let _ = overlay_arc.set_dialog_overlay_lowered(&window, true);
+    let _guard = LoweredOverlayGuard {
+        overlay: overlay_arc,
+        window,
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let initial = initial_dir
             .as_deref()

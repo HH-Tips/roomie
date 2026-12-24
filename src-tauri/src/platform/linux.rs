@@ -25,6 +25,7 @@ const FULLSCREEN_DBUS_PATH: &str = "/app/roomie/FullscreenProbe";
 const FULLSCREEN_DBUS_INTERFACE: &str = "app.roomie.FullscreenProbe";
 const FULLSCREEN_DBUS_XML: &str = r#"<node><interface name="app.roomie.FullscreenProbe"><method name="SetFullscreen"><arg name="active" type="b" direction="in"/></method></interface></node>"#;
 const KWIN_DBUS_TIMEOUT_MSEC: i32 = 2000;
+const GTK_LAYER_SHELL_LAYER_BOTTOM: libc::c_int = 1;
 const GTK_LAYER_SHELL_LAYER_TOP: libc::c_int = 2;
 const GTK_LAYER_SHELL_EDGE_LEFT: libc::c_int = 0;
 const GTK_LAYER_SHELL_EDGE_RIGHT: libc::c_int = 1;
@@ -35,10 +36,13 @@ const GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND: libc::c_int = 2;
 
 /// Nome della proprietà/marker nel titolo usato per comunicare lo stato collassato allo script KWin.
 const COLLAPSED_WINDOW_TITLE: &str = "roomie [collapsed]";
+/// Marker temporaneo nel titolo per sospendere `keepAbove` mentre è aperto un dialog nativo OS.
+const YIELD_WINDOW_TITLE: &str = "roomie [yield]";
 
 const KWIN_ANCHOR_SCRIPT_JS: &str = r#"(function () {
   var MATCH_NAMES = ["roomie", "app.roomie.desktop"];
   var COLLAPSED_MARKER = "[collapsed]";
+  var YIELD_MARKER = "[yield]";
   var roomieWin = null;
   var lastOutputName = null;
   var lastActiveOtherWin = null;
@@ -54,7 +58,7 @@ const KWIN_ANCHOR_SCRIPT_JS: &str = r#"(function () {
         return true;
       }
     }
-    return cap === "roomie" || cap === "roomie [collapsed]";
+    return cap === "roomie" || cap === "roomie [collapsed]" || cap === "roomie [yield]";
   }
 
   function isCollapsed(w) {
@@ -62,9 +66,14 @@ const KWIN_ANCHOR_SCRIPT_JS: &str = r#"(function () {
     return String(w.caption || "").toLowerCase().indexOf(COLLAPSED_MARKER) !== -1;
   }
 
+  function isYielding(w) {
+    if (!w) return false;
+    return String(w.caption || "").toLowerCase().indexOf(YIELD_MARKER) !== -1;
+  }
+
   function applyWindowFlags(w) {
     try {
-      w.keepAbove = true;
+      w.keepAbove = !isYielding(w);
       w.skipTaskbar = true;
       w.skipPager = true;
       w.skipSwitcher = true;
@@ -602,6 +611,7 @@ unsafe fn load_sym<T: Copy>(handle: *mut c_void, name: &[u8]) -> Option<T> {
 }
 
 type FnSetKeyboardMode = unsafe extern "C" fn(*mut c_void, libc::c_int);
+type FnSetLayer = unsafe extern "C" fn(*mut c_void, libc::c_int);
 
 fn is_gtk_layer_shell_supported() -> bool {
     if std::env::var_os("WAYLAND_DISPLAY").is_none() {
@@ -625,13 +635,14 @@ fn is_gtk_layer_shell_supported() -> bool {
     }
 }
 
-fn try_attach_gtk_layer_shell(window: &tauri::WebviewWindow) -> Option<FnSetKeyboardMode> {
+fn try_attach_gtk_layer_shell(
+    window: &tauri::WebviewWindow,
+) -> Option<(FnSetKeyboardMode, FnSetLayer)> {
     std::env::var_os("WAYLAND_DISPLAY")?;
 
     type FnIsSupported = unsafe extern "C" fn() -> libc::c_int;
     type FnInitForWindow = unsafe extern "C" fn(*mut c_void);
     type FnSetNamespace = unsafe extern "C" fn(*mut c_void, *const libc::c_char);
-    type FnSetLayer = unsafe extern "C" fn(*mut c_void, libc::c_int);
     type FnSetAnchor = unsafe extern "C" fn(*mut c_void, libc::c_int, libc::c_int);
     type FnSetMargin = unsafe extern "C" fn(*mut c_void, libc::c_int, libc::c_int);
     type FnSetExclusiveZone = unsafe extern "C" fn(*mut c_void, libc::c_int);
@@ -693,7 +704,7 @@ fn try_attach_gtk_layer_shell(window: &tauri::WebviewWindow) -> Option<FnSetKeyb
         set_margin(ptr, GTK_LAYER_SHELL_EDGE_TOP, 0);
         set_exclusive_zone(ptr, 0);
         set_keyboard_mode(ptr, GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND);
-        Some(set_keyboard_mode)
+        Some((set_keyboard_mode, set_layer))
     }
 }
 
@@ -984,6 +995,7 @@ pub struct LinuxOverlay {
     normal_window_active: AtomicBool,
     anchored_supported: AtomicBool,
     layer_set_keyboard_mode: AtomicUsize,
+    layer_set_layer: AtomicUsize,
     drawer_open: AtomicBool,
     kwin_script_path: Mutex<Option<PathBuf>>,
     kwin_fullscreen_active: Arc<AtomicBool>,
@@ -999,6 +1011,7 @@ impl Default for LinuxOverlay {
             normal_window_active: AtomicBool::new(false),
             anchored_supported: AtomicBool::new(false),
             layer_set_keyboard_mode: AtomicUsize::new(0),
+            layer_set_layer: AtomicUsize::new(0),
             drawer_open: AtomicBool::new(true),
             kwin_script_path: Mutex::new(None),
             kwin_fullscreen_active: Arc::new(AtomicBool::new(false)),
@@ -1312,9 +1325,11 @@ impl PlatformOverlay for LinuxOverlay {
             if !layer_ok || prefer_normal_window {
                 return self.configure_as_normal_window(window, initial_height_px);
             }
-            if let Some(set_keyboard_mode) = try_attach_gtk_layer_shell(window) {
+            if let Some((set_keyboard_mode, set_layer)) = try_attach_gtk_layer_shell(window) {
                 self.layer_set_keyboard_mode
                     .store(set_keyboard_mode as usize, Ordering::Relaxed);
+                self.layer_set_layer
+                    .store(set_layer as usize, Ordering::Relaxed);
                 self.layer_shell_active.store(true, Ordering::Relaxed);
                 let sized = resize_and_center_top_edge(window, initial_height_px)?;
                 if let Some((w, h)) = sized {
@@ -1397,6 +1412,48 @@ impl PlatformOverlay for LinuxOverlay {
                 gtk_win.set_accept_focus(is_open);
             }
             apply_gtk_input_region(&win, is_open);
+        })
+    }
+
+    fn set_dialog_overlay_lowered(
+        &self,
+        window: &tauri::WebviewWindow,
+        lowered: bool,
+    ) -> AppResult<()> {
+        if self.normal_window_active.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let layer_shell = self.layer_shell_active.load(Ordering::Relaxed);
+        let set_layer_addr = self.layer_set_layer.load(Ordering::Relaxed);
+        let drawer_open = self.drawer_open.load(Ordering::Relaxed);
+        let win = window.clone();
+        run_on_gtk_main(window, move || {
+            if layer_shell {
+                if set_layer_addr != 0 {
+                    if let Ok(gtk_win) = win.gtk_window() {
+                        let layer = if lowered {
+                            GTK_LAYER_SHELL_LAYER_BOTTOM
+                        } else {
+                            GTK_LAYER_SHELL_LAYER_TOP
+                        };
+                        // SAFETY: Puntatore funzione risolto da libgtk-layer-shell.so.0 (mai chiusa con dlclose).
+                        let set_layer: FnSetLayer = unsafe { std::mem::transmute(set_layer_addr) };
+                        unsafe {
+                            set_layer(gtk_win.as_ptr().cast::<c_void>(), layer);
+                        }
+                    }
+                }
+            } else {
+                let next_title = if lowered {
+                    YIELD_WINDOW_TITLE
+                } else if drawer_open {
+                    "roomie"
+                } else {
+                    COLLAPSED_WINDOW_TITLE
+                };
+                let _ = win.set_title(next_title);
+                let _ = win.set_always_on_top(!lowered);
+            }
         })
     }
 

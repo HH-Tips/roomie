@@ -453,6 +453,18 @@ impl PlatformOverlay for WindowsOverlay {
         apply_win32_input_region(window, is_open, &self.hot)
     }
 
+    fn set_dialog_overlay_lowered(
+        &self,
+        window: &tauri::WebviewWindow,
+        lowered: bool,
+    ) -> AppResult<()> {
+        if self.normal_window_active.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let _ = window.set_always_on_top(!lowered);
+        Ok(())
+    }
+
     fn sync_window_geometry(&self, window: &tauri::WebviewWindow, height_px: u16) -> AppResult<()> {
         if self.normal_window_active.load(Ordering::Acquire) {
             return Ok(());

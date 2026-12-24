@@ -616,6 +616,16 @@ pub trait PlatformOverlay: Send + Sync {
         Ok(())
     }
 
+    /// Abbassa temporaneamente (o ripristina) la priorità di sovrapposizione del drawer
+    /// (`keepAbove` / layer-shell) affinché i dialog nativi di sistema compaiano davanti.
+    fn set_dialog_overlay_lowered(
+        &self,
+        _window: &tauri::WebviewWindow,
+        _lowered: bool,
+    ) -> AppResult<()> {
+        Ok(())
+    }
+
     /// Espande temporaneamente la finestra OS durante il drag verticale e la ripristina al rilascio.
     /// Ritorna l'altezza massima logica consentita per il drawer (se disponibile).
     fn set_vertical_resize_active(
