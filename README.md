@@ -45,17 +45,29 @@ Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, wher
 
 ### Feature screenshots
 
+#### Animated demos
+
+| Workspace sidebar & permission profiles | Two-pane Settings & theme switching |
+| --- | --- |
+| ![Workspace sidebar and permissions demo](docs/screenshots/demo-chat-sidebar.gif) | ![Two-pane Settings demo](docs/screenshots/demo-settings.gif) |
+| Toggle the unified sidebar (`Ctrl+B`), cycle `Ask` → `Auto-Edit` → `Full-Auto`, switch conversations, and filter history inline. | Navigate the vertical Settings rail across all sections and switch live from Dark to Light theme with explicit **Apply**. |
+
+| Compact responsive drawer & top-edge handle |
+| --- |
+| ![Compact drawer overlay and collapse demo](docs/screenshots/demo-compact-drawer.gif) |
+| On narrow widths the sidebar opens as a slide-over overlay with scrim and collapses cleanly back to the top-edge handle. |
+
 #### Main chat, light theme, and permission banner
 
 | Dark theme — Overview | Light theme — `Auto-Edit` profile |
 | --- | --- |
 | ![Main chat dark theme](docs/screenshots/en/01-chat-overview.png) | ![Main chat light theme](docs/screenshots/en/02-chat-light-theme.png) |
-| Open drawer with `Bit` mascot, `[!TIP]` callout, GFM table, task list, code block with copy button, `capture_screen` toggle, and harness selectors. | Same flow in light theme with the `Auto-Edit` profile and model/reasoning selectors in the composer. |
+| Open drawer with unified top bar, `WorkspaceSidebar`, `Bit` mascot, `[!TIP]` callout, GFM table, task list, code block with copy button, and model/reasoning selectors. | Same flow in light theme (*Soft Alabaster*) with the `Auto-Edit` profile. |
 
-| Permission request banner & quote reply | Chat history |
+| Permission request banner & quote reply | Unified sidebar & search |
 | --- | --- |
-| ![Permission request banner](docs/screenshots/en/03-permission-banner.png) | ![Chat history](docs/screenshots/en/04-history-drawer.png) |
-| Interactive `session/request_permission` prompt (*Allow*, *Always allow*, *Deny*, *Always deny*), quoted reply to an earlier message, and `Needs approval` state on the `Bit` mascot. | Overlay side panel with search, `Today`/`Yesterday` grouping, active chat indicator, inline rename, and delete. |
+| ![Permission request banner](docs/screenshots/en/03-permission-banner.png) | ![Unified workspace sidebar with search](docs/screenshots/en/04-history-drawer.png) |
+| Interactive `session/request_permission` prompt (*Allow*, *Always allow*, *Deny*, *Always deny*), quoted reply to an earlier message, and `Needs approval` state on the `Bit` mascot. | Collapsible left sidebar with compact `Bit` status card, 2-column harness switcher, clickable `cwd`, inline FTS5 search (`Ctrl+K`), and `Today`/`Yesterday` history grouping. |
 
 #### Handoff & collapsed handle
 
@@ -342,17 +354,29 @@ Assistente AI residente su desktop esposto come **drawer a scomparsa sul bordo s
 
 ### Screenshot delle funzionalità
 
+#### Demo animate
+
+| Barra laterale unificata e profili permessi | Impostazioni a due pannelli e cambio tema |
+| --- | --- |
+| ![Demo barra laterale e permessi](docs/screenshots/demo-chat-sidebar.gif) | ![Demo impostazioni a due pannelli](docs/screenshots/demo-settings.gif) |
+| Mostra/nascondi la sidebar unificata (`Ctrl+B`), cicla `Ask` → `Auto-Edit` → `Full-Auto`, cambia conversazione e filtra la cronologia inline. | Naviga la rail verticale delle Impostazioni e passa live dal tema Scuro al tema Chiaro con conferma **Applica**. |
+
+| Drawer compatto responsive e handle sul bordo superiore |
+| --- |
+| ![Demo drawer compatto e collasso](docs/screenshots/demo-compact-drawer.gif) |
+| Sui viewport stretti la sidebar si apre come overlay slide-over con scrim e il drawer si richiude nell'handle sottile sul bordo superiore. |
+
 #### Chat principale, tema chiaro e stato permessi
 
 | Tema scuro — Panoramica | Tema chiaro — Profilo `Auto-Edit` |
 | --- | --- |
 | ![Chat principale tema scuro](docs/screenshots/01-chat-overview.png) | ![Chat principale tema chiaro](docs/screenshots/02-chat-light-theme.png) |
-| Drawer aperto con mascotte `Bit`, callout `[!TIP]`, tabella GFM, task list, blocco codice con copia, toggle `capture_screen` e selettori harness. | Stesso flusso in tema chiaro con profilo `Auto-Edit` e selettori modello/reasoning nel composer. |
+| Drawer aperto con top bar unificata, `WorkspaceSidebar`, mascotte `Bit`, callout `[!TIP]`, tabella GFM, task list, blocco codice con copia e selettori modello/reasoning. | Stesso flusso in tema chiaro (*Soft Alabaster*) con profilo `Auto-Edit`. |
 
-| Banner richiesta permessi e risposta citata | Cronologia chat |
+| Banner richiesta permessi e risposta citata | Barra laterale unificata e ricerca |
 | --- | --- |
-| ![Banner richiesta permessi](docs/screenshots/03-permission-banner.png) | ![Cronologia chat](docs/screenshots/04-history-drawer.png) |
-| Richiesta interattiva `session/request_permission` (*Consenti*, *Consenti sempre*, *Nega*, *Nega sempre*), citazione di un messaggio precedente e stato `Chiede permesso` sulla mascotte `Bit`. | Pannello laterale in sovraimpressione con ricerca, raggruppamento `Oggi`/`Ieri`, indicatore chat attiva, rinomina inline ed eliminazione. |
+| ![Banner richiesta permessi](docs/screenshots/03-permission-banner.png) | ![Barra laterale unificata con ricerca](docs/screenshots/04-history-drawer.png) |
+| Richiesta interattiva `session/request_permission` (*Consenti*, *Consenti sempre*, *Nega*, *Nega sempre*), citazione di un messaggio precedente e stato `Chiede permesso` sulla mascotte `Bit`. | Barra laterale sinistra richiudibile con card mascotte `Bit`, switcher harness a 2 colonne, `cwd` cliccabile, ricerca inline FTS5 (`Ctrl+K`) e raggruppamento `Oggi`/`Ieri`. |
 
 #### Handoff e handle collassato
 

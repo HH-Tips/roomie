@@ -657,10 +657,28 @@ textarea.text-input {
   pointer-events: none;
 }
 
-.provider-models-search .text-input {
-  padding-left: 28px;
+.provider-models-search .text-input,
+.provider-models-search input {
+  width: 100%;
   height: 28px;
+  padding: 0 10px 0 28px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-panel);
+  color: var(--ink);
   font-size: 12px;
+  transition: border-color var(--duration-fast) var(--ease-state),
+    box-shadow var(--duration-fast) var(--ease-state);
+}
+
+.provider-models-search input:focus {
+  outline: none;
+  border-color: var(--accent-blue-border);
+  box-shadow: 0 0 0 2px var(--accent-blue-soft);
+}
+
+.provider-models-search input::placeholder {
+  color: var(--ink-muted);
 }
 
 .provider-models-list {
