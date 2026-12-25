@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   File,
@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { classifyAttachment, formatAttachmentSize } from "@/lib/attachments";
+import { useModalFocusTrap } from "@/hooks/useModalFocusTrap";
 import { formatMessage, useI18n } from "@/lib/i18n";
 import type { MessageAttachment } from "@/types";
 
@@ -70,21 +71,12 @@ export function MessageAttachments({ attachments }: MessageAttachmentsProps) {
   const { t } = useI18n();
   const [lightboxItem, setLightboxItem] = useState<MessageAttachment | null>(null);
   const [failedPreviewIds, setFailedPreviewIds] = useState<Record<string, boolean>>({});
+  const lightboxRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!lightboxItem) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        setLightboxItem(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [lightboxItem]);
+  useModalFocusTrap(lightboxRef, {
+    active: Boolean(lightboxItem),
+    onEscape: () => setLightboxItem(null),
+  });
 
   if (attachments.length === 0) return null;
 
@@ -170,6 +162,8 @@ export function MessageAttachments({ attachments }: MessageAttachmentsProps) {
             onClick={() => setLightboxItem(null)}
           >
             <div
+              ref={lightboxRef}
+              tabIndex={-1}
               className="image-lightbox-card"
               role="dialog"
               aria-modal="true"

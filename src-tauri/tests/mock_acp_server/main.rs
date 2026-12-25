@@ -150,7 +150,53 @@ fn main() {
                 );
 
                 let mut permission_outcome = String::new();
-                if prompt_text.contains("NEED_PERMISSION") {
+                if let Some(target_path) = prompt_text.strip_prefix("WRITE_FILE:") {
+                    emit(
+                        &mut out,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": 9002,
+                            "method": "fs/write_text_file",
+                            "params": {
+                                "sessionId": session_id,
+                                "path": target_path.trim(),
+                                "content": "written-by-mock"
+                            }
+                        }),
+                    );
+
+                    let mut reply_line = String::new();
+                    loop {
+                        reply_line.clear();
+                        let Ok(rn) = reader.read_line(&mut reply_line) else {
+                            permission_outcome = "write:eof".to_string();
+                            break;
+                        };
+                        if rn == 0 {
+                            permission_outcome = "write:eof".to_string();
+                            break;
+                        }
+                        let trimmed_reply = reply_line.trim();
+                        if trimmed_reply.is_empty() {
+                            continue;
+                        }
+                        let Ok(reply) = serde_json::from_str::<Value>(trimmed_reply) else {
+                            continue;
+                        };
+                        if reply.get("id").and_then(Value::as_u64) == Some(9002) {
+                            if let Some(err) = reply.get("error") {
+                                let code = err
+                                    .get("code")
+                                    .and_then(Value::as_i64)
+                                    .unwrap_or(-1);
+                                permission_outcome = format!("write:err:{code}");
+                            } else {
+                                permission_outcome = "write:ok".to_string();
+                            }
+                            break;
+                        }
+                    }
+                } else if prompt_text.contains("NEED_PERMISSION") {
                     let options = if prompt_text.contains("NEED_PERMISSION_NO_REJECT") {
                         json!([
                             { "optionId": "allow_once", "name": "Consenti", "kind": "allow_once" }
@@ -251,6 +297,8 @@ fn main() {
                 );
                 let second_chunk = if permission_outcome.is_empty() {
                     "da mock ACP!".to_string()
+                } else if permission_outcome.starts_with("write:") {
+                    permission_outcome
                 } else {
                     format!("perm:{permission_outcome}")
                 };

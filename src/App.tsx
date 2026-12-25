@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -8,8 +10,6 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
-  type FormEvent,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
   ArrowDown,
@@ -17,13 +17,10 @@ import {
   ArrowUpRight,
   Bug,
   ChevronUp,
-  ClipboardPaste,
   Compass,
-  Copy,
   ExternalLink,
   FolderOpen,
   GitCompare,
-  Link2,
   ListChecks,
   Loader2,
   MessageSquare,
@@ -34,14 +31,11 @@ import {
   Pin,
   Plug,
   Plus,
-  Quote,
   Reply,
-  Scissors,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Square,
-  TextSelect,
   X,
 } from "lucide-react";
 import {
@@ -49,52 +43,54 @@ import {
   resolveBitMascotState,
   type BitMascotEmotion,
 } from "@/components/BitMascot";
-import { extractLastMascotEmotion } from "@/lib/mascotEmotion";
 import { CollapsedHandle } from "@/components/CollapsedHandle";
-import { ContextMenu, type ContextMenuEntry } from "@/components/ContextMenu";
+import { ContextMenu } from "@/components/ContextMenu";
 import { CustomSelect } from "@/components/CustomSelect";
-import { HandoffModal } from "@/components/HandoffModal";
-import { MascotDeleteModal } from "@/components/MascotDeleteModal";
-import { McpDeleteModal } from "@/components/McpDeleteModal";
-import { McpSaveModal } from "@/components/McpSaveModal";
-import { SkillDeleteModal } from "@/components/SkillDeleteModal";
 import {
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
   WorkspaceSidebar,
 } from "@/components/WorkspaceSidebar";
-import {
-  AttachmentFileIcon,
-} from "@/components/MessageAttachments";
+import { AttachmentFileIcon } from "@/components/MessageAttachments";
 import { MessageItem } from "@/components/MessageItem";
+import type { SettingsPanelHandle } from "@/components/SettingsPanel";
+import { TooltipOverlay } from "@/components/TooltipOverlay";
+import { useAcpSessions } from "@/hooks/useAcpSessions";
+import { useContextMenu } from "@/hooks/useContextMenu";
+import {
+  applyTheme,
+  clampWidthPercent,
+  MAX_WIDTH_PERCENT,
+  mergeBackendDrawerState,
+  MIN_DRAWER_WIDTH_PX,
+  useDrawerLifecycle,
+} from "@/hooks/useDrawerLifecycle";
 import {
   createImageThumbnailDataUrl,
   getAttachmentFallbackSummary,
   inferMimeTypeFromName,
   isImageFileName,
-  MAX_PERSISTED_PREVIEW_CHARS,
   resolveMessageDisplay,
 } from "@/lib/attachments";
-import {
-  SettingsPanel,
-  type SettingsPanelHandle,
-} from "@/components/SettingsPanel";
-import { TooltipOverlay } from "@/components/TooltipOverlay";
 import {
   handleListBackspace,
   handleListIndent,
   handleListNewline,
   handleListSpaceShortcut,
-  normalizeBulletsForMarkdown,
   type ComposerEditResult,
 } from "@/lib/composerList";
 import {
-  DEFAULT_LANGUAGE,
+  createEmptySession,
+  findLastStreamingIndex,
+  nowTime,
+  sanitizeHistoryForPersistence,
+  sortHarnessesByOrder,
+} from "@/lib/history";
+import {
   formatMessage,
   getTranslations,
   I18nProvider,
-  LOCALE_BY_LANGUAGE,
 } from "@/lib/i18n";
 import {
   DEFAULT_DRAWER_SETTINGS,
@@ -105,11 +101,7 @@ import {
 } from "@/lib/ipc";
 import type {
   AttachedFileItem,
-  AvailableCommand,
   ChatMessage,
-  ConfigOption,
-  ContentBlock,
-  CreateSessionResponse,
   CustomProviderConfig,
   MascotDefinition,
   MascotDeleteRequest,
@@ -126,318 +118,51 @@ import type {
   HistorySearchHit,
   Language,
   McpServerConfig,
-  MessageAttachment,
   PathMatch,
-  PermissionDecision,
   PermissionProfile,
   ReplyQuote,
   SaveProviderResponse,
   SkillDeleteRequest,
   SttConfig,
   SkillsOverview,
-  ToolCallRecord,
-  UserQuestionResponse,
 } from "@/types";
+
+const SettingsPanel = lazy(() =>
+  import("@/components/SettingsPanel").then((m) => ({
+    default: m.SettingsPanel,
+  })),
+);
+const HandoffModal = lazy(() =>
+  import("@/components/HandoffModal").then((m) => ({
+    default: m.HandoffModal,
+  })),
+);
+const SkillDeleteModal = lazy(() =>
+  import("@/components/SkillDeleteModal").then((m) => ({
+    default: m.SkillDeleteModal,
+  })),
+);
+const McpDeleteModal = lazy(() =>
+  import("@/components/McpDeleteModal").then((m) => ({
+    default: m.McpDeleteModal,
+  })),
+);
+const McpSaveModal = lazy(() =>
+  import("@/components/McpSaveModal").then((m) => ({
+    default: m.McpSaveModal,
+  })),
+);
+const MascotDeleteModal = lazy(() =>
+  import("@/components/MascotDeleteModal").then((m) => ({
+    default: m.MascotDeleteModal,
+  })),
+);
 
 const PERMISSION_LABEL: Record<PermissionProfile, string> = {
   ask: "Ask",
   auto_edit: "Auto-Edit",
   full_auto: "Full-Auto",
 };
-
-const MIN_WIDTH_PERCENT = 35;
-const MAX_WIDTH_PERCENT = 70;
-const MIN_DRAWER_WIDTH_PX = 640;
-
-function clampWidthPercent(value: number): number {
-  return Math.min(MAX_WIDTH_PERCENT, Math.max(MIN_WIDTH_PERCENT, Math.round(value)));
-}
-
-const NEXT_PROFILE: Record<PermissionProfile, PermissionProfile> = {
-  ask: "auto_edit",
-  auto_edit: "full_auto",
-  full_auto: "ask",
-};
-
-function mergeBackendDrawerState(prev: DrawerState, next: DrawerState): DrawerState {
-  return {
-    ...next,
-    status: prev.status,
-    pendingApprovals: prev.pendingApprovals,
-  };
-}
-
-function applyTheme(mode: DrawerSettings["theme"]): void {
-  const root = document.documentElement;
-  if (mode === "system") {
-    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-    root.classList.toggle("dark", prefersDark);
-    return;
-  }
-  root.classList.toggle("dark", mode === "dark");
-}
-
-function nowTime(language: Language = DEFAULT_LANGUAGE): string {
-  return new Date().toLocaleTimeString(LOCALE_BY_LANGUAGE[language], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function createEmptySession(
-  harnessId: string,
-  cwd: string,
-  language: Language = DEFAULT_LANGUAGE,
-): HistoryItem {
-  const { app } = getTranslations(language);
-  return {
-    id: `session-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    group: "Oggi",
-    title: app.newSessionTitle,
-    meta: formatMessage(app.newSessionMeta, { harness: harnessId }),
-    harnessId,
-    modelId: "",
-    cwd,
-    configOptions: [],
-    availableCommands: [],
-    messages: [],
-  };
-}
-
-function summarizeTitle(text: string, language: Language = DEFAULT_LANGUAGE): string {
-  const singleLine = text.replace(/\s+/g, " ").trim();
-  if (!singleLine) return getTranslations(language).app.newSessionTitle;
-  return singleLine.length > 44 ? `${singleLine.slice(0, 44)}…` : singleLine;
-}
-
-const MAX_CONTEXT_HANDOFF_CHARS = 12000;
-const MAX_SINGLE_MESSAGE_CHARS = 3000;
-
-/**
- * Costruisce un estratto compatto dello storico conversazionale da iniettare
- * una sola volta quando si cambia harness o quando `session/resume` fallisce.
- */
-function buildConversationContextHint(messages: ChatMessage[]): string | null {
-  const usable = messages
-    .filter((m) => !m.streaming && !m.error)
-    .map((m) => {
-      const display = resolveMessageDisplay(m);
-      const summary = getAttachmentFallbackSummary(display.attachments, "Attachments");
-      const combined = [display.text.trim(), summary].filter(Boolean).join("\n");
-      return { role: m.role, body: combined };
-    })
-    .filter((m) => m.body.length > 0);
-  if (usable.length === 0) return null;
-
-  const chunks: string[] = [];
-  let totalChars = 0;
-
-  for (let i = usable.length - 1; i >= 0; i -= 1) {
-    const m = usable[i];
-    const roleLabel = m.role === "user" ? "User" : "Assistant";
-    let body = m.body;
-    if (body.length > MAX_SINGLE_MESSAGE_CHARS) {
-      body = `${body.slice(0, MAX_SINGLE_MESSAGE_CHARS)}\n[...truncated...]`;
-    }
-    const entry = `${roleLabel}: ${body}`;
-    if (totalChars + entry.length > MAX_CONTEXT_HANDOFF_CHARS && chunks.length > 0) {
-      break;
-    }
-    chunks.push(entry);
-    totalChars += entry.length;
-  }
-
-  chunks.reverse();
-  return [
-    "[Previous conversation context from roomie — this session was restored on a new session or different harness. Continue seamlessly from here:]",
-    "",
-    chunks.join("\n\n"),
-    "",
-    "[End of previous context]",
-  ].join("\n");
-}
-
-function findLastStreamingIndex(messages: ChatMessage[]): number {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === "assistant" && messages[i].streaming) {
-      return i;
-    }
-  }
-  return -1;
-}
-
-function upsertToolCall(
-  list: ToolCallRecord[] | undefined,
-  incoming: ToolCallRecord,
-): ToolCallRecord[] {
-  const current = list ?? [];
-  const idx = current.findIndex((t) => t.toolCallId === incoming.toolCallId);
-  if (idx === -1) {
-    return [...current, incoming];
-  }
-  const prev = current[idx];
-  const merged: ToolCallRecord = {
-    ...prev,
-    ...incoming,
-    command: incoming.command ?? prev.command,
-    output: incoming.output ?? prev.output,
-    diff: incoming.diff ?? prev.diff,
-  };
-  return current.map((t, i) => (i === idx ? merged : t));
-}
-
-function isModelOption(opt: ConfigOption): boolean {
-  return opt.category === "model" || opt.id === "model";
-}
-
-function extractModelId(options: ConfigOption[]): string | undefined {
-  const modelOpt = options.find(isModelOption);
-  return modelOpt?.currentValue || undefined;
-}
-
-async function applyPreferredConfigOptions(
-  harnessId: string,
-  sessionId: string,
-  options: ConfigOption[],
-  preferredByOptionId: Record<string, string>,
-  fallbackModelIds: Array<string | undefined>,
-): Promise<{ options: ConfigOption[]; modelId: string | undefined }> {
-  let nextOptions = options;
-
-  // 1) Applica prima il modello (alcuni harness resettano o cambiano il reasoning quando cambia modello).
-  const modelOpt = nextOptions.find(isModelOption);
-  if (modelOpt) {
-    const modelCandidates = [
-      preferredByOptionId[modelOpt.id],
-      ...fallbackModelIds,
-    ];
-    const desiredModel = modelCandidates.find(
-      (id): id is string =>
-        Boolean(id) && modelOpt.options.some((choice) => choice.value === id),
-    );
-    if (desiredModel && desiredModel !== modelOpt.currentValue) {
-      try {
-        await ipc.setAcpConfigOption(
-          harnessId,
-          sessionId,
-          modelOpt.id,
-          desiredModel,
-        );
-        nextOptions = nextOptions.map((opt) =>
-          opt.id === modelOpt.id ? { ...opt, currentValue: desiredModel } : opt,
-        );
-      } catch {
-        // Mantiene il valore restituito dall'harness se rifiutato.
-      }
-    }
-  }
-
-  // 2) Poi applica le altre opzioni salvate (es. reasoning / thought_level / mode).
-  for (const opt of nextOptions) {
-    if (isModelOption(opt)) continue;
-    const desired = preferredByOptionId[opt.id];
-    if (
-      desired &&
-      desired !== opt.currentValue &&
-      opt.options.some((choice) => choice.value === desired)
-    ) {
-      try {
-        await ipc.setAcpConfigOption(harnessId, sessionId, opt.id, desired);
-        nextOptions = nextOptions.map((curr) =>
-          curr.id === opt.id ? { ...curr, currentValue: desired } : curr,
-        );
-      } catch {
-        // Mantiene il valore restituito dall'harness se rifiutato.
-      }
-    }
-  }
-
-  return { options: nextOptions, modelId: extractModelId(nextOptions) };
-}
-
-function configOptionsToMap(options: ConfigOption[]): Record<string, string> {
-  const map: Record<string, string> = {};
-  for (const opt of options) {
-    if (opt.id && opt.currentValue) {
-      map[opt.id] = opt.currentValue;
-    }
-  }
-  return map;
-}
-
-function sortHarnessesByOrder(
-  list: HarnessDescriptor[],
-  order: string[] | undefined,
-): HarnessDescriptor[] {
-  if (!order || order.length === 0) return list;
-  const rank = new Map<string, number>();
-  order.forEach((id, idx) => {
-    if (!rank.has(id)) rank.set(id, idx);
-  });
-  return [...list].sort((a, b) => {
-    const ra = rank.get(a.id);
-    const rb = rank.get(b.id);
-    if (ra !== undefined && rb !== undefined) return ra - rb;
-    if (ra !== undefined) return -1;
-    if (rb !== undefined) return 1;
-    return a.priority - b.priority;
-  });
-}
-
-function sanitizeHistoryForPersistence(items: HistoryItem[]): HistoryItem[] {
-  return items
-    .filter((item) => item.messages.length > 0)
-    .map((item) => ({
-      ...item,
-      isRunning: false,
-      // Non persistere snapshot di configOptions (es. elenco modelli): vanno sempre
-      // letti live dall'harness ACP per evitare voci obsolete dopo modifiche a config/provider.
-      configOptions: undefined,
-      messages: item.messages.map((msg) => ({
-        ...msg,
-        streaming: false,
-        loadingLabel: undefined,
-        ...(msg.attachments && msg.attachments.length > 0
-          ? {
-              attachments: msg.attachments.map((att) => {
-                if (typeof att === "string") return att;
-                if (
-                  att.previewDataUrl &&
-                  att.previewDataUrl.length > MAX_PERSISTED_PREVIEW_CHARS
-                ) {
-                  const { previewDataUrl: _drop, ...rest } = att;
-                  return rest;
-                }
-                return att;
-              }),
-            }
-          : {}),
-      })),
-    }));
-}
-
-function insertTextIntoInputElement(
-  el: HTMLInputElement | HTMLTextAreaElement,
-  text: string,
-): void {
-  const start = el.selectionStart ?? el.value.length;
-  const end = el.selectionEnd ?? el.value.length;
-  const nextValue = `${el.value.slice(0, start)}${text}${el.value.slice(end)}`;
-  const proto =
-    el instanceof HTMLTextAreaElement
-      ? HTMLTextAreaElement.prototype
-      : HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-  if (setter) {
-    setter.call(el, nextValue);
-  } else {
-    el.value = nextValue;
-  }
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-  const caret = start + text.length;
-  el.setSelectionRange(caret, caret);
-  el.focus();
-}
 
 export function App() {
   const tauriConnected = isTauriRuntime();
@@ -531,7 +256,6 @@ export function App() {
   const [pathSuggestions, setPathSuggestions] = useState<PathMatch[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [isPreconnecting, setIsPreconnecting] = useState(false);
   const [replyTarget, setReplyTarget] = useState<ReplyQuote | null>(null);
   const [autocompleteIndex, setAutocompleteIndex] = useState(0);
   const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
@@ -541,31 +265,9 @@ export function App() {
   const [isPickingCwd, setIsPickingCwd] = useState(false);
   const isPickingCwdRef = useRef(false);
   const cwdCopyTimerRef = useRef<number | null>(null);
-  const [contextMenu, setContextMenu] = useState<{
-    x: number;
-    y: number;
-    items: ContextMenuEntry[];
-  } | null>(null);
 
-  const [isResizing, setIsResizing] = useState(false);
-  const [resizeSide, setResizeSide] = useState<"left" | "right" | "bottom" | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
-  const [recentCompletedByThread, setRecentCompletedByThread] = useState<
-    Record<string, boolean>
-  >({});
-  const [recentErrorByThread, setRecentErrorByThread] = useState<
-    Record<string, boolean>
-  >({});
-  const [activeEmotionByThread, setActiveEmotionByThread] = useState<
-    Record<string, BitMascotEmotion>
-  >({});
 
-  const hoverTimerRef = useRef<number | null>(null);
-  const collapseTimerRef = useRef<number | null>(null);
-  const completedTimerRef = useRef<number | null>(null);
-  const completedTimersByThreadRef = useRef<Record<string, number>>({});
-  const errorTimersByThreadRef = useRef<Record<string, number>>({});
-  const emotionTimersByThreadRef = useRef<Record<string, number>>({});
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
@@ -588,30 +290,13 @@ export function App() {
   const defaultCwdRef = useRef<string>("");
   const activeCwdRef = useRef<string>("");
   const activeIdRef = useRef<string>("");
-  const reconnectAttemptsRef = useRef<Record<string, number>>({});
-  const reconnectTimersRef = useRef<Record<string, number>>({});
-  const lastHarnessConfigRef = useRef<
-    Record<
-      string,
-      {
-        modelId: string;
-        configOptions: ConfigOption[];
-        availableCommands: AvailableCommand[];
-      }
-    >
-  >({});
-  const acpSessionIdsRef = useRef<Record<string, string>>({});
-  const liveToThreadRef = useRef<Record<string, string>>({});
-  const pendingAvailableCommandsRef = useRef<Record<string, AvailableCommand[]>>({});
-  const preconnectAttemptedRef = useRef<Set<string>>(new Set());
-  const resizeStartRef = useRef<{
-    side: "left" | "right" | "bottom";
-    startX: number;
-    startY: number;
-    startWidthPx: number;
-    startHeight: number;
-  } | null>(null);
-  const resizeMaxHeightRef = useRef<number | null>(null);
+
+  const flashNotice = useCallback((msg: string) => {
+    setStatusNotice(msg);
+    window.setTimeout(() => {
+      setStatusNotice((curr) => (curr === msg ? null : curr));
+    }, 3800);
+  }, []);
 
   const orderedHarnesses = useMemo(
     () => sortHarnessesByOrder(harnesses, settings.harnessOrder),
@@ -621,7 +306,6 @@ export function App() {
   const activeThread =
     history.find((item) => item.id === activeHistoryId) ?? history[0];
   const activeHarness = harnesses.find((h) => h.id === activeThread.harnessId);
-  const activeLiveSessionId = acpSessionIdsRef.current[activeThread.id];
 
   const pendingApprovalsCount = history.reduce(
     (sum, s) =>
@@ -675,6 +359,114 @@ export function App() {
     },
     [],
   );
+
+  const { contextMenu, closeContextMenu } = useContextMenu({
+    drawerState,
+    drawerStateRef,
+    languageRef,
+    historyRef,
+    inputRef,
+    feedRef,
+    setActiveTab,
+    setComposerText,
+    startReplyToMessage,
+  });
+
+  const {
+    resizeSide,
+    handleOpen,
+    handleCollapse,
+    handleTogglePin,
+    handleCyclePermission,
+    handleHandleMouseEnter,
+    handleHandleMouseMove,
+    handleHandleMouseLeave,
+    handleDrawerMouseEnter,
+    handleDrawerMouseLeave,
+    handleResizeStart,
+    handleResizeMove,
+    handleResizeEnd,
+  } = useDrawerLifecycle({
+    tauriConnected,
+    drawerState,
+    setDrawerState,
+    settings,
+    setSettings,
+    latestSettingsRef,
+    drawerShellRef,
+    inputRef,
+    isCompactViewport,
+    sidebarOpen,
+    setSidebarOpen,
+    pttState,
+    isResizingSidebar,
+    isDragging,
+    isPickingCwdRef,
+    hasHandoff: Boolean(handoffState),
+    onBeforeCollapse: closeContextMenu,
+  });
+
+  const {
+    isPreconnecting,
+    recentCompletedByThread,
+    recentErrorByThread,
+    activeEmotionByThread,
+    completedTimerRef,
+    reconnectAttemptsRef,
+    acpSessionIdsRef,
+    liveToThreadRef,
+    preconnectAttemptedRef,
+    handleNewChat,
+    handleSelectHarness,
+    handlePreconnectSession,
+    handleCloseSession,
+    handleRenameSession,
+    handleConfigOptionChange,
+    handleResolvePermission,
+    handleResolveUserQuestion,
+    handleInitializeHarness,
+    syncOpencodeAfterProviderChange,
+    handleCancelActivePrompt,
+    handleSubmit,
+  } = useAcpSessions({
+    tauriConnected,
+    historyHydratedRef,
+    historyRef,
+    harnessesRef,
+    latestSettingsRef,
+    languageRef,
+    defaultCwdRef,
+    settings,
+    setSettings,
+    setDrawerState,
+    setHarnesses,
+    history,
+    setHistory,
+    activeHistoryId,
+    setActiveHistoryId,
+    activeThread,
+    activeHarness,
+    orderedHarnesses,
+    composerText,
+    setComposerText,
+    attachments,
+    setAttachments,
+    replyTarget,
+    setReplyTarget,
+    setPathSuggestions,
+    isCompactViewport,
+    setSidebarOpen,
+    setActiveTab,
+    inputRef,
+    isPinnedToBottomRef,
+    setShowScrollToBottom,
+    scrollStateByThreadRef,
+    setVisibleMsgCountByThread,
+    setStatusNotice,
+    flashNotice,
+  });
+
+  const activeLiveSessionId = acpSessionIdsRef.current[activeThread.id];
 
   useEffect(() => {
     setAutocompleteIndex(0);
@@ -759,273 +551,6 @@ export function App() {
   }, [history, tauriConnected]);
 
   useEffect(() => {
-    const handleContextMenu = (e: MouseEvent) => {
-      e.preventDefault();
-      if (
-        !drawerStateRef.current.isOpen ||
-        drawerStateRef.current.isFullscreenSuppressed ||
-        document.hidden
-      ) {
-        setContextMenu(null);
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      if (
-        !target ||
-        target.closest(".hover-zone") ||
-        (!target.closest(".drawer-shell") &&
-          !target.closest('[data-roomie-modal-open="true"]'))
-      ) {
-        setContextMenu(null);
-        return;
-      }
-      const selectionText = window.getSelection()?.toString() ?? "";
-      const tr = getTranslations(languageRef.current);
-      const items: ContextMenuEntry[] = [];
-
-      const editable =
-        target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
-          ? target
-          : null;
-
-      if (editable) {
-        const start = editable.selectionStart ?? 0;
-        const end = editable.selectionEnd ?? 0;
-        const selectedInput = editable.value.slice(start, end);
-        const hasSelection = selectedInput.length > 0;
-
-        items.push(
-          {
-            kind: "item",
-            id: "cut",
-            label: tr.common.cut,
-            icon: <Scissors size={14} />,
-            shortcut: "Ctrl+X",
-            disabled: !hasSelection || editable.readOnly || editable.disabled,
-            onSelect: () => {
-              void navigator.clipboard.writeText(selectedInput).catch(() => undefined);
-              insertTextIntoInputElement(editable, "");
-            },
-          },
-          {
-            kind: "item",
-            id: "copy-input",
-            label: tr.common.copy,
-            icon: <Copy size={14} />,
-            shortcut: "Ctrl+C",
-            disabled: !hasSelection,
-            onSelect: () => {
-              void navigator.clipboard.writeText(selectedInput).catch(() => undefined);
-            },
-          },
-          {
-            kind: "item",
-            id: "paste-input",
-            label: tr.common.paste,
-            icon: <ClipboardPaste size={14} />,
-            shortcut: "Ctrl+V",
-            disabled: editable.readOnly || editable.disabled,
-            onSelect: () => {
-              void navigator.clipboard
-                .readText()
-                .then((clip) => {
-                  if (clip) insertTextIntoInputElement(editable, clip);
-                })
-                .catch(() => undefined);
-            },
-          },
-          { kind: "separator", id: "sep-input" },
-          {
-            kind: "item",
-            id: "select-all-input",
-            label: tr.common.selectAll,
-            icon: <TextSelect size={14} />,
-            shortcut: "Ctrl+A",
-            disabled: editable.value.length === 0,
-            onSelect: () => {
-              editable.focus();
-              editable.select();
-            },
-          },
-        );
-      } else {
-        const linkEl = target?.closest<HTMLAnchorElement>("a[href]");
-        const rawLinkHref = linkEl?.getAttribute("href")?.trim() || "";
-        const msgRow = target?.closest<HTMLElement>("[data-message-id]");
-        const messageId = msgRow?.dataset.messageId;
-        const message = messageId
-          ? historyRef.current
-              .flatMap((s) => s.messages)
-              .find((m) => m.id === messageId)
-          : undefined;
-
-        if (rawLinkHref) {
-          items.push({
-            kind: "item",
-            id: "copy-link",
-            label: tr.app.contextMenu.copyLink,
-            icon: <Link2 size={14} />,
-            onSelect: () => {
-              void navigator.clipboard.writeText(rawLinkHref).catch(() => undefined);
-            },
-          });
-          items.push({ kind: "separator", id: "sep-link" });
-        }
-
-        if (message) {
-          const msgDisplay = resolveMessageDisplay(message);
-          const attachmentFallback = getAttachmentFallbackSummary(
-            msgDisplay.attachments,
-            tr.app.attachmentsAriaLabel,
-          );
-          const quoteSource =
-            selectionText.trim() || msgDisplay.text.trim() || attachmentFallback;
-          items.push({
-            kind: "item",
-            id: "reply-quote",
-            label: tr.app.contextMenu.replyQuote,
-            icon: <Quote size={14} />,
-            disabled: !quoteSource,
-            onSelect: () => {
-              startReplyToMessage(message, quoteSource);
-            },
-          });
-
-          if (selectionText.trim().length > 0) {
-            items.push({
-              kind: "item",
-              id: "copy-selection",
-              label: tr.app.contextMenu.copySelection,
-              icon: <Copy size={14} />,
-              shortcut: "Ctrl+C",
-              onSelect: () => {
-                void navigator.clipboard.writeText(selectionText).catch(() => undefined);
-              },
-            });
-          }
-
-          items.push(
-            {
-              kind: "item",
-              id: "copy-message",
-              label: tr.app.contextMenu.copyMessage,
-              icon: <Copy size={14} />,
-              disabled: !msgDisplay.text,
-              onSelect: () => {
-                void navigator.clipboard.writeText(msgDisplay.text).catch(() => undefined);
-              },
-            },
-            { kind: "separator", id: "sep-msg" },
-            {
-              kind: "item",
-              id: "paste-composer",
-              label: tr.app.contextMenu.pasteInPrompt,
-              icon: <ClipboardPaste size={14} />,
-              shortcut: "Ctrl+V",
-              onSelect: () => {
-                void navigator.clipboard
-                  .readText()
-                  .then((clip) => {
-                    if (!clip) return;
-                    setActiveTab("chat");
-                    setComposerText((prev) => `${prev}${clip}`);
-                    window.setTimeout(() => inputRef.current?.focus(), 20);
-                  })
-                  .catch(() => undefined);
-              },
-            },
-            {
-              kind: "item",
-              id: "select-all-msg",
-              label: tr.app.contextMenu.selectAllInMessage,
-              icon: <TextSelect size={14} />,
-              onSelect: () => {
-                const bubble = msgRow?.querySelector(".msg-bubble");
-                if (!bubble) return;
-                const range = document.createRange();
-                range.selectNodeContents(bubble);
-                const sel = window.getSelection();
-                sel?.removeAllRanges();
-                sel?.addRange(range);
-              },
-            },
-          );
-        } else {
-          items.push(
-            {
-              kind: "item",
-              id: "copy-global",
-              label: tr.common.copy,
-              icon: <Copy size={14} />,
-              shortcut: "Ctrl+C",
-              disabled: selectionText.length === 0,
-              onSelect: () => {
-                void navigator.clipboard.writeText(selectionText).catch(() => undefined);
-              },
-            },
-            {
-              kind: "item",
-              id: "paste-global",
-              label: tr.app.contextMenu.pasteInPrompt,
-              icon: <ClipboardPaste size={14} />,
-              shortcut: "Ctrl+V",
-              onSelect: () => {
-                void navigator.clipboard
-                  .readText()
-                  .then((clip) => {
-                    if (!clip) return;
-                    setActiveTab("chat");
-                    setComposerText((prev) => `${prev}${clip}`);
-                    window.setTimeout(() => inputRef.current?.focus(), 20);
-                  })
-                  .catch(() => undefined);
-              },
-            },
-            { kind: "separator", id: "sep-global" },
-            {
-              kind: "item",
-              id: "select-all-global",
-              label: tr.common.selectAll,
-              icon: <TextSelect size={14} />,
-              shortcut: "Ctrl+A",
-              onSelect: () => {
-                const container = feedRef.current;
-                if (!container) return;
-                const range = document.createRange();
-                range.selectNodeContents(container);
-                const sel = window.getSelection();
-                sel?.removeAllRanges();
-                sel?.addRange(range);
-              },
-            },
-          );
-        }
-      }
-
-      setContextMenu({ x: e.clientX, y: e.clientY, items });
-    };
-
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        setContextMenu(null);
-      }
-    };
-
-    document.addEventListener("contextmenu", handleContextMenu);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      document.removeEventListener("contextmenu", handleContextMenu);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!drawerState.isOpen || drawerState.isFullscreenSuppressed) {
-      setContextMenu(null);
-    }
-  }, [drawerState.isOpen, drawerState.isFullscreenSuppressed]);
-
-  useEffect(() => {
     if (!tauriConnected) {
       document.body.classList.add("preview-stage");
       return () => {
@@ -1035,7 +560,6 @@ export function App() {
 
     let mounted = true;
     let unlistenDrawer: (() => void) | undefined;
-    let unlistenStream: (() => void) | undefined;
     let unlistenSkillDelete: (() => void) | undefined;
     let unlistenUserQuestion: (() => void) | undefined;
     let unlistenSkillsUpdated: (() => void) | undefined;
@@ -1047,7 +571,6 @@ export function App() {
     let unlistenFocusComposer: (() => void) | undefined;
     let unlistenOpenSettings: (() => void) | undefined;
     let unlistenSettingsUpdated: (() => void) | undefined;
-    let unlistenAdaptersRestarted: (() => void) | undefined;
 
     Promise.all([
       ipc.getDrawerState(),
@@ -1188,403 +711,6 @@ export function App() {
           fn();
         } else {
           unlistenDrawer = fn;
-        }
-      })
-      .catch(() => undefined);
-
-    ipc
-      .onAcpStream((event) => {
-        if (!mounted) return;
-
-        if (event.kind === "adapter_state_changed") {
-          setHarnesses((prev) =>
-            prev.map((h) =>
-              h.id === event.harnessId ? { ...h, state: event.state } : h,
-            ),
-          );
-          if (event.state === "connected") {
-            reconnectAttemptsRef.current[event.harnessId] = 0;
-            const pending = reconnectTimersRef.current[event.harnessId];
-            if (pending !== undefined) {
-              window.clearTimeout(pending);
-              delete reconnectTimersRef.current[event.harnessId];
-            }
-          } else if (event.state === "disconnected") {
-            const harness = harnessesRef.current.find(
-              (h) => h.id === event.harnessId,
-            );
-            const attempts = reconnectAttemptsRef.current[event.harnessId] ?? 0;
-            const cwd =
-              defaultCwdRef.current || latestSettingsRef.current.defaultCwd;
-            const isDisabled = (
-              latestSettingsRef.current.disabledHarnesses ?? []
-            ).includes(event.harnessId);
-            if (harness?.available && !isDisabled && cwd && attempts < 3) {
-              reconnectAttemptsRef.current[event.harnessId] = attempts + 1;
-              if (reconnectTimersRef.current[event.harnessId] !== undefined) {
-                window.clearTimeout(
-                  reconnectTimersRef.current[event.harnessId],
-                );
-              }
-              reconnectTimersRef.current[event.harnessId] = window.setTimeout(
-                () => {
-                  delete reconnectTimersRef.current[event.harnessId];
-                  if (!mounted) return;
-                  void ipc
-                    .initializeHarness(event.harnessId, cwd)
-                    .then((updatedDesc) => {
-                      if (!mounted) return;
-                      reconnectAttemptsRef.current[updatedDesc.id] = 0;
-                      setHarnesses((prev) =>
-                        prev.map((h) =>
-                          h.id === updatedDesc.id ? updatedDesc : h,
-                        ),
-                      );
-                    })
-                    .catch(() => undefined);
-                },
-                3000,
-              );
-            }
-          }
-          if (event.message) {
-            setStatusNotice(event.message);
-          }
-          return;
-        }
-
-        if (event.kind === "available_commands_updated") {
-          pendingAvailableCommandsRef.current[event.sessionId] = event.commands;
-        }
-
-        const threadId =
-          event.kind === "permission_requested"
-            ? liveToThreadRef.current[event.request.sessionId]
-            : liveToThreadRef.current[event.sessionId];
-        if (!threadId) return;
-
-        if (event.kind === "session_text_delta") {
-          const targetThread = historyRef.current.find((h) => h.id === threadId);
-          if (targetThread) {
-            const idx = findLastStreamingIndex(targetThread.messages);
-            const isSplittingAfterToolCall =
-              idx !== -1 &&
-              targetThread.messages[idx].content.trim().length > 0 &&
-              Boolean(targetThread.messages[idx].toolCallsAfterText);
-            const currentText =
-              idx !== -1 && !isSplittingAfterToolCall
-                ? `${targetThread.messages[idx].content}${event.delta}`
-                : event.delta;
-            const detected = extractLastMascotEmotion(currentText);
-            if (detected) {
-              if (emotionTimersByThreadRef.current[threadId] !== undefined) {
-                window.clearTimeout(emotionTimersByThreadRef.current[threadId]);
-              }
-              setActiveEmotionByThread((prev) =>
-                prev[threadId] === detected
-                  ? prev
-                  : { ...prev, [threadId]: detected },
-              );
-              emotionTimersByThreadRef.current[threadId] = window.setTimeout(
-                () => {
-                  delete emotionTimersByThreadRef.current[threadId];
-                  setActiveEmotionByThread((prev) => {
-                    if (!(threadId in prev)) return prev;
-                    const next = { ...prev };
-                    delete next[threadId];
-                    return next;
-                  });
-                },
-                5000,
-              );
-            }
-          }
-        }
-
-        if (event.kind === "prompt_completed") {
-          if (completedTimersByThreadRef.current[threadId] !== undefined) {
-            window.clearTimeout(completedTimersByThreadRef.current[threadId]);
-            delete completedTimersByThreadRef.current[threadId];
-          }
-          if (errorTimersByThreadRef.current[threadId] !== undefined) {
-            window.clearTimeout(errorTimersByThreadRef.current[threadId]);
-            delete errorTimersByThreadRef.current[threadId];
-          }
-
-          if (event.stopReason === "error") {
-            setRecentCompletedByThread((prev) => {
-              if (!prev[threadId]) return prev;
-              const next = { ...prev };
-              delete next[threadId];
-              return next;
-            });
-            setRecentErrorByThread((prev) => ({ ...prev, [threadId]: true }));
-            errorTimersByThreadRef.current[threadId] = window.setTimeout(() => {
-              delete errorTimersByThreadRef.current[threadId];
-              setRecentErrorByThread((prev) => {
-                if (!prev[threadId]) return prev;
-                const next = { ...prev };
-                delete next[threadId];
-                return next;
-              });
-            }, 4000);
-          } else {
-            setRecentErrorByThread((prev) => {
-              if (!prev[threadId]) return prev;
-              const next = { ...prev };
-              delete next[threadId];
-              return next;
-            });
-
-            const completedThread = historyRef.current.find(
-              (h) => h.id === threadId,
-            );
-            const completedIdx = completedThread
-              ? findLastStreamingIndex(completedThread.messages)
-              : -1;
-            const completedMessageEmotion =
-              completedThread && completedIdx !== -1
-                ? extractLastMascotEmotion(
-                    completedThread.messages[completedIdx].content,
-                  )
-                : null;
-
-            if (completedMessageEmotion) {
-              // Se il messaggio contiene già un'emozione richiesta dal modello,
-              // saltiamo l'animazione di completamento e lasciamo spazio allo stato d'animo.
-              setRecentCompletedByThread((prev) => {
-                if (!prev[threadId]) return prev;
-                const next = { ...prev };
-                delete next[threadId];
-                return next;
-              });
-              if (emotionTimersByThreadRef.current[threadId] !== undefined) {
-                window.clearTimeout(emotionTimersByThreadRef.current[threadId]);
-              }
-              setActiveEmotionByThread((prev) =>
-                prev[threadId] === completedMessageEmotion
-                  ? prev
-                  : { ...prev, [threadId]: completedMessageEmotion },
-              );
-              emotionTimersByThreadRef.current[threadId] = window.setTimeout(
-                () => {
-                  delete emotionTimersByThreadRef.current[threadId];
-                  setActiveEmotionByThread((prev) => {
-                    if (!(threadId in prev)) return prev;
-                    const next = { ...prev };
-                    delete next[threadId];
-                    return next;
-                  });
-                },
-                4000,
-              );
-            } else {
-              setRecentCompletedByThread((prev) => ({
-                ...prev,
-                [threadId]: true,
-              }));
-              completedTimersByThreadRef.current[threadId] = window.setTimeout(
-                () => {
-                  delete completedTimersByThreadRef.current[threadId];
-                  setRecentCompletedByThread((prev) => {
-                    if (!prev[threadId]) return prev;
-                    const next = { ...prev };
-                    delete next[threadId];
-                    return next;
-                  });
-                },
-                4000,
-              );
-            }
-
-            // Aggiorna comunque lo stato globale per l'handle collassato
-            if (completedTimerRef.current !== null) {
-              window.clearTimeout(completedTimerRef.current);
-            }
-            setDrawerState((prev) =>
-              prev.status === "awaiting_approval"
-                ? prev
-                : { ...prev, status: "completed" },
-            );
-            completedTimerRef.current = window.setTimeout(() => {
-              completedTimerRef.current = null;
-              setDrawerState((prev) =>
-                prev.status === "completed"
-                  ? { ...prev, status: "idle" }
-                  : prev,
-              );
-            }, 4000);
-          }
-        }
-
-        setHistory((prev) =>
-          prev.map((item) => {
-            if (item.id !== threadId) return item;
-
-            if (event.kind === "config_options_updated") {
-              return {
-                ...item,
-                configOptions: event.options,
-                modelId: extractModelId(event.options) ?? item.modelId,
-              };
-            }
-
-            if (event.kind === "available_commands_updated") {
-              const cachedHarness = lastHarnessConfigRef.current[item.harnessId];
-              if (cachedHarness && event.commands.length > 0) {
-                lastHarnessConfigRef.current[item.harnessId] = {
-                  ...cachedHarness,
-                  availableCommands: event.commands,
-                };
-              }
-              return {
-                ...item,
-                availableCommands: event.commands,
-              };
-            }
-
-            if (event.kind === "session_info_updated") {
-              return {
-                ...item,
-                title: event.title,
-              };
-            }
-
-            const streamIdx = findLastStreamingIndex(item.messages);
-
-            if (event.kind === "session_text_delta") {
-              if (streamIdx === -1) return item;
-              const current = item.messages[streamIdx];
-              const hasContent = current.content.trim().length > 0;
-              if (hasContent && Boolean(current.toolCallsAfterText)) {
-                if (event.delta.trim().length === 0) return item;
-                const finalized = item.messages.map((m, idx) =>
-                  idx === streamIdx
-                    ? { ...m, streaming: false, loadingLabel: undefined }
-                    : m,
-                );
-                const nextMsg: ChatMessage = {
-                  id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                  role: "assistant",
-                  content: event.delta.replace(/^\n+/, ""),
-                  timestamp: `${item.modelId || item.harnessId} · ${nowTime(languageRef.current)}`,
-                  streaming: true,
-                };
-                const messages = [...finalized, nextMsg];
-                return {
-                  ...item,
-                  meta: formatMessage(
-                    getTranslations(languageRef.current).app.messagesCountMeta,
-                    { harness: item.harnessId, count: messages.length },
-                  ),
-                  messages,
-                };
-              }
-              const messages = item.messages.map((m, idx) =>
-                idx === streamIdx
-                  ? {
-                      ...m,
-                      loadingLabel: undefined,
-                      content: `${m.content}${event.delta}`,
-                    }
-                  : m,
-              );
-              return { ...item, messages };
-            }
-
-            if (event.kind === "session_thought_delta") {
-              if (streamIdx === -1) return item;
-              const messages = item.messages.map((m, idx) =>
-                idx === streamIdx
-                  ? {
-                      ...m,
-                      thought: `${m.thought ?? ""}${event.delta}`,
-                    }
-                  : m,
-              );
-              return { ...item, messages };
-            }
-
-            if (event.kind === "tool_call_update") {
-              if (streamIdx === -1) return item;
-              const messages = item.messages.map((m, idx) => {
-                if (idx !== streamIdx) return m;
-                const isNewToolCall = !(m.toolCalls ?? []).some(
-                  (t) => t.toolCallId === event.toolCall.toolCallId,
-                );
-                return {
-                  ...m,
-                  loadingLabel: undefined,
-                  toolCallsAfterText:
-                    Boolean(m.toolCallsAfterText) ||
-                    (isNewToolCall && m.content.trim().length > 0),
-                  toolCalls: upsertToolCall(m.toolCalls, event.toolCall),
-                };
-              });
-              return { ...item, messages };
-            }
-
-            if (event.kind === "permission_requested") {
-              if (streamIdx !== -1) {
-                const messages = item.messages.map((m, idx) =>
-                  idx === streamIdx
-                    ? {
-                        ...m,
-                        loadingLabel: undefined,
-                        permissionRequest: event.request,
-                      }
-                    : m,
-                );
-                return { ...item, messages };
-              }
-              return {
-                ...item,
-                messages: [
-                  ...item.messages,
-                  {
-                    id: `perm-msg-${Date.now()}`,
-                    role: "assistant",
-                    content: "",
-                    timestamp: `${item.modelId || item.harnessId} · ${nowTime(languageRef.current)}`,
-                    permissionRequest: event.request,
-                  },
-                ],
-              };
-            }
-
-            if (event.kind === "prompt_completed") {
-              if (streamIdx === -1) {
-                return { ...item, isRunning: false };
-              }
-              const messages = item.messages.map((m, idx) =>
-                idx === streamIdx
-                  ? {
-                      ...m,
-                      streaming: false,
-                      loadingLabel: undefined,
-                    }
-                  : m,
-              );
-              return {
-                ...item,
-                isRunning: false,
-                meta: formatMessage(
-                  getTranslations(languageRef.current).app.messagesCountMeta,
-                  { harness: item.harnessId, count: messages.length },
-                ),
-                messages,
-              };
-            }
-
-            return item;
-          }),
-        );
-      })
-      .then((fn) => {
-        if (!mounted) {
-          fn();
-        } else {
-          unlistenStream = fn;
         }
       })
       .catch(() => undefined);
@@ -1811,28 +937,9 @@ export function App() {
       })
       .catch(() => undefined);
 
-    ipc
-      .onAdaptersRestarted(() => {
-        if (!mounted) return;
-        acpSessionIdsRef.current = {};
-        liveToThreadRef.current = {};
-        void ipc.listHarnesses().then((list) => {
-          if (mounted) setHarnesses(list);
-        }).catch(() => undefined);
-      })
-      .then((fn) => {
-        if (!mounted) {
-          fn();
-        } else {
-          unlistenAdaptersRestarted = fn;
-        }
-      })
-      .catch(() => undefined);
-
     return () => {
       mounted = false;
       unlistenDrawer?.();
-      unlistenStream?.();
       unlistenSkillDelete?.();
       unlistenUserQuestion?.();
       unlistenSkillsUpdated?.();
@@ -1844,27 +951,6 @@ export function App() {
       unlistenFocusComposer?.();
       unlistenOpenSettings?.();
       unlistenSettingsUpdated?.();
-      unlistenAdaptersRestarted?.();
-      for (const timer of Object.values(reconnectTimersRef.current)) {
-        window.clearTimeout(timer);
-      }
-      reconnectTimersRef.current = {};
-      if (completedTimerRef.current !== null) {
-        window.clearTimeout(completedTimerRef.current);
-        completedTimerRef.current = null;
-      }
-      for (const timer of Object.values(completedTimersByThreadRef.current)) {
-        window.clearTimeout(timer);
-      }
-      completedTimersByThreadRef.current = {};
-      for (const timer of Object.values(errorTimersByThreadRef.current)) {
-        window.clearTimeout(timer);
-      }
-      errorTimersByThreadRef.current = {};
-      for (const timer of Object.values(emotionTimersByThreadRef.current)) {
-        window.clearTimeout(timer);
-      }
-      emotionTimersByThreadRef.current = {};
     };
   }, [tauriConnected]);
 
@@ -2285,81 +1371,6 @@ export function App() {
     el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
   }, [composerText, activeTab, drawerState.isOpen]);
 
-  useEffect(() => {
-    return () => {
-      if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
-      if (collapseTimerRef.current !== null) window.clearTimeout(collapseTimerRef.current);
-    };
-  }, []);
-
-  const flashNotice = (msg: string) => {
-    setStatusNotice(msg);
-    window.setTimeout(() => {
-      setStatusNotice((curr) => (curr === msg ? null : curr));
-    }, 3800);
-  };
-
-  const clearTimers = () => {
-    if (hoverTimerRef.current !== null) {
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = null;
-    }
-    if (collapseTimerRef.current !== null) {
-      window.clearTimeout(collapseTimerRef.current);
-      collapseTimerRef.current = null;
-    }
-  };
-
-  const handleOpen = async () => {
-    clearTimers();
-    if (!tauriConnected) {
-      setDrawerState((prev) => ({ ...prev, isOpen: true }));
-      return;
-    }
-    const next = await ipc.setDrawerOpen(true);
-    setDrawerState((prev) => ({ ...prev, ...next, isOpen: true }));
-    window.setTimeout(() => inputRef.current?.focus(), 60);
-  };
-
-  const handleCollapse = async () => {
-    if (drawerState.isNormalWindow) return;
-    clearTimers();
-    setContextMenu(null);
-    if (isCompactViewport) setSidebarOpen(false);
-    if (!tauriConnected) {
-      setDrawerState((prev) => ({ ...prev, isOpen: false }));
-      return;
-    }
-    const next = await ipc.setDrawerOpen(false);
-    setDrawerState((prev) => ({ ...prev, ...next, isOpen: false }));
-  };
-
-  const handleTogglePin = async () => {
-    const nextPinned = !drawerState.isPinned;
-    if (!tauriConnected) {
-      setDrawerState((prev) => ({ ...prev, isPinned: nextPinned }));
-      return;
-    }
-    const next = await ipc.setDrawerPinned(nextPinned);
-    setDrawerState((prev) => ({ ...prev, ...next, isPinned: nextPinned }));
-  };
-
-  const handleCyclePermission = async () => {
-    const nextProfile = NEXT_PROFILE[drawerState.permissionProfile];
-    const nextSettings: DrawerSettings = {
-      ...latestSettingsRef.current,
-      permissionProfile: nextProfile,
-    };
-    latestSettingsRef.current = nextSettings;
-    setSettings(nextSettings);
-    if (!tauriConnected) {
-      setDrawerState((prev) => ({ ...prev, permissionProfile: nextProfile }));
-      return;
-    }
-    const next = await ipc.setPermissionProfile(nextProfile);
-    setDrawerState((prev) => ({ ...prev, ...next, permissionProfile: nextProfile }));
-  };
-
   const handleSettingsUpdate = async (patch: Partial<DrawerSettings>) => {
     const base = latestSettingsRef.current;
     const merged: DrawerSettings = {
@@ -2447,339 +1458,6 @@ export function App() {
     }
   };
 
-  const rememberLastConfigOptions = (
-    harnessId: string,
-    optionUpdates: Record<string, string>,
-    modelId?: string,
-  ) => {
-    if (!harnessId) return;
-    const current = latestSettingsRef.current;
-    const prevOpts = current.lastConfigOptions?.[harnessId] ?? {};
-    let changed = false;
-    const nextOpts: Record<string, string> = { ...prevOpts };
-    for (const [k, v] of Object.entries(optionUpdates)) {
-      if (k && v && nextOpts[k] !== v) {
-        nextOpts[k] = v;
-        changed = true;
-      }
-    }
-    const prevModel = current.lastModels?.[harnessId];
-    const nextModel = modelId && modelId.length > 0 ? modelId : prevModel;
-    if (nextModel && nextModel !== prevModel) {
-      changed = true;
-    }
-    if (!changed) return;
-
-    const merged: DrawerSettings = {
-      ...current,
-      lastModels: nextModel
-        ? {
-            ...(current.lastModels ?? {}),
-            [harnessId]: nextModel,
-          }
-        : (current.lastModels ?? {}),
-      lastConfigOptions: {
-        ...(current.lastConfigOptions ?? {}),
-        [harnessId]: nextOpts,
-      },
-    };
-    latestSettingsRef.current = merged;
-    setSettings(merged);
-    if (tauriConnected) {
-      void ipc.updateSettings(merged).catch(() => undefined);
-    }
-  };
-
-  const scheduleHoverOpen = () => {
-    if (
-      drawerState.isOpen ||
-      settings.pauseHover ||
-      drawerState.isFullscreenSuppressed
-    ) {
-      return;
-    }
-    if (collapseTimerRef.current !== null) {
-      window.clearTimeout(collapseTimerRef.current);
-      collapseTimerRef.current = null;
-    }
-    if (hoverTimerRef.current !== null) {
-      window.clearTimeout(hoverTimerRef.current);
-    }
-    hoverTimerRef.current = window.setTimeout(() => {
-      hoverTimerRef.current = null;
-      void handleOpen();
-    }, settings.hoverDelayMs);
-  };
-
-  useEffect(() => {
-    if (drawerState.isFullscreenSuppressed && hoverTimerRef.current !== null) {
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = null;
-    }
-  }, [drawerState.isFullscreenSuppressed]);
-
-  const handleHandleMouseEnter = () => {
-    scheduleHoverOpen();
-  };
-
-  const handleHandleMouseMove = () => {
-    scheduleHoverOpen();
-  };
-
-  const handleHandleMouseLeave = () => {
-    if (hoverTimerRef.current !== null) {
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = null;
-    }
-  };
-
-  const handleDrawerMouseEnter = () => {
-    if (collapseTimerRef.current !== null) {
-      window.clearTimeout(collapseTimerRef.current);
-      collapseTimerRef.current = null;
-    }
-  };
-
-  const handleDrawerMouseLeave = () => {
-    if (
-      drawerState.isNormalWindow ||
-      !drawerState.isOpen ||
-      drawerState.isPinned ||
-      !settings.autoHide ||
-      (isCompactViewport && sidebarOpen) ||
-      pttState !== "idle" ||
-      isResizing ||
-      isResizingSidebar ||
-      isDragging ||
-      isPickingCwdRef.current ||
-      Boolean(handoffState) ||
-      Boolean(document.querySelector('[data-roomie-modal-open="true"]')) ||
-      Boolean(document.querySelector('[data-roomie-select-open="true"]')) ||
-      Boolean(document.querySelector('[data-roomie-context-menu="true"]'))
-    ) {
-      return;
-    }
-    collapseTimerRef.current = window.setTimeout(() => {
-      void handleCollapse();
-    }, settings.collapseHysteresisMs);
-  };
-
-  const handleResizeStart = (
-    e: ReactPointerEvent<HTMLDivElement>,
-    side: "left" | "right" | "bottom",
-  ) => {
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const maxDrawerWidthPx = tauriConnected
-      ? window.innerWidth
-      : (window.innerWidth * MAX_WIDTH_PERCENT) / 100;
-    const screenWidthPx = maxDrawerWidthPx / (MAX_WIDTH_PERCENT / 100);
-    const measuredWidth = drawerShellRef.current?.getBoundingClientRect().width;
-    const fallbackWidthPx = Math.min(
-      maxDrawerWidthPx,
-      Math.max(
-        MIN_DRAWER_WIDTH_PX,
-        (screenWidthPx * clampWidthPercent(settings.widthPercent)) / 100,
-      ),
-    );
-    const currentWidthPx =
-      measuredWidth && measuredWidth > 0 ? measuredWidth : fallbackWidthPx;
-    resizeStartRef.current = {
-      side,
-      startX: e.clientX,
-      startY: e.clientY,
-      startWidthPx: currentWidthPx,
-      startHeight: settings.heightPx,
-    };
-    if (side === "bottom") {
-      const fallbackMaxHeight = Math.max(
-        360,
-        window.screen?.availHeight ? window.screen.availHeight - 40 : 1200,
-      );
-      resizeMaxHeightRef.current = fallbackMaxHeight;
-      if (tauriConnected) {
-        void ipc
-          .setVerticalResize(true, settings.heightPx)
-          .then((maxH) => {
-            if (maxH && resizeStartRef.current?.side === "bottom") {
-              resizeMaxHeightRef.current = maxH;
-            }
-          })
-          .catch(() => undefined);
-      }
-    }
-    setResizeSide(side);
-    setIsResizing(true);
-  };
-
-  const handleResizeMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const start = resizeStartRef.current;
-    if (!start) return;
-
-    if (start.side === "bottom") {
-      const minHeight = 360;
-      const maxHeight =
-        resizeMaxHeightRef.current ?? Math.max(minHeight, window.innerHeight - 16);
-      const nextHeight = Math.min(
-        maxHeight,
-        Math.max(minHeight, Math.round(start.startHeight + (e.clientY - start.startY))),
-      );
-      setSettings((prev) => {
-        const next = { ...prev, heightPx: nextHeight };
-        latestSettingsRef.current = next;
-        return next;
-      });
-      return;
-    }
-
-    const deltaX = start.side === "right" ? e.clientX - start.startX : start.startX - e.clientX;
-    const maxDrawerWidthPx = tauriConnected
-      ? window.innerWidth
-      : (window.innerWidth * MAX_WIDTH_PERCENT) / 100;
-    const screenWidthPx = maxDrawerWidthPx / (MAX_WIDTH_PERCENT / 100);
-    const clampedPx = Math.min(
-      maxDrawerWidthPx,
-      Math.max(MIN_DRAWER_WIDTH_PX, start.startWidthPx + deltaX * 2),
-    );
-    const nextPercent = clampWidthPercent((clampedPx / screenWidthPx) * 100);
-    setSettings((prev) => {
-      const next = { ...prev, widthPercent: nextPercent };
-      latestSettingsRef.current = next;
-      return next;
-    });
-  };
-
-  const handleResizeEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const started = resizeStartRef.current;
-    if (!started) return;
-    resizeStartRef.current = null;
-    resizeMaxHeightRef.current = null;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    setResizeSide(null);
-    setIsResizing(false);
-    if (tauriConnected) {
-      if (started.side === "bottom") {
-        void ipc
-          .updateSettings(latestSettingsRef.current)
-          .catch(() =>
-            ipc.setVerticalResize(false, latestSettingsRef.current.heightPx),
-          );
-      } else {
-        void ipc.updateSettings(latestSettingsRef.current);
-      }
-    }
-  };
-
-  const handleNewChat = (harnessId?: string) => {
-    const disabledSet = new Set(settings.disabledHarnesses ?? []);
-    const fallbackHarness =
-      orderedHarnesses.find((h) => h.available && !disabledSet.has(h.id))?.id ??
-      orderedHarnesses.find((h) => !disabledSet.has(h.id))?.id ??
-      activeThread.harnessId;
-    const requested = harnessId ?? activeThread.harnessId;
-    const targetHarness =
-      harnessId || !disabledSet.has(requested) ? requested : fallbackHarness;
-
-    const fresh = createEmptySession(
-      targetHarness,
-      settings.defaultCwd || activeThread.cwd,
-      languageRef.current,
-    );
-    const cached =
-      lastHarnessConfigRef.current[targetHarness] ??
-      (activeThread.harnessId === targetHarness &&
-      activeThread.configOptions &&
-      activeThread.configOptions.length > 0
-        ? {
-            modelId: activeThread.modelId,
-            configOptions: activeThread.configOptions,
-            availableCommands: activeThread.availableCommands ?? [],
-          }
-        : undefined);
-    if (cached) {
-      fresh.modelId = cached.modelId;
-      fresh.configOptions = cached.configOptions.map((o) => ({ ...o }));
-      fresh.availableCommands = [...cached.availableCommands];
-    } else if (latestSettingsRef.current.lastModels?.[targetHarness]) {
-      fresh.modelId = latestSettingsRef.current.lastModels[targetHarness];
-    }
-
-    setHistory((prev) => {
-      const pruned = prev.filter((s) => {
-        if (s.messages.length === 0 && !s.isRunning) {
-          const liveId = acpSessionIdsRef.current[s.id];
-          if (liveId && tauriConnected) {
-            void ipc.closeSession(liveId).catch(() => undefined);
-            delete liveToThreadRef.current[liveId];
-          }
-          delete acpSessionIdsRef.current[s.id];
-          return false;
-        }
-        return true;
-      });
-      return [fresh, ...pruned];
-    });
-    setActiveHistoryId(fresh.id);
-    if (isCompactViewport) setSidebarOpen(false);
-    setActiveTab("chat");
-    window.setTimeout(() => inputRef.current?.focus(), 40);
-  };
-
-  const handleSelectHarness = (harnessId: string) => {
-    const tr = getTranslations(languageRef.current);
-    if (activeThread.harnessId === harnessId) return;
-    if (activeThread.isRunning) {
-      flashNotice(tr.app.waitResponseBeforeSwitchHarness);
-      return;
-    }
-    const prevHarnessId = activeThread.harnessId;
-    const hasHistory = activeThread.messages.length > 0;
-    const cached = lastHarnessConfigRef.current[harnessId];
-    const prevLiveId = acpSessionIdsRef.current[activeThread.id];
-    if (prevLiveId) {
-      delete liveToThreadRef.current[prevLiveId];
-    }
-    delete acpSessionIdsRef.current[activeThread.id];
-    preconnectAttemptedRef.current.delete(`${activeThread.id}:${harnessId}`);
-
-    setHistory((prev) =>
-      prev.map((s) => {
-        if (s.id !== activeThread.id) return s;
-        const dirtySet = new Set(s.contextDirtyHarnesses ?? []);
-        if (hasHistory && prevHarnessId) {
-          dirtySet.add(prevHarnessId);
-        }
-        return {
-          ...s,
-          harnessId,
-          modelId:
-            cached?.modelId ||
-            latestSettingsRef.current.lastModels?.[harnessId] ||
-            "",
-          meta: hasHistory
-            ? formatMessage(tr.app.messagesCountMeta, {
-                harness: harnessId,
-                count: s.messages.length,
-              })
-            : formatMessage(tr.app.newSessionMeta, { harness: harnessId }),
-          configOptions: cached
-            ? cached.configOptions.map((o) => ({ ...o }))
-            : [],
-          availableCommands: cached ? [...cached.availableCommands] : [],
-          contextDirtyHarnesses: Array.from(dirtySet),
-        };
-      }),
-    );
-
-    if (hasHistory) {
-      flashNotice(
-        formatMessage(tr.app.switchedHarnessNotice, { harness: harnessId }),
-      );
-    }
-  };
-
   const handleChangeCwd = async () => {
     const tr = getTranslations(languageRef.current);
     if (!tauriConnected) {
@@ -2842,293 +1520,6 @@ export function App() {
     } finally {
       isPickingCwdRef.current = false;
       setIsPickingCwd(false);
-    }
-  };
-
-  const handlePreconnectSession = async () => {
-    if (!tauriConnected || isPreconnecting) return;
-    const threadId = activeThread.id;
-    const targetHarnessId = activeThread.harnessId;
-    const threadModelId = activeThread.modelId;
-    const persistedSessionId = activeThread.acpSessionIds?.[targetHarnessId];
-    const screenCaptureEnabled = Boolean(activeThread.screenCaptureEnabled);
-    if (acpSessionIdsRef.current[threadId]) return;
-    const cwd = activeThread.cwd || settings.defaultCwd;
-    if (!cwd) {
-      flashNotice(getTranslations(languageRef.current).app.configureCwdFirstNotice);
-      return;
-    }
-    preconnectAttemptedRef.current.add(`${threadId}:${targetHarnessId}`);
-    setIsPreconnecting(true);
-    try {
-      let created: CreateSessionResponse;
-      if (persistedSessionId) {
-        try {
-          created = await ipc.resumeAcpSession(
-            targetHarnessId,
-            persistedSessionId,
-            cwd,
-            threadId,
-          );
-        } catch {
-          created = await ipc.createAcpSession(targetHarnessId, cwd, threadId);
-        }
-      } else {
-        created = await ipc.createAcpSession(targetHarnessId, cwd, threadId);
-      }
-      await ipc
-        .setChatScreenCapture(threadId, screenCaptureEnabled)
-        .catch(() => undefined);
-      acpSessionIdsRef.current[threadId] = created.sessionId;
-      liveToThreadRef.current[created.sessionId] = threadId;
-      const applied = await applyPreferredConfigOptions(
-        targetHarnessId,
-        created.sessionId,
-        created.configOptions,
-        latestSettingsRef.current.lastConfigOptions?.[targetHarnessId] ?? {},
-        [latestSettingsRef.current.lastModels?.[targetHarnessId], threadModelId],
-      );
-      const nextOptions = applied.options;
-      const nextModelId = applied.modelId ?? threadModelId;
-      const pendingCmds = pendingAvailableCommandsRef.current[created.sessionId];
-      const nextCommands =
-        pendingCmds && pendingCmds.length > 0
-          ? pendingCmds
-          : created.availableCommands;
-      if (nextOptions.length > 0) {
-        lastHarnessConfigRef.current[targetHarnessId] = {
-          modelId: nextModelId,
-          configOptions: nextOptions.map((o) => ({ ...o })),
-          availableCommands:
-            nextCommands.length > 0
-              ? nextCommands
-              : (lastHarnessConfigRef.current[targetHarnessId]?.availableCommands ?? []),
-        };
-      }
-      setHistory((prev) =>
-        prev.map((s) =>
-          s.id === threadId
-            ? {
-                ...s,
-                cwd: created.cwd,
-                configOptions: nextOptions,
-                availableCommands:
-                  nextCommands.length > 0
-                    ? nextCommands
-                    : (s.availableCommands ?? []),
-                modelId: applied.modelId ?? s.modelId,
-                acpSessionIds: {
-                  ...(s.acpSessionIds ?? {}),
-                  [targetHarnessId]: created.sessionId,
-                },
-              }
-            : s,
-        ),
-      );
-      const updatedHarnesses = await ipc.listHarnesses();
-      setHarnesses(updatedHarnesses);
-      if (created.bootstrapCheck && !created.bootstrapCheck.ok && created.bootstrapCheck.warning) {
-        flashNotice(created.bootstrapCheck.warning);
-      }
-    } catch (err) {
-      flashNotice(formatIpcError(err));
-    } finally {
-      setIsPreconnecting(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!tauriConnected || !historyHydratedRef.current) return;
-    if (isPreconnecting || activeThread.isRunning) return;
-    if (!activeHarness?.available || activeHarness.state !== "connected") return;
-    if ((settings.disabledHarnesses ?? []).includes(activeThread.harnessId)) {
-      return;
-    }
-    if (acpSessionIdsRef.current[activeThread.id]) return;
-    if ((activeThread.configOptions ?? []).length > 0) return;
-    const cwd = activeThread.cwd || settings.defaultCwd || defaultCwdRef.current;
-    if (!cwd) return;
-    const attemptKey = `${activeThread.id}:${activeThread.harnessId}`;
-    if (preconnectAttemptedRef.current.has(attemptKey)) return;
-    void handlePreconnectSession();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    tauriConnected,
-    activeThread.id,
-    activeThread.harnessId,
-    activeThread.cwd,
-    activeThread.isRunning,
-    activeThread.configOptions?.length,
-    activeHarness?.available,
-    activeHarness?.state,
-    isPreconnecting,
-    settings.defaultCwd,
-    settings.disabledHarnesses,
-  ]);
-
-  const handleCloseSession = (id: string) => {
-    const liveSessionId = acpSessionIdsRef.current[id];
-    if (liveSessionId && tauriConnected) {
-      void ipc.closeSession(liveSessionId).catch(() => undefined);
-      delete liveToThreadRef.current[liveSessionId];
-    }
-    delete acpSessionIdsRef.current[id];
-    delete scrollStateByThreadRef.current[id];
-    setVisibleMsgCountByThread((prev) => {
-      if (!(id in prev)) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    setHistory((prev) => {
-      const next = prev.filter((s) => s.id !== id);
-      if (next.length === 0) {
-        const closed = prev.find((s) => s.id === id);
-        const fresh = createEmptySession(
-          closed?.harnessId ?? "opencode",
-          latestSettingsRef.current.defaultCwd || closed?.cwd || "",
-          languageRef.current,
-        );
-        setActiveHistoryId(fresh.id);
-        return [fresh];
-      }
-      if (id === activeHistoryId && next[0]) {
-        setActiveHistoryId(next[0].id);
-      }
-      return next;
-    });
-  };
-
-  const handleRenameSession = (id: string, rawTitle: string) => {
-    const nextTitle = rawTitle.trim();
-    if (!nextTitle) return;
-    setHistory((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, title: nextTitle } : s)),
-    );
-  };
-
-  const handleConfigOptionChange = async (optionId: string, value: string) => {
-    const threadId = activeThread.id;
-    const harnessId = activeThread.harnessId;
-    const targetOption = (activeThread.configOptions ?? []).find(
-      (opt) => opt.id === optionId,
-    );
-    const isModelChange = targetOption
-      ? isModelOption(targetOption)
-      : optionId === "model";
-
-    setHistory((prev) =>
-      prev.map((s) => {
-        if (s.id !== threadId) return s;
-        const nextOptions = (s.configOptions ?? []).map((opt) =>
-          opt.id === optionId ? { ...opt, currentValue: value } : opt,
-        );
-        const nextModelId = isModelChange ? value : s.modelId;
-        if (nextOptions.length > 0) {
-          lastHarnessConfigRef.current[harnessId] = {
-            modelId: nextModelId,
-            configOptions: nextOptions.map((o) => ({ ...o })),
-            availableCommands: s.availableCommands ?? [],
-          };
-        }
-        return {
-          ...s,
-          modelId: nextModelId,
-          configOptions: nextOptions,
-        };
-      }),
-    );
-
-    if (value) {
-      rememberLastConfigOptions(
-        harnessId,
-        { [optionId]: value },
-        isModelChange ? value : undefined,
-      );
-    }
-
-    const liveSessionId = acpSessionIdsRef.current[threadId];
-    if (liveSessionId && tauriConnected) {
-      try {
-        await ipc.setAcpConfigOption(
-          activeThread.harnessId,
-          liveSessionId,
-          optionId,
-          value,
-        );
-      } catch (err) {
-        flashNotice(formatIpcError(err));
-      }
-    }
-  };
-
-  const handleResolvePermission = async (
-    messageId: string,
-    requestId: string,
-    decision: PermissionDecision,
-  ) => {
-    const threadId = activeThread.id;
-    const harnessId = activeThread.harnessId;
-    setHistory((prev) =>
-      prev.map((s) =>
-        s.id !== threadId
-          ? s
-          : {
-              ...s,
-              messages: s.messages.map((m) =>
-                m.id === messageId && m.permissionRequest
-                  ? {
-                      ...m,
-                      permissionRequest: {
-                        ...m.permissionRequest,
-                        resolved: decision,
-                      },
-                    }
-                  : m,
-              ),
-            },
-      ),
-    );
-
-    if (tauriConnected) {
-      try {
-        await ipc.resolvePermission(harnessId, requestId, decision);
-      } catch (err) {
-        flashNotice(formatIpcError(err));
-      }
-    }
-  };
-
-  const handleResolveUserQuestion = async (
-    messageId: string,
-    requestId: string,
-    response: UserQuestionResponse,
-  ) => {
-    setHistory((prev) =>
-      prev.map((s) => ({
-        ...s,
-        messages: s.messages.map((m) =>
-          m.id === messageId &&
-          m.questionRequest &&
-          m.questionRequest.requestId === requestId
-            ? {
-                ...m,
-                questionRequest: {
-                  ...m.questionRequest,
-                  resolved: response,
-                },
-              }
-            : m,
-        ),
-      })),
-    );
-
-    if (tauriConnected) {
-      try {
-        await ipc.resolveUserQuestion(requestId, response);
-      } catch (err) {
-        flashNotice(formatIpcError(err));
-      }
     }
   };
 
@@ -3426,162 +1817,6 @@ export function App() {
     inputRef.current?.focus();
   };
 
-  const handleInitializeHarness = async (harnessId: string) => {
-    const cwd = activeThread.cwd || settings.defaultCwd;
-    const updatedDesc = await ipc.initializeHarness(harnessId, cwd);
-    setHarnesses((prev) =>
-      prev.map((h) => (h.id === updatedDesc.id ? updatedDesc : h)),
-    );
-  };
-
-  const syncOpencodeAfterProviderChange = async (autoSelectModelId?: string) => {
-    if (!tauriConnected) return;
-
-    const currentHistory = historyRef.current;
-    const active = currentHistory.find((s) => s.id === activeHistoryId) ?? currentHistory[0];
-    const desiredModelId =
-      autoSelectModelId ||
-      latestSettingsRef.current.lastModels?.opencode ||
-      (active?.harnessId === "opencode" ? active.modelId : "");
-
-    // Invalida le sessioni OpenCode non in esecuzione e la cache opzioni
-    delete lastHarnessConfigRef.current.opencode;
-    for (const item of currentHistory) {
-      if (item.harnessId === "opencode" && !item.isRunning) {
-        const liveId = acpSessionIdsRef.current[item.id];
-        if (liveId) {
-          delete liveToThreadRef.current[liveId];
-        }
-        delete acpSessionIdsRef.current[item.id];
-      }
-    }
-
-    const opencodeDesc = harnessesRef.current.find((h) => h.id === "opencode");
-    const isDisabled = (latestSettingsRef.current.disabledHarnesses ?? []).includes("opencode");
-    const cwd =
-      active?.cwd || defaultCwdRef.current || latestSettingsRef.current.defaultCwd;
-    if (!opencodeDesc?.available || isDisabled || !cwd) {
-      return;
-    }
-
-    try {
-      const updatedDesc = await ipc.initializeHarness("opencode", cwd);
-      setHarnesses((prev) =>
-        prev.map((h) => (h.id === updatedDesc.id ? updatedDesc : h)),
-      );
-
-      const targetThread =
-        active && active.harnessId === "opencode" && !active.isRunning
-          ? active
-          : undefined;
-      const targetThreadId = targetThread?.id ?? active?.id;
-      const persistedSessionId = targetThread?.acpSessionIds?.opencode;
-
-      let created: CreateSessionResponse;
-      if (targetThread && persistedSessionId) {
-        try {
-          created = await ipc.resumeAcpSession(
-            "opencode",
-            persistedSessionId,
-            cwd,
-            targetThread.id,
-          );
-        } catch {
-          created = await ipc.createAcpSession("opencode", cwd, targetThread.id);
-        }
-      } else {
-        created = await ipc.createAcpSession("opencode", cwd, targetThreadId);
-      }
-
-      const savedOpenCodeOpts = {
-        ...(latestSettingsRef.current.lastConfigOptions?.opencode ?? {}),
-      };
-      const preferredModelCandidates: Array<string | undefined> = autoSelectModelId
-        ? [autoSelectModelId, latestSettingsRef.current.lastModels?.opencode]
-        : [desiredModelId];
-      if (autoSelectModelId) {
-        const modelKey = created.configOptions.find(isModelOption)?.id;
-        if (modelKey) {
-          savedOpenCodeOpts[modelKey] = autoSelectModelId;
-        }
-      }
-      const appliedOpenCode = await applyPreferredConfigOptions(
-        "opencode",
-        created.sessionId,
-        created.configOptions,
-        savedOpenCodeOpts,
-        preferredModelCandidates,
-      );
-      let nextOptions = appliedOpenCode.options;
-      let nextModelId = appliedOpenCode.modelId ?? "";
-      const pendingOpenCodeCmds = pendingAvailableCommandsRef.current[created.sessionId];
-      const nextOpenCodeCommands =
-        pendingOpenCodeCmds && pendingOpenCodeCmds.length > 0
-          ? pendingOpenCodeCmds
-          : created.availableCommands;
-
-      if (nextOptions.length > 0) {
-        lastHarnessConfigRef.current.opencode = {
-          modelId: nextModelId,
-          configOptions: nextOptions.map((o) => ({ ...o })),
-          availableCommands:
-            nextOpenCodeCommands.length > 0
-              ? nextOpenCodeCommands
-              : (lastHarnessConfigRef.current.opencode?.availableCommands ?? []),
-        };
-      }
-
-      if (targetThread) {
-        acpSessionIdsRef.current[targetThread.id] = created.sessionId;
-        liveToThreadRef.current[created.sessionId] = targetThread.id;
-      } else {
-        void ipc.closeSession(created.sessionId).catch(() => undefined);
-      }
-
-      setHistory((prev) =>
-        prev.map((item) => {
-          if (item.harnessId !== "opencode" || item.isRunning) return item;
-          const isTarget = Boolean(targetThread && item.id === targetThread.id);
-          return {
-            ...item,
-            configOptions: nextOptions.map((o) => ({ ...o })),
-            availableCommands:
-              nextOpenCodeCommands.length > 0
-                ? [...nextOpenCodeCommands]
-                : (item.availableCommands ?? []),
-            modelId:
-              isTarget && nextModelId
-                ? nextModelId
-                : item.modelId || nextModelId,
-            ...(isTarget
-              ? {
-                  acpSessionIds: {
-                    ...(item.acpSessionIds ?? {}),
-                    opencode: created.sessionId,
-                  },
-                }
-              : {}),
-          };
-        }),
-      );
-
-      if (
-        created.bootstrapCheck &&
-        !created.bootstrapCheck.ok &&
-        created.bootstrapCheck.warning
-      ) {
-        flashNotice(created.bootstrapCheck.warning);
-      }
-    } catch (err) {
-      flashNotice(
-        formatMessage(
-          getTranslations(languageRef.current).app.opencodeRefreshFailedNotice,
-          { error: formatIpcError(err) },
-        ),
-      );
-    }
-  };
-
   const handleAddProvider = async (
     provider: CustomProviderConfig,
     apiKey: string,
@@ -3779,378 +2014,6 @@ export function App() {
       );
       setResolvingMascotDelete(false);
     }
-  };
-
-  const handleCancelActivePrompt = async () => {
-    const liveId = acpSessionIdsRef.current[activeThread.id];
-    if (!liveId || !tauriConnected) return;
-    try {
-      await ipc.cancelAcpPrompt(activeThread.harnessId, liveId);
-    } catch (err) {
-      flashNotice(formatIpcError(err));
-    }
-  };
-
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (activeThread.isRunning) return;
-
-    const text = normalizeBulletsForMarkdown(composerText.trim());
-    if (!text && attachments.length === 0) return;
-
-    isPinnedToBottomRef.current = true;
-    setShowScrollToBottom(false);
-
-    const tr = getTranslations(languageRef.current);
-    const time = nowTime(languageRef.current);
-    const messageAttachments: MessageAttachment[] = attachments.map((file) => ({
-      id: file.id,
-      name: file.name,
-      kind: file.kind,
-      mimeType: file.mimeType,
-      sizeBytes: file.sizeBytes,
-      ...(file.relativePath ? { relativePath: file.relativePath } : {}),
-      ...(file.kind === "image" && (file.thumbnailDataUrl || file.dataUrl)
-        ? { previewDataUrl: file.thumbnailDataUrl ?? file.dataUrl }
-        : {}),
-    }));
-
-    const activeReply = replyTarget;
-    const userMsgId = `u-${Date.now()}`;
-    const userMsg: ChatMessage = {
-      id: userMsgId,
-      role: "user",
-      content: text,
-      timestamp: `${tr.common.you} · ${time}`,
-      ...(activeReply ? { replyTo: activeReply } : {}),
-      ...(messageAttachments.length > 0 ? { attachments: messageAttachments } : {}),
-    };
-
-    const threadId = activeThread.id;
-    const harnessId = activeThread.harnessId;
-    const existingLiveId = acpSessionIdsRef.current[threadId];
-    const cwd = activeThread.cwd || settings.defaultCwd;
-    const modelAtSend = activeThread.modelId || harnessId;
-    const placeholderId = `a-${Date.now() + 1}`;
-    const isFirstMessage = activeThread.messages.length === 0;
-
-    const pendingMsg: ChatMessage = {
-      id: placeholderId,
-      role: "assistant",
-      content: "",
-      loadingLabel: existingLiveId
-        ? tr.app.loadingElaboration
-        : tr.app.loadingStartingSession,
-      timestamp: `${modelAtSend} · ${time}`,
-      streaming: true,
-    };
-
-    const snapshotAttachments = [...attachments];
-
-    setHistory((prev) =>
-      prev.map((item) =>
-        item.id === threadId
-          ? {
-              ...item,
-              isRunning: true,
-              title: isFirstMessage
-                ? summarizeTitle(text || tr.app.attachmentsSessionTitle, languageRef.current)
-                : item.title,
-              meta: formatMessage(tr.app.messagesCountMeta, {
-                harness: item.harnessId,
-                count: item.messages.length + 2,
-              }),
-              messages: [...item.messages, userMsg, pendingMsg],
-            }
-          : item,
-      ),
-    );
-    setComposerText("");
-    setAttachments([]);
-    setReplyTarget(null);
-    setPathSuggestions([]);
-
-    for (const file of snapshotAttachments) {
-      if (
-        file.kind === "image" &&
-        !file.thumbnailDataUrl &&
-        file.dataUrl &&
-        file.dataUrl.length > MAX_PERSISTED_PREVIEW_CHARS
-      ) {
-        void createImageThumbnailDataUrl(file.dataUrl).then((thumbnailDataUrl) => {
-          if (!thumbnailDataUrl) return;
-          setHistory((prev) =>
-            prev.map((item) =>
-              item.id !== threadId
-                ? item
-                : {
-                    ...item,
-                    messages: item.messages.map((m) =>
-                      m.id !== userMsgId || !m.attachments
-                        ? m
-                        : {
-                            ...m,
-                            attachments: m.attachments.map((att) =>
-                              typeof att !== "string" && att.id === file.id
-                                ? { ...att, previewDataUrl: thumbnailDataUrl }
-                                : att,
-                            ),
-                          },
-                    ),
-                  },
-            ),
-          );
-        });
-      }
-    }
-
-    void (async () => {
-      try {
-        if (!tauriConnected) {
-          throw new Error(tr.app.tauriNotConnectedError);
-        }
-
-        const priorMessages = activeThread.messages;
-        const persistedSessionId = activeThread.acpSessionIds?.[harnessId];
-        const isContextDirty = (activeThread.contextDirtyHarnesses ?? []).includes(harnessId);
-        let shouldInjectContext = false;
-
-        let liveSessionId = existingLiveId;
-        if (!liveSessionId) {
-          const preferredOptions = activeThread.configOptions ?? [];
-          let created: CreateSessionResponse;
-          if (persistedSessionId) {
-            try {
-              created = await ipc.resumeAcpSession(
-                harnessId,
-                persistedSessionId,
-                cwd,
-                threadId,
-              );
-              shouldInjectContext = isContextDirty && priorMessages.length > 0;
-            } catch {
-              created = await ipc.createAcpSession(harnessId, cwd, threadId);
-              shouldInjectContext = priorMessages.length > 0;
-            }
-          } else {
-            created = await ipc.createAcpSession(harnessId, cwd, threadId);
-            shouldInjectContext = priorMessages.length > 0;
-          }
-          await ipc
-            .setChatScreenCapture(threadId, Boolean(activeThread.screenCaptureEnabled))
-            .catch(() => undefined);
-          liveSessionId = created.sessionId;
-          acpSessionIdsRef.current[threadId] = liveSessionId;
-          liveToThreadRef.current[liveSessionId] = threadId;
-
-          // Riallinea il modello e le altre opzioni (es. reasoning) con la sessione live.
-          const preferredMap: Record<string, string> = {
-            ...(latestSettingsRef.current.lastConfigOptions?.[harnessId] ?? {}),
-            ...configOptionsToMap(preferredOptions),
-          };
-          const applied = await applyPreferredConfigOptions(
-            harnessId,
-            liveSessionId,
-            created.configOptions,
-            preferredMap,
-            [
-              latestSettingsRef.current.lastModels?.[harnessId],
-              activeThread.modelId,
-            ],
-          );
-          const mergedOptions = applied.options;
-          const nextModel = applied.modelId;
-          const pendingSendCmds = pendingAvailableCommandsRef.current[created.sessionId];
-          const nextSendCommands =
-            pendingSendCmds && pendingSendCmds.length > 0
-              ? pendingSendCmds
-              : created.availableCommands;
-          rememberLastConfigOptions(
-            harnessId,
-            configOptionsToMap(mergedOptions),
-            nextModel,
-          );
-          if (mergedOptions.length > 0) {
-            lastHarnessConfigRef.current[harnessId] = {
-              modelId: nextModel ?? activeThread.modelId,
-              configOptions: mergedOptions.map((o) => ({ ...o })),
-              availableCommands:
-                nextSendCommands.length > 0
-                  ? nextSendCommands
-                  : (lastHarnessConfigRef.current[harnessId]?.availableCommands ?? []),
-            };
-          }
-          setHistory((prev) =>
-            prev.map((item) =>
-              item.id === threadId
-                ? {
-                    ...item,
-                    cwd: created.cwd,
-                    configOptions: mergedOptions,
-                    availableCommands:
-                      nextSendCommands.length > 0
-                        ? nextSendCommands
-                        : (item.availableCommands ?? []),
-                    modelId: nextModel ?? item.modelId,
-                    acpSessionIds: {
-                      ...(item.acpSessionIds ?? {}),
-                      [harnessId]: created.sessionId,
-                    },
-                    contextDirtyHarnesses: (item.contextDirtyHarnesses ?? []).filter(
-                      (id) => id !== harnessId,
-                    ),
-                    messages: item.messages.map((m) =>
-                      m.id === placeholderId
-                        ? {
-                            ...m,
-                            loadingLabel: tr.app.loadingElaboration,
-                            timestamp: `${nextModel ?? harnessId} · ${time}`,
-                          }
-                        : m,
-                    ),
-                  }
-                : item,
-            ),
-          );
-
-          void ipc
-            .listHarnesses()
-            .then((list) => setHarnesses(list))
-            .catch(() => undefined);
-
-          if (
-            created.bootstrapCheck &&
-            !created.bootstrapCheck.ok &&
-            created.bootstrapCheck.warning
-          ) {
-            flashNotice(created.bootstrapCheck.warning);
-          }
-        } else if (isContextDirty && priorMessages.length > 0) {
-          shouldInjectContext = true;
-          setHistory((prev) =>
-            prev.map((item) =>
-              item.id === threadId
-                ? {
-                    ...item,
-                    contextDirtyHarnesses: (item.contextDirtyHarnesses ?? []).filter(
-                      (id) => id !== harnessId,
-                    ),
-                  }
-                : item,
-            ),
-          );
-        }
-
-        const blocks: ContentBlock[] = [];
-        if (shouldInjectContext) {
-          const contextHint = buildConversationContextHint(priorMessages);
-          if (contextHint) {
-            blocks.push({ type: "text", text: contextHint });
-          }
-        }
-        const promptText = activeReply
-          ? `> ${activeReply.excerpt.replace(/\r?\n/g, "\n> ")}\n\n${text}`
-          : text;
-        if (promptText) {
-          blocks.push({ type: "text", text: promptText });
-        }
-
-        for (const file of snapshotAttachments) {
-          if (file.kind === "image" && file.dataUrl) {
-            const commaIdx = file.dataUrl.indexOf(",");
-            const base64 = commaIdx !== -1 ? file.dataUrl.slice(commaIdx + 1) : file.dataUrl;
-            blocks.push({
-              type: "image",
-              data: base64,
-              mimeType: file.mimeType,
-            });
-          } else if (file.kind === "file_ref" && file.uri) {
-            blocks.push({
-              type: "resource_link",
-              uri: file.uri,
-              name: file.relativePath ?? file.name,
-              mimeType: file.mimeType,
-            });
-          } else if (file.kind === "file" && file.textContent !== undefined) {
-            blocks.push({
-              type: "resource",
-              uri: `file://${cwd}/${file.name}`,
-              text: file.textContent,
-              mimeType: file.mimeType,
-            });
-          }
-        }
-
-        const response = await ipc.sendAcpPrompt(harnessId, liveSessionId, blocks);
-
-        setHistory((prev) =>
-          prev.map((item) => {
-            if (item.id !== threadId) return item;
-            return {
-              ...item,
-              isRunning: false,
-              meta: formatMessage(
-                getTranslations(languageRef.current).app.messagesCountMeta,
-                { harness: item.harnessId, count: item.messages.length },
-              ),
-              messages: item.messages.map((m) => {
-                if (m.id !== placeholderId) return m;
-                const hasStreamedText = m.content.trim().length > 0;
-                const hasToolOrThought =
-                  Boolean(m.thought) ||
-                  Boolean(m.toolCalls && m.toolCalls.length > 0) ||
-                  Boolean(m.permissionRequest);
-                const finalContent = hasStreamedText
-                  ? m.content
-                  : response.text.trim()
-                    ? response.text
-                    : hasToolOrThought
-                      ? ""
-                      : formatMessage(
-                          getTranslations(languageRef.current).app.turnCompletedFallback,
-                          { reason: response.stopReason },
-                        );
-                return {
-                  ...m,
-                  content: finalContent,
-                  streaming: false,
-                  loadingLabel: undefined,
-                };
-              }),
-            };
-          }),
-        );
-      } catch (err) {
-        const errorMsg = formatIpcError(err);
-        setHistory((prev) =>
-          prev.map((item) => {
-            if (item.id !== threadId) return item;
-            const streamIdx = findLastStreamingIndex(item.messages);
-            const targetIdx =
-              streamIdx !== -1
-                ? streamIdx
-                : item.messages.findIndex((m) => m.id === placeholderId);
-            if (targetIdx === -1) {
-              return { ...item, isRunning: false };
-            }
-            return {
-              ...item,
-              isRunning: false,
-              messages: item.messages.map((m, idx) =>
-                idx === targetIdx
-                  ? {
-                      ...m,
-                      error: errorMsg,
-                      streaming: false,
-                      loadingLabel: undefined,
-                    }
-                  : m,
-              ),
-            };
-          }),
-        );
-      }
-    })();
   };
 
   const isFullAuto = drawerState.permissionProfile === "full_auto";
@@ -5110,6 +2973,7 @@ export function App() {
               </div>
             </div>
           ) : (
+            <Suspense fallback={null}>
             <SettingsPanel
               ref={settingsPanelRef}
               settings={settings}
@@ -5147,6 +3011,7 @@ export function App() {
               onSaveMascot={handleSaveMascot}
               onDeleteMascot={handleDeleteMascot}
             />
+            </Suspense>
           )}
 
           {isDragging && (
@@ -5193,6 +3058,7 @@ export function App() {
       </div>
 
       {handoffState && (
+        <Suspense fallback={null}>
         <HandoffModal
           plan={handoffState.plan}
           hasLiveSession={handoffState.hasLiveSession}
@@ -5226,8 +3092,10 @@ export function App() {
               });
           }}
         />
+        </Suspense>
       )}
       {pendingSkillDeletes[0] && (
+        <Suspense fallback={null}>
         <SkillDeleteModal
           name={pendingSkillDeletes[0].name}
           id={pendingSkillDeletes[0].id}
@@ -5248,8 +3116,10 @@ export function App() {
             )
           }
         />
+        </Suspense>
       )}
       {pendingMcpDeletes[0] && (
+        <Suspense fallback={null}>
         <McpDeleteModal
           id={pendingMcpDeletes[0].id}
           transport={pendingMcpDeletes[0].transport}
@@ -5270,8 +3140,10 @@ export function App() {
             )
           }
         />
+        </Suspense>
       )}
       {pendingMcpSaves[0] && (
+        <Suspense fallback={null}>
         <McpSaveModal
           request={pendingMcpSaves[0]}
           busy={resolvingMcpSave}
@@ -5288,8 +3160,10 @@ export function App() {
             )
           }
         />
+        </Suspense>
       )}
       {pendingMascotDeletes[0] && (
+        <Suspense fallback={null}>
         <MascotDeleteModal
           id={pendingMascotDeletes[0].id}
           name={pendingMascotDeletes[0].name}
@@ -5316,13 +3190,14 @@ export function App() {
             )
           }
         />
+        </Suspense>
       )}
       {contextMenu && drawerState.isOpen && !drawerState.isFullscreenSuppressed && (
         <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
           items={contextMenu.items}
-          onClose={() => setContextMenu(null)}
+          onClose={closeContextMenu}
         />
       )}
       <TooltipOverlay />

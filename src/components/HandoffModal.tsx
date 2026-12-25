@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Code2, Copy, Terminal, X } from "lucide-react";
+import { useModalFocusTrap } from "@/hooks/useModalFocusTrap";
 import { useI18n } from "@/lib/i18n";
 import type { HandoffPlan } from "@/types";
 
@@ -22,23 +23,17 @@ export function HandoffModal({
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalFocusTrap(dialogRef, { onEscape: onClose });
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
     return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
     };
-  }, [onClose]);
+  }, []);
 
   const handleCopy = async () => {
     try {
@@ -64,6 +59,8 @@ export function HandoffModal({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal-card"
         role="dialog"
         aria-modal="true"

@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useRef } from "react";
 import { createPortal } from "react-dom";
 import { Trash2, X } from "lucide-react";
 import { BitMascot } from "@/components/BitMascot";
+import { useModalFocusTrap } from "@/hooks/useModalFocusTrap";
 import { useI18n } from "@/lib/i18n";
 import type { MascotDefinition } from "@/types";
 
@@ -31,20 +32,13 @@ export function MascotDeleteModal({
   onConfirm,
 }: MascotDeleteModalProps) {
   const { t } = useI18n();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!busy) {
-          onCancel();
-        }
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [busy, onCancel]);
+  useModalFocusTrap(dialogRef, {
+    onEscape: () => {
+      if (!busy) onCancel();
+    },
+  });
 
   return createPortal(
     <div
@@ -56,6 +50,8 @@ export function MascotDeleteModal({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal-card"
         role="dialog"
         aria-modal="true"

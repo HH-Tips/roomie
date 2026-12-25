@@ -388,3 +388,168 @@ fn opencode_resume_command_escapes_shell_metacharacters() {
     }
 }
 
+#[test]
+fn fs_write_text_file_enforces_cwd_containment_and_confirmation_flow() {
+    let mock_bin = env!("CARGO_BIN_EXE_mock_acp_server");
+    let base = std::env::temp_dir().join(format!("roomie-fswrite-test-{}", uuid::Uuid::new_v4()));
+    let cwd = base.join("cwd");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(&cwd).expect("create cwd");
+    std::fs::create_dir_all(&outside).expect("create outside");
+    let cwd_str = cwd.to_string_lossy().into_owned();
+    let spec = SpawnSpec {
+        command: mock_bin.to_string(),
+        args: vec![],
+        env: BTreeMap::new(),
+        cwd: None,
+    };
+
+    // 1) Inside cwd under Ask: allowed immediately with no PermissionRequested.
+    let perm_count = Arc::new(Mutex::new(0usize));
+    let perm_count_ref = Arc::clone(&perm_count);
+    let inside_client = AcpSubprocessClient::with_hooks(
+        "mock-write-inside",
+        Arc::new(move |ev| {
+            if matches!(ev, AcpStreamEvent::PermissionRequested { .. }) {
+                *perm_count_ref.lock().unwrap() += 1;
+            }
+        }),
+        Arc::new(|| PermissionProfile::Ask),
+    );
+    inside_client.spawn_and_initialize(&spec).expect("init ok");
+    let created = inside_client.new_session(&cwd_str).expect("session ok");
+    let sid = created["sessionId"].as_str().unwrap().to_string();
+    let inside_target = cwd.join("ok.txt");
+    let (text, _) = inside_client
+        .send_prompt_blocks(
+            &sid,
+            vec![ContentBlock::Text {
+                text: format!("WRITE_FILE:{}", inside_target.display()),
+            }],
+        )
+        .expect("prompt ok");
+    assert_eq!(text, "Ciao write:ok");
+    assert_eq!(*perm_count.lock().unwrap(), 0);
+    assert_eq!(
+        std::fs::read_to_string(&inside_target).expect("read written"),
+        "written-by-mock"
+    );
+    inside_client.shutdown();
+
+    // 2) Outside cwd under Ask: RejectOnce returns -32003, AllowOnce writes once, AllowAlways allowlists dir.
+    let (req_tx, req_rx) = mpsc::channel();
+    let ask_client = Arc::new(AcpSubprocessClient::with_hooks(
+        "mock-write-ask",
+        Arc::new(move |ev| {
+            if let AcpStreamEvent::PermissionRequested { request } = ev {
+                let _ = req_tx.send(request);
+            }
+        }),
+        Arc::new(|| PermissionProfile::Ask),
+    ));
+    ask_client.spawn_and_initialize(&spec).expect("init ok");
+    let created_ask = ask_client.new_session(&cwd_str).expect("session ok");
+    let sid_ask = created_ask["sessionId"].as_str().unwrap().to_string();
+
+    // 2a) RejectOnce
+    let denied_target = outside.join("denied.txt");
+    let denied_arg = format!("WRITE_FILE:{}", denied_target.display());
+    let c1 = Arc::clone(&ask_client);
+    let s1 = sid_ask.clone();
+    let h1 = thread::spawn(move || {
+        c1.send_prompt_blocks(&s1, vec![ContentBlock::Text { text: denied_arg }])
+    });
+    let req1 = req_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("permission event for denied write");
+    assert_eq!(req1.kind, "external_write");
+    ask_client
+        .resolve_permission(&req1.request_id, PermissionDecision::RejectOnce)
+        .expect("resolve reject ok");
+    let (res1, _) = h1.join().expect("thread ok").expect("prompt ok");
+    assert_eq!(res1, "Ciao write:err:-32003");
+    assert!(!denied_target.exists());
+
+    // 2b) AllowOnce
+    let once_target = outside.join("once.txt");
+    let once_arg = format!("WRITE_FILE:{}", once_target.display());
+    let c2 = Arc::clone(&ask_client);
+    let s2 = sid_ask.clone();
+    let h2 = thread::spawn(move || {
+        c2.send_prompt_blocks(&s2, vec![ContentBlock::Text { text: once_arg }])
+    });
+    let req2 = req_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("permission event for allow_once write");
+    assert_eq!(req2.kind, "external_write");
+    ask_client
+        .resolve_permission(&req2.request_id, PermissionDecision::AllowOnce)
+        .expect("resolve allow_once ok");
+    let (res2, _) = h2.join().expect("thread ok").expect("prompt ok");
+    assert_eq!(res2, "Ciao write:ok");
+    assert!(once_target.exists());
+
+    // 2c) AllowAlways -> subsequent write in same external dir requires no prompt
+    let always_target = outside.join("always1.txt");
+    let always_arg = format!("WRITE_FILE:{}", always_target.display());
+    let c3 = Arc::clone(&ask_client);
+    let s3 = sid_ask.clone();
+    let h3 = thread::spawn(move || {
+        c3.send_prompt_blocks(&s3, vec![ContentBlock::Text { text: always_arg }])
+    });
+    let req3 = req_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("permission event for allow_always write");
+    ask_client
+        .resolve_permission(&req3.request_id, PermissionDecision::AllowAlways)
+        .expect("resolve allow_always ok");
+    let (res3, _) = h3.join().expect("thread ok").expect("prompt ok");
+    assert_eq!(res3, "Ciao write:ok");
+    assert!(always_target.exists());
+
+    let allowlisted_target = outside.join("always2.txt");
+    let (res4, _) = ask_client
+        .send_prompt_blocks(
+            &sid_ask,
+            vec![ContentBlock::Text {
+                text: format!("WRITE_FILE:{}", allowlisted_target.display()),
+            }],
+        )
+        .expect("allowlisted prompt ok");
+    assert_eq!(res4, "Ciao write:ok");
+    assert!(allowlisted_target.exists());
+    assert!(req_rx.try_recv().is_err());
+    ask_client.shutdown();
+
+    // 3) Outside cwd under FullAuto: auto-allowed without PermissionRequested.
+    let full_perm_count = Arc::new(Mutex::new(0usize));
+    let full_perm_ref = Arc::clone(&full_perm_count);
+    let full_client = AcpSubprocessClient::with_hooks(
+        "mock-write-full",
+        Arc::new(move |ev| {
+            if matches!(ev, AcpStreamEvent::PermissionRequested { .. }) {
+                *full_perm_ref.lock().unwrap() += 1;
+            }
+        }),
+        Arc::new(|| PermissionProfile::FullAuto),
+    );
+    full_client.spawn_and_initialize(&spec).expect("init ok");
+    let created_full = full_client.new_session(&cwd_str).expect("session ok");
+    let sid_full = created_full["sessionId"].as_str().unwrap().to_string();
+    let full_target = outside.join("full_auto.txt");
+    let (res_full, _) = full_client
+        .send_prompt_blocks(
+            &sid_full,
+            vec![ContentBlock::Text {
+                text: format!("WRITE_FILE:{}", full_target.display()),
+            }],
+        )
+        .expect("full_auto prompt ok");
+    assert_eq!(res_full, "Ciao write:ok");
+    assert_eq!(*full_perm_count.lock().unwrap(), 0);
+    assert!(full_target.exists());
+    full_client.shutdown();
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+

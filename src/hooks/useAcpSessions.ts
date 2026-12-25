@@ -1,0 +1,1622 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type MutableRefObject,
+  type RefObject,
+  type SetStateAction,
+} from "react";
+import type { BitMascotEmotion } from "@/components/BitMascot";
+import {
+  createImageThumbnailDataUrl,
+  MAX_PERSISTED_PREVIEW_CHARS,
+} from "@/lib/attachments";
+import { normalizeBulletsForMarkdown } from "@/lib/composerList";
+import {
+  applyPreferredConfigOptions,
+  buildConversationContextHint,
+  configOptionsToMap,
+  createEmptySession,
+  extractModelId,
+  findLastStreamingIndex,
+  isModelOption,
+  nowTime,
+  summarizeTitle,
+  upsertToolCall,
+} from "@/lib/history";
+import { formatMessage, getTranslations } from "@/lib/i18n";
+import { formatIpcError, ipc } from "@/lib/ipc";
+import { extractLastMascotEmotion } from "@/lib/mascotEmotion";
+import type {
+  AttachedFileItem,
+  AvailableCommand,
+  ChatMessage,
+  ConfigOption,
+  ContentBlock,
+  CreateSessionResponse,
+  DrawerSettings,
+  DrawerState,
+  DrawerTab,
+  HarnessDescriptor,
+  HistoryItem,
+  Language,
+  MessageAttachment,
+  PathMatch,
+  PermissionDecision,
+  ReplyQuote,
+  UserQuestionResponse,
+} from "@/types";
+
+export interface HarnessConfigSnapshot {
+  modelId: string;
+  configOptions: ConfigOption[];
+  availableCommands: AvailableCommand[];
+}
+
+interface UseAcpSessionsParams {
+  tauriConnected: boolean;
+  historyHydratedRef: MutableRefObject<boolean>;
+  historyRef: MutableRefObject<HistoryItem[]>;
+  harnessesRef: MutableRefObject<HarnessDescriptor[]>;
+  latestSettingsRef: MutableRefObject<DrawerSettings>;
+  languageRef: MutableRefObject<Language>;
+  defaultCwdRef: MutableRefObject<string>;
+  settings: DrawerSettings;
+  setSettings: Dispatch<SetStateAction<DrawerSettings>>;
+  setDrawerState: Dispatch<SetStateAction<DrawerState>>;
+  setHarnesses: Dispatch<SetStateAction<HarnessDescriptor[]>>;
+  history: HistoryItem[];
+  setHistory: Dispatch<SetStateAction<HistoryItem[]>>;
+  activeHistoryId: string;
+  setActiveHistoryId: Dispatch<SetStateAction<string>>;
+  activeThread: HistoryItem;
+  activeHarness: HarnessDescriptor | undefined;
+  orderedHarnesses: HarnessDescriptor[];
+  composerText: string;
+  setComposerText: Dispatch<SetStateAction<string>>;
+  attachments: AttachedFileItem[];
+  setAttachments: Dispatch<SetStateAction<AttachedFileItem[]>>;
+  replyTarget: ReplyQuote | null;
+  setReplyTarget: Dispatch<SetStateAction<ReplyQuote | null>>;
+  setPathSuggestions: Dispatch<SetStateAction<PathMatch[]>>;
+  isCompactViewport: boolean;
+  setSidebarOpen: Dispatch<SetStateAction<boolean>>;
+  setActiveTab: Dispatch<SetStateAction<DrawerTab>>;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  isPinnedToBottomRef: MutableRefObject<boolean>;
+  setShowScrollToBottom: Dispatch<SetStateAction<boolean>>;
+  scrollStateByThreadRef: MutableRefObject<
+    Record<string, { scrollTop: number; pinnedToBottom: boolean }>
+  >;
+  setVisibleMsgCountByThread: Dispatch<SetStateAction<Record<string, number>>>;
+  setStatusNotice: Dispatch<SetStateAction<string | null>>;
+  flashNotice: (msg: string) => void;
+}
+
+export function useAcpSessions({
+  tauriConnected,
+  historyHydratedRef,
+  historyRef,
+  harnessesRef,
+  latestSettingsRef,
+  languageRef,
+  defaultCwdRef,
+  settings,
+  setSettings,
+  setDrawerState,
+  setHarnesses,
+  history,
+  setHistory,
+  activeHistoryId,
+  setActiveHistoryId,
+  activeThread,
+  activeHarness,
+  orderedHarnesses,
+  composerText,
+  setComposerText,
+  attachments,
+  setAttachments,
+  replyTarget,
+  setReplyTarget,
+  setPathSuggestions,
+  isCompactViewport,
+  setSidebarOpen,
+  setActiveTab,
+  inputRef,
+  isPinnedToBottomRef,
+  setShowScrollToBottom,
+  scrollStateByThreadRef,
+  setVisibleMsgCountByThread,
+  setStatusNotice,
+  flashNotice,
+}: UseAcpSessionsParams) {
+  const [isPreconnecting, setIsPreconnecting] = useState(false);
+  const [recentCompletedByThread, setRecentCompletedByThread] = useState<
+    Record<string, boolean>
+  >({});
+  const [recentErrorByThread, setRecentErrorByThread] = useState<
+    Record<string, boolean>
+  >({});
+  const [activeEmotionByThread, setActiveEmotionByThread] = useState<
+    Record<string, BitMascotEmotion>
+  >({});
+
+  const completedTimerRef = useRef<number | null>(null);
+  const completedTimersByThreadRef = useRef<Record<string, number>>({});
+  const errorTimersByThreadRef = useRef<Record<string, number>>({});
+  const emotionTimersByThreadRef = useRef<Record<string, number>>({});
+  const reconnectAttemptsRef = useRef<Record<string, number>>({});
+  const reconnectTimersRef = useRef<Record<string, number>>({});
+  const lastHarnessConfigRef = useRef<Record<string, HarnessConfigSnapshot>>({});
+  const acpSessionIdsRef = useRef<Record<string, string>>({});
+  const liveToThreadRef = useRef<Record<string, string>>({});
+  const pendingAvailableCommandsRef = useRef<Record<string, AvailableCommand[]>>({});
+  const preconnectAttemptedRef = useRef<Set<string>>(new Set());
+
+  const clearCompletedGlobalTimer = () => {
+    if (completedTimerRef.current !== null) {
+      window.clearTimeout(completedTimerRef.current);
+      completedTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!tauriConnected) return;
+
+    let mounted = true;
+    let unlistenStream: (() => void) | undefined;
+    let unlistenAdaptersRestarted: (() => void) | undefined;
+
+    ipc
+      .onAcpStream((event) => {
+        if (!mounted) return;
+
+        if (event.kind === "adapter_state_changed") {
+          setHarnesses((prev) =>
+            prev.map((h) =>
+              h.id === event.harnessId ? { ...h, state: event.state } : h,
+            ),
+          );
+          if (event.state === "connected") {
+            reconnectAttemptsRef.current[event.harnessId] = 0;
+            const pending = reconnectTimersRef.current[event.harnessId];
+            if (pending !== undefined) {
+              window.clearTimeout(pending);
+              delete reconnectTimersRef.current[event.harnessId];
+            }
+          } else if (event.state === "disconnected") {
+            const harness = harnessesRef.current.find(
+              (h) => h.id === event.harnessId,
+            );
+            const attempts = reconnectAttemptsRef.current[event.harnessId] ?? 0;
+            const cwd =
+              defaultCwdRef.current || latestSettingsRef.current.defaultCwd;
+            const isDisabled = (
+              latestSettingsRef.current.disabledHarnesses ?? []
+            ).includes(event.harnessId);
+            if (harness?.available && !isDisabled && cwd && attempts < 3) {
+              reconnectAttemptsRef.current[event.harnessId] = attempts + 1;
+              if (reconnectTimersRef.current[event.harnessId] !== undefined) {
+                window.clearTimeout(
+                  reconnectTimersRef.current[event.harnessId],
+                );
+              }
+              reconnectTimersRef.current[event.harnessId] = window.setTimeout(
+                () => {
+                  delete reconnectTimersRef.current[event.harnessId];
+                  if (!mounted) return;
+                  void ipc
+                    .initializeHarness(event.harnessId, cwd)
+                    .then((updatedDesc) => {
+                      if (!mounted) return;
+                      reconnectAttemptsRef.current[updatedDesc.id] = 0;
+                      setHarnesses((prev) =>
+                        prev.map((h) =>
+                          h.id === updatedDesc.id ? updatedDesc : h,
+                        ),
+                      );
+                    })
+                    .catch(() => undefined);
+                },
+                3000,
+              );
+            }
+          }
+          if (event.message) {
+            setStatusNotice(event.message);
+          }
+          return;
+        }
+
+        if (event.kind === "available_commands_updated") {
+          pendingAvailableCommandsRef.current[event.sessionId] = event.commands;
+        }
+
+        const threadId =
+          event.kind === "permission_requested"
+            ? liveToThreadRef.current[event.request.sessionId]
+            : liveToThreadRef.current[event.sessionId];
+        if (!threadId) return;
+
+        if (event.kind === "session_text_delta") {
+          const targetThread = historyRef.current.find((h) => h.id === threadId);
+          if (targetThread) {
+            const idx = findLastStreamingIndex(targetThread.messages);
+            const isSplittingAfterToolCall =
+              idx !== -1 &&
+              targetThread.messages[idx].content.trim().length > 0 &&
+              Boolean(targetThread.messages[idx].toolCallsAfterText);
+            const currentText =
+              idx !== -1 && !isSplittingAfterToolCall
+                ? `${targetThread.messages[idx].content}${event.delta}`
+                : event.delta;
+            const detected = extractLastMascotEmotion(currentText);
+            if (detected) {
+              if (emotionTimersByThreadRef.current[threadId] !== undefined) {
+                window.clearTimeout(emotionTimersByThreadRef.current[threadId]);
+              }
+              setActiveEmotionByThread((prev) =>
+                prev[threadId] === detected
+                  ? prev
+                  : { ...prev, [threadId]: detected },
+              );
+              emotionTimersByThreadRef.current[threadId] = window.setTimeout(
+                () => {
+                  delete emotionTimersByThreadRef.current[threadId];
+                  setActiveEmotionByThread((prev) => {
+                    if (!(threadId in prev)) return prev;
+                    const next = { ...prev };
+                    delete next[threadId];
+                    return next;
+                  });
+                },
+                5000,
+              );
+            }
+          }
+        }
+
+        if (event.kind === "prompt_completed") {
+          if (completedTimersByThreadRef.current[threadId] !== undefined) {
+            window.clearTimeout(completedTimersByThreadRef.current[threadId]);
+            delete completedTimersByThreadRef.current[threadId];
+          }
+          if (errorTimersByThreadRef.current[threadId] !== undefined) {
+            window.clearTimeout(errorTimersByThreadRef.current[threadId]);
+            delete errorTimersByThreadRef.current[threadId];
+          }
+
+          if (event.stopReason === "error") {
+            setRecentCompletedByThread((prev) => {
+              if (!prev[threadId]) return prev;
+              const next = { ...prev };
+              delete next[threadId];
+              return next;
+            });
+            setRecentErrorByThread((prev) => ({ ...prev, [threadId]: true }));
+            errorTimersByThreadRef.current[threadId] = window.setTimeout(() => {
+              delete errorTimersByThreadRef.current[threadId];
+              setRecentErrorByThread((prev) => {
+                if (!prev[threadId]) return prev;
+                const next = { ...prev };
+                delete next[threadId];
+                return next;
+              });
+            }, 4000);
+          } else {
+            setRecentErrorByThread((prev) => {
+              if (!prev[threadId]) return prev;
+              const next = { ...prev };
+              delete next[threadId];
+              return next;
+            });
+
+            const completedThread = historyRef.current.find(
+              (h) => h.id === threadId,
+            );
+            const completedIdx = completedThread
+              ? findLastStreamingIndex(completedThread.messages)
+              : -1;
+            const completedMessageEmotion =
+              completedThread && completedIdx !== -1
+                ? extractLastMascotEmotion(
+                    completedThread.messages[completedIdx].content,
+                  )
+                : null;
+
+            if (completedMessageEmotion) {
+              setRecentCompletedByThread((prev) => {
+                if (!prev[threadId]) return prev;
+                const next = { ...prev };
+                delete next[threadId];
+                return next;
+              });
+              if (emotionTimersByThreadRef.current[threadId] !== undefined) {
+                window.clearTimeout(emotionTimersByThreadRef.current[threadId]);
+              }
+              setActiveEmotionByThread((prev) =>
+                prev[threadId] === completedMessageEmotion
+                  ? prev
+                  : { ...prev, [threadId]: completedMessageEmotion },
+              );
+              emotionTimersByThreadRef.current[threadId] = window.setTimeout(
+                () => {
+                  delete emotionTimersByThreadRef.current[threadId];
+                  setActiveEmotionByThread((prev) => {
+                    if (!(threadId in prev)) return prev;
+                    const next = { ...prev };
+                    delete next[threadId];
+                    return next;
+                  });
+                },
+                4000,
+              );
+            } else {
+              setRecentCompletedByThread((prev) => ({
+                ...prev,
+                [threadId]: true,
+              }));
+              completedTimersByThreadRef.current[threadId] = window.setTimeout(
+                () => {
+                  delete completedTimersByThreadRef.current[threadId];
+                  setRecentCompletedByThread((prev) => {
+                    if (!prev[threadId]) return prev;
+                    const next = { ...prev };
+                    delete next[threadId];
+                    return next;
+                  });
+                },
+                4000,
+              );
+            }
+
+            clearCompletedGlobalTimer();
+            setDrawerState((prev) =>
+              prev.status === "awaiting_approval"
+                ? prev
+                : { ...prev, status: "completed" },
+            );
+            completedTimerRef.current = window.setTimeout(() => {
+              completedTimerRef.current = null;
+              setDrawerState((prev) =>
+                prev.status === "completed"
+                  ? { ...prev, status: "idle" }
+                  : prev,
+              );
+            }, 4000);
+          }
+        }
+
+        setHistory((prev) =>
+          prev.map((item) => {
+            if (item.id !== threadId) return item;
+
+            if (event.kind === "config_options_updated") {
+              return {
+                ...item,
+                configOptions: event.options,
+                modelId: extractModelId(event.options) ?? item.modelId,
+              };
+            }
+
+            if (event.kind === "available_commands_updated") {
+              const cachedHarness = lastHarnessConfigRef.current[item.harnessId];
+              if (cachedHarness && event.commands.length > 0) {
+                lastHarnessConfigRef.current[item.harnessId] = {
+                  ...cachedHarness,
+                  availableCommands: event.commands,
+                };
+              }
+              return {
+                ...item,
+                availableCommands: event.commands,
+              };
+            }
+
+            if (event.kind === "session_info_updated") {
+              return {
+                ...item,
+                title: event.title,
+              };
+            }
+
+            const streamIdx = findLastStreamingIndex(item.messages);
+
+            if (event.kind === "session_text_delta") {
+              if (streamIdx === -1) return item;
+              const current = item.messages[streamIdx];
+              const hasContent = current.content.trim().length > 0;
+              if (hasContent && Boolean(current.toolCallsAfterText)) {
+                if (event.delta.trim().length === 0) return item;
+                const finalized = item.messages.map((m, idx) =>
+                  idx === streamIdx
+                    ? { ...m, streaming: false, loadingLabel: undefined }
+                    : m,
+                );
+                const nextMsg: ChatMessage = {
+                  id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  role: "assistant",
+                  content: event.delta.replace(/^\n+/, ""),
+                  timestamp: `${item.modelId || item.harnessId} · ${nowTime(languageRef.current)}`,
+                  streaming: true,
+                };
+                const messages = [...finalized, nextMsg];
+                return {
+                  ...item,
+                  meta: formatMessage(
+                    getTranslations(languageRef.current).app.messagesCountMeta,
+                    { harness: item.harnessId, count: messages.length },
+                  ),
+                  messages,
+                };
+              }
+              const messages = item.messages.map((m, idx) =>
+                idx === streamIdx
+                  ? {
+                      ...m,
+                      loadingLabel: undefined,
+                      content: `${m.content}${event.delta}`,
+                    }
+                  : m,
+              );
+              return { ...item, messages };
+            }
+
+            if (event.kind === "session_thought_delta") {
+              if (streamIdx === -1) return item;
+              const messages = item.messages.map((m, idx) =>
+                idx === streamIdx
+                  ? {
+                      ...m,
+                      thought: `${m.thought ?? ""}${event.delta}`,
+                    }
+                  : m,
+              );
+              return { ...item, messages };
+            }
+
+            if (event.kind === "tool_call_update") {
+              if (streamIdx === -1) return item;
+              const messages = item.messages.map((m, idx) => {
+                if (idx !== streamIdx) return m;
+                const isNewToolCall = !(m.toolCalls ?? []).some(
+                  (t) => t.toolCallId === event.toolCall.toolCallId,
+                );
+                return {
+                  ...m,
+                  loadingLabel: undefined,
+                  toolCallsAfterText:
+                    Boolean(m.toolCallsAfterText) ||
+                    (isNewToolCall && m.content.trim().length > 0),
+                  toolCalls: upsertToolCall(m.toolCalls, event.toolCall),
+                };
+              });
+              return { ...item, messages };
+            }
+
+            if (event.kind === "permission_requested") {
+              if (streamIdx !== -1) {
+                const messages = item.messages.map((m, idx) =>
+                  idx === streamIdx
+                    ? {
+                        ...m,
+                        loadingLabel: undefined,
+                        permissionRequest: event.request,
+                      }
+                    : m,
+                );
+                return { ...item, messages };
+              }
+              return {
+                ...item,
+                messages: [
+                  ...item.messages,
+                  {
+                    id: `perm-msg-${Date.now()}`,
+                    role: "assistant",
+                    content: "",
+                    timestamp: `${item.modelId || item.harnessId} · ${nowTime(languageRef.current)}`,
+                    permissionRequest: event.request,
+                  },
+                ],
+              };
+            }
+
+            if (event.kind === "prompt_completed") {
+              if (streamIdx === -1) {
+                return { ...item, isRunning: false };
+              }
+              const messages = item.messages.map((m, idx) =>
+                idx === streamIdx
+                  ? {
+                      ...m,
+                      streaming: false,
+                      loadingLabel: undefined,
+                    }
+                  : m,
+              );
+              return {
+                ...item,
+                isRunning: false,
+                meta: formatMessage(
+                  getTranslations(languageRef.current).app.messagesCountMeta,
+                  { harness: item.harnessId, count: messages.length },
+                ),
+                messages,
+              };
+            }
+
+            return item;
+          }),
+        );
+      })
+      .then((fn) => {
+        if (!mounted) {
+          fn();
+        } else {
+          unlistenStream = fn;
+        }
+      })
+      .catch(() => undefined);
+
+    ipc
+      .onAdaptersRestarted(() => {
+        if (!mounted) return;
+        acpSessionIdsRef.current = {};
+        liveToThreadRef.current = {};
+        void ipc
+          .listHarnesses()
+          .then((list) => {
+            if (mounted) setHarnesses(list);
+          })
+          .catch(() => undefined);
+      })
+      .then((fn) => {
+        if (!mounted) {
+          fn();
+        } else {
+          unlistenAdaptersRestarted = fn;
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      mounted = false;
+      unlistenStream?.();
+      unlistenAdaptersRestarted?.();
+      for (const timer of Object.values(reconnectTimersRef.current)) {
+        window.clearTimeout(timer);
+      }
+      reconnectTimersRef.current = {};
+      clearCompletedGlobalTimer();
+      for (const timer of Object.values(completedTimersByThreadRef.current)) {
+        window.clearTimeout(timer);
+      }
+      completedTimersByThreadRef.current = {};
+      for (const timer of Object.values(errorTimersByThreadRef.current)) {
+        window.clearTimeout(timer);
+      }
+      errorTimersByThreadRef.current = {};
+      for (const timer of Object.values(emotionTimersByThreadRef.current)) {
+        window.clearTimeout(timer);
+      }
+      emotionTimersByThreadRef.current = {};
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tauriConnected]);
+
+  const rememberLastConfigOptions = (
+    harnessId: string,
+    optionUpdates: Record<string, string>,
+    modelId?: string,
+  ) => {
+    if (!harnessId) return;
+    const current = latestSettingsRef.current;
+    const prevOpts = current.lastConfigOptions?.[harnessId] ?? {};
+    let changed = false;
+    const nextOpts: Record<string, string> = { ...prevOpts };
+    for (const [k, v] of Object.entries(optionUpdates)) {
+      if (k && v && nextOpts[k] !== v) {
+        nextOpts[k] = v;
+        changed = true;
+      }
+    }
+    const prevModel = current.lastModels?.[harnessId];
+    const nextModel = modelId && modelId.length > 0 ? modelId : prevModel;
+    if (nextModel && nextModel !== prevModel) {
+      changed = true;
+    }
+    if (!changed) return;
+
+    const merged: DrawerSettings = {
+      ...current,
+      lastModels: nextModel
+        ? {
+            ...(current.lastModels ?? {}),
+            [harnessId]: nextModel,
+          }
+        : (current.lastModels ?? {}),
+      lastConfigOptions: {
+        ...(current.lastConfigOptions ?? {}),
+        [harnessId]: nextOpts,
+      },
+    };
+    latestSettingsRef.current = merged;
+    setSettings(merged);
+    if (tauriConnected) {
+      void ipc.updateSettings(merged).catch(() => undefined);
+    }
+  };
+
+  const handleNewChat = (harnessId?: string) => {
+    const disabledSet = new Set(settings.disabledHarnesses ?? []);
+    const fallbackHarness =
+      orderedHarnesses.find((h) => h.available && !disabledSet.has(h.id))?.id ??
+      orderedHarnesses.find((h) => !disabledSet.has(h.id))?.id ??
+      activeThread.harnessId;
+    const requested = harnessId ?? activeThread.harnessId;
+    const targetHarness =
+      harnessId || !disabledSet.has(requested) ? requested : fallbackHarness;
+
+    const fresh = createEmptySession(
+      targetHarness,
+      settings.defaultCwd || activeThread.cwd,
+      languageRef.current,
+    );
+    const cached =
+      lastHarnessConfigRef.current[targetHarness] ??
+      (activeThread.harnessId === targetHarness &&
+      activeThread.configOptions &&
+      activeThread.configOptions.length > 0
+        ? {
+            modelId: activeThread.modelId,
+            configOptions: activeThread.configOptions,
+            availableCommands: activeThread.availableCommands ?? [],
+          }
+        : undefined);
+    if (cached) {
+      fresh.modelId = cached.modelId;
+      fresh.configOptions = cached.configOptions.map((o) => ({ ...o }));
+      fresh.availableCommands = [...cached.availableCommands];
+    } else if (latestSettingsRef.current.lastModels?.[targetHarness]) {
+      fresh.modelId = latestSettingsRef.current.lastModels[targetHarness];
+    }
+
+    setHistory((prev) => {
+      const pruned = prev.filter((s) => {
+        if (s.messages.length === 0 && !s.isRunning) {
+          const liveId = acpSessionIdsRef.current[s.id];
+          if (liveId && tauriConnected) {
+            void ipc.closeSession(liveId).catch(() => undefined);
+            delete liveToThreadRef.current[liveId];
+          }
+          delete acpSessionIdsRef.current[s.id];
+          return false;
+        }
+        return true;
+      });
+      return [fresh, ...pruned];
+    });
+    setActiveHistoryId(fresh.id);
+    if (isCompactViewport) setSidebarOpen(false);
+    setActiveTab("chat");
+    window.setTimeout(() => inputRef.current?.focus(), 40);
+  };
+
+  const handleSelectHarness = (harnessId: string) => {
+    const tr = getTranslations(languageRef.current);
+    if (activeThread.harnessId === harnessId) return;
+    if (activeThread.isRunning) {
+      flashNotice(tr.app.waitResponseBeforeSwitchHarness);
+      return;
+    }
+    const prevHarnessId = activeThread.harnessId;
+    const hasHistory = activeThread.messages.length > 0;
+    const cached = lastHarnessConfigRef.current[harnessId];
+    const prevLiveId = acpSessionIdsRef.current[activeThread.id];
+    if (prevLiveId) {
+      delete liveToThreadRef.current[prevLiveId];
+    }
+    delete acpSessionIdsRef.current[activeThread.id];
+    preconnectAttemptedRef.current.delete(`${activeThread.id}:${harnessId}`);
+
+    setHistory((prev) =>
+      prev.map((s) => {
+        if (s.id !== activeThread.id) return s;
+        const dirtySet = new Set(s.contextDirtyHarnesses ?? []);
+        if (hasHistory && prevHarnessId) {
+          dirtySet.add(prevHarnessId);
+        }
+        return {
+          ...s,
+          harnessId,
+          modelId:
+            cached?.modelId ||
+            latestSettingsRef.current.lastModels?.[harnessId] ||
+            "",
+          meta: hasHistory
+            ? formatMessage(tr.app.messagesCountMeta, {
+                harness: harnessId,
+                count: s.messages.length,
+              })
+            : formatMessage(tr.app.newSessionMeta, { harness: harnessId }),
+          configOptions: cached
+            ? cached.configOptions.map((o) => ({ ...o }))
+            : [],
+          availableCommands: cached ? [...cached.availableCommands] : [],
+          contextDirtyHarnesses: Array.from(dirtySet),
+        };
+      }),
+    );
+
+    if (hasHistory) {
+      flashNotice(
+        formatMessage(tr.app.switchedHarnessNotice, { harness: harnessId }),
+      );
+    }
+  };
+
+  const handlePreconnectSession = async () => {
+    if (!tauriConnected || isPreconnecting) return;
+    const threadId = activeThread.id;
+    const targetHarnessId = activeThread.harnessId;
+    const threadModelId = activeThread.modelId;
+    const persistedSessionId = activeThread.acpSessionIds?.[targetHarnessId];
+    const screenCaptureEnabled = Boolean(activeThread.screenCaptureEnabled);
+    if (acpSessionIdsRef.current[threadId]) return;
+    const cwd = activeThread.cwd || settings.defaultCwd;
+    if (!cwd) {
+      flashNotice(getTranslations(languageRef.current).app.configureCwdFirstNotice);
+      return;
+    }
+    preconnectAttemptedRef.current.add(`${threadId}:${targetHarnessId}`);
+    setIsPreconnecting(true);
+    try {
+      let created: CreateSessionResponse;
+      if (persistedSessionId) {
+        try {
+          created = await ipc.resumeAcpSession(
+            targetHarnessId,
+            persistedSessionId,
+            cwd,
+            threadId,
+          );
+        } catch {
+          created = await ipc.createAcpSession(targetHarnessId, cwd, threadId);
+        }
+      } else {
+        created = await ipc.createAcpSession(targetHarnessId, cwd, threadId);
+      }
+      await ipc
+        .setChatScreenCapture(threadId, screenCaptureEnabled)
+        .catch(() => undefined);
+      acpSessionIdsRef.current[threadId] = created.sessionId;
+      liveToThreadRef.current[created.sessionId] = threadId;
+      const applied = await applyPreferredConfigOptions(
+        targetHarnessId,
+        created.sessionId,
+        created.configOptions,
+        latestSettingsRef.current.lastConfigOptions?.[targetHarnessId] ?? {},
+        [latestSettingsRef.current.lastModels?.[targetHarnessId], threadModelId],
+      );
+      const nextOptions = applied.options;
+      const nextModelId = applied.modelId ?? threadModelId;
+      const pendingCmds = pendingAvailableCommandsRef.current[created.sessionId];
+      const nextCommands =
+        pendingCmds && pendingCmds.length > 0
+          ? pendingCmds
+          : created.availableCommands;
+      if (nextOptions.length > 0) {
+        lastHarnessConfigRef.current[targetHarnessId] = {
+          modelId: nextModelId,
+          configOptions: nextOptions.map((o) => ({ ...o })),
+          availableCommands:
+            nextCommands.length > 0
+              ? nextCommands
+              : (lastHarnessConfigRef.current[targetHarnessId]?.availableCommands ?? []),
+        };
+      }
+      setHistory((prev) =>
+        prev.map((s) =>
+          s.id === threadId
+            ? {
+                ...s,
+                cwd: created.cwd,
+                configOptions: nextOptions,
+                availableCommands:
+                  nextCommands.length > 0
+                    ? nextCommands
+                    : (s.availableCommands ?? []),
+                modelId: applied.modelId ?? s.modelId,
+                acpSessionIds: {
+                  ...(s.acpSessionIds ?? {}),
+                  [targetHarnessId]: created.sessionId,
+                },
+              }
+            : s,
+        ),
+      );
+      const updatedHarnesses = await ipc.listHarnesses();
+      setHarnesses(updatedHarnesses);
+      if (
+        created.bootstrapCheck &&
+        !created.bootstrapCheck.ok &&
+        created.bootstrapCheck.warning
+      ) {
+        flashNotice(created.bootstrapCheck.warning);
+      }
+    } catch (err) {
+      flashNotice(formatIpcError(err));
+    } finally {
+      setIsPreconnecting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!tauriConnected || !historyHydratedRef.current) return;
+    if (isPreconnecting || activeThread.isRunning) return;
+    if (!activeHarness?.available || activeHarness.state !== "connected") return;
+    if ((settings.disabledHarnesses ?? []).includes(activeThread.harnessId)) {
+      return;
+    }
+    if (acpSessionIdsRef.current[activeThread.id]) return;
+    if ((activeThread.configOptions ?? []).length > 0) return;
+    const cwd = activeThread.cwd || settings.defaultCwd || defaultCwdRef.current;
+    if (!cwd) return;
+    const attemptKey = `${activeThread.id}:${activeThread.harnessId}`;
+    if (preconnectAttemptedRef.current.has(attemptKey)) return;
+    void handlePreconnectSession();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    tauriConnected,
+    activeThread.id,
+    activeThread.harnessId,
+    activeThread.cwd,
+    activeThread.isRunning,
+    activeThread.configOptions?.length,
+    activeHarness?.available,
+    activeHarness?.state,
+    isPreconnecting,
+    settings.defaultCwd,
+    settings.disabledHarnesses,
+  ]);
+
+  const handleCloseSession = (id: string) => {
+    const liveSessionId = acpSessionIdsRef.current[id];
+    if (liveSessionId && tauriConnected) {
+      void ipc.closeSession(liveSessionId).catch(() => undefined);
+      delete liveToThreadRef.current[liveSessionId];
+    }
+    delete acpSessionIdsRef.current[id];
+    delete scrollStateByThreadRef.current[id];
+    setVisibleMsgCountByThread((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setHistory((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      if (next.length === 0) {
+        const closed = prev.find((s) => s.id === id);
+        const fresh = createEmptySession(
+          closed?.harnessId ?? "opencode",
+          latestSettingsRef.current.defaultCwd || closed?.cwd || "",
+          languageRef.current,
+        );
+        setActiveHistoryId(fresh.id);
+        return [fresh];
+      }
+      if (id === activeHistoryId && next[0]) {
+        setActiveHistoryId(next[0].id);
+      }
+      return next;
+    });
+  };
+
+  const handleRenameSession = (id: string, rawTitle: string) => {
+    const nextTitle = rawTitle.trim();
+    if (!nextTitle) return;
+    setHistory((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, title: nextTitle } : s)),
+    );
+  };
+
+  const handleConfigOptionChange = async (optionId: string, value: string) => {
+    const threadId = activeThread.id;
+    const harnessId = activeThread.harnessId;
+    const targetOption = (activeThread.configOptions ?? []).find(
+      (opt) => opt.id === optionId,
+    );
+    const isModelChange = targetOption
+      ? isModelOption(targetOption)
+      : optionId === "model";
+
+    setHistory((prev) =>
+      prev.map((s) => {
+        if (s.id !== threadId) return s;
+        const nextOptions = (s.configOptions ?? []).map((opt) =>
+          opt.id === optionId ? { ...opt, currentValue: value } : opt,
+        );
+        const nextModelId = isModelChange ? value : s.modelId;
+        if (nextOptions.length > 0) {
+          lastHarnessConfigRef.current[harnessId] = {
+            modelId: nextModelId,
+            configOptions: nextOptions.map((o) => ({ ...o })),
+            availableCommands: s.availableCommands ?? [],
+          };
+        }
+        return {
+          ...s,
+          modelId: nextModelId,
+          configOptions: nextOptions,
+        };
+      }),
+    );
+
+    if (value) {
+      rememberLastConfigOptions(
+        harnessId,
+        { [optionId]: value },
+        isModelChange ? value : undefined,
+      );
+    }
+
+    const liveSessionId = acpSessionIdsRef.current[threadId];
+    if (liveSessionId && tauriConnected) {
+      try {
+        await ipc.setAcpConfigOption(
+          activeThread.harnessId,
+          liveSessionId,
+          optionId,
+          value,
+        );
+      } catch (err) {
+        flashNotice(formatIpcError(err));
+      }
+    }
+  };
+
+  const handleResolvePermission = async (
+    messageId: string,
+    requestId: string,
+    decision: PermissionDecision,
+  ) => {
+    const threadId = activeThread.id;
+    const harnessId = activeThread.harnessId;
+    setHistory((prev) =>
+      prev.map((s) =>
+        s.id !== threadId
+          ? s
+          : {
+              ...s,
+              messages: s.messages.map((m) =>
+                m.id === messageId && m.permissionRequest
+                  ? {
+                      ...m,
+                      permissionRequest: {
+                        ...m.permissionRequest,
+                        resolved: decision,
+                      },
+                    }
+                  : m,
+              ),
+            },
+      ),
+    );
+
+    if (tauriConnected) {
+      try {
+        await ipc.resolvePermission(harnessId, requestId, decision);
+      } catch (err) {
+        flashNotice(formatIpcError(err));
+      }
+    }
+  };
+
+  const handleResolveUserQuestion = async (
+    messageId: string,
+    requestId: string,
+    response: UserQuestionResponse,
+  ) => {
+    setHistory((prev) =>
+      prev.map((s) => ({
+        ...s,
+        messages: s.messages.map((m) =>
+          m.id === messageId &&
+          m.questionRequest &&
+          m.questionRequest.requestId === requestId
+            ? {
+                ...m,
+                questionRequest: {
+                  ...m.questionRequest,
+                  resolved: response,
+                },
+              }
+            : m,
+        ),
+      })),
+    );
+
+    if (tauriConnected) {
+      try {
+        await ipc.resolveUserQuestion(requestId, response);
+      } catch (err) {
+        flashNotice(formatIpcError(err));
+      }
+    }
+  };
+
+  const handleInitializeHarness = async (harnessId: string) => {
+    const cwd = activeThread.cwd || settings.defaultCwd;
+    const updatedDesc = await ipc.initializeHarness(harnessId, cwd);
+    setHarnesses((prev) =>
+      prev.map((h) => (h.id === updatedDesc.id ? updatedDesc : h)),
+    );
+  };
+
+  const syncOpencodeAfterProviderChange = async (autoSelectModelId?: string) => {
+    if (!tauriConnected) return;
+
+    const currentHistory = historyRef.current;
+    const active =
+      currentHistory.find((s) => s.id === activeHistoryId) ?? currentHistory[0];
+    const desiredModelId =
+      autoSelectModelId ||
+      latestSettingsRef.current.lastModels?.opencode ||
+      (active?.harnessId === "opencode" ? active.modelId : "");
+
+    delete lastHarnessConfigRef.current.opencode;
+    for (const item of currentHistory) {
+      if (item.harnessId === "opencode" && !item.isRunning) {
+        const liveId = acpSessionIdsRef.current[item.id];
+        if (liveId) {
+          delete liveToThreadRef.current[liveId];
+        }
+        delete acpSessionIdsRef.current[item.id];
+      }
+    }
+
+    const opencodeDesc = harnessesRef.current.find((h) => h.id === "opencode");
+    const isDisabled = (
+      latestSettingsRef.current.disabledHarnesses ?? []
+    ).includes("opencode");
+    const cwd =
+      active?.cwd || defaultCwdRef.current || latestSettingsRef.current.defaultCwd;
+    if (!opencodeDesc?.available || isDisabled || !cwd) {
+      return;
+    }
+
+    try {
+      const updatedDesc = await ipc.initializeHarness("opencode", cwd);
+      setHarnesses((prev) =>
+        prev.map((h) => (h.id === updatedDesc.id ? updatedDesc : h)),
+      );
+
+      const targetThread =
+        active && active.harnessId === "opencode" && !active.isRunning
+          ? active
+          : undefined;
+      const targetThreadId = targetThread?.id ?? active?.id;
+      const persistedSessionId = targetThread?.acpSessionIds?.opencode;
+
+      let created: CreateSessionResponse;
+      if (targetThread && persistedSessionId) {
+        try {
+          created = await ipc.resumeAcpSession(
+            "opencode",
+            persistedSessionId,
+            cwd,
+            targetThread.id,
+          );
+        } catch {
+          created = await ipc.createAcpSession("opencode", cwd, targetThread.id);
+        }
+      } else {
+        created = await ipc.createAcpSession("opencode", cwd, targetThreadId);
+      }
+
+      const savedOpenCodeOpts = {
+        ...(latestSettingsRef.current.lastConfigOptions?.opencode ?? {}),
+      };
+      const preferredModelCandidates: Array<string | undefined> = autoSelectModelId
+        ? [autoSelectModelId, latestSettingsRef.current.lastModels?.opencode]
+        : [desiredModelId];
+      if (autoSelectModelId) {
+        const modelKey = created.configOptions.find(isModelOption)?.id;
+        if (modelKey) {
+          savedOpenCodeOpts[modelKey] = autoSelectModelId;
+        }
+      }
+      const appliedOpenCode = await applyPreferredConfigOptions(
+        "opencode",
+        created.sessionId,
+        created.configOptions,
+        savedOpenCodeOpts,
+        preferredModelCandidates,
+      );
+      const nextOptions = appliedOpenCode.options;
+      const nextModelId = appliedOpenCode.modelId ?? "";
+      const pendingOpenCodeCmds =
+        pendingAvailableCommandsRef.current[created.sessionId];
+      const nextOpenCodeCommands =
+        pendingOpenCodeCmds && pendingOpenCodeCmds.length > 0
+          ? pendingOpenCodeCmds
+          : created.availableCommands;
+
+      if (nextOptions.length > 0) {
+        lastHarnessConfigRef.current.opencode = {
+          modelId: nextModelId,
+          configOptions: nextOptions.map((o) => ({ ...o })),
+          availableCommands:
+            nextOpenCodeCommands.length > 0
+              ? nextOpenCodeCommands
+              : (lastHarnessConfigRef.current.opencode?.availableCommands ?? []),
+        };
+      }
+
+      if (targetThread) {
+        acpSessionIdsRef.current[targetThread.id] = created.sessionId;
+        liveToThreadRef.current[created.sessionId] = targetThread.id;
+      } else {
+        void ipc.closeSession(created.sessionId).catch(() => undefined);
+      }
+
+      setHistory((prev) =>
+        prev.map((item) => {
+          if (item.harnessId !== "opencode" || item.isRunning) return item;
+          const isTarget = Boolean(targetThread && item.id === targetThread.id);
+          return {
+            ...item,
+            configOptions: nextOptions.map((o) => ({ ...o })),
+            availableCommands:
+              nextOpenCodeCommands.length > 0
+                ? [...nextOpenCodeCommands]
+                : (item.availableCommands ?? []),
+            modelId:
+              isTarget && nextModelId
+                ? nextModelId
+                : item.modelId || nextModelId,
+            ...(isTarget
+              ? {
+                  acpSessionIds: {
+                    ...(item.acpSessionIds ?? {}),
+                    opencode: created.sessionId,
+                  },
+                }
+              : {}),
+          };
+        }),
+      );
+
+      if (
+        created.bootstrapCheck &&
+        !created.bootstrapCheck.ok &&
+        created.bootstrapCheck.warning
+      ) {
+        flashNotice(created.bootstrapCheck.warning);
+      }
+    } catch (err) {
+      flashNotice(
+        formatMessage(
+          getTranslations(languageRef.current).app.opencodeRefreshFailedNotice,
+          { error: formatIpcError(err) },
+        ),
+      );
+    }
+  };
+
+  const handleCancelActivePrompt = async () => {
+    const liveId = acpSessionIdsRef.current[activeThread.id];
+    if (!liveId || !tauriConnected) return;
+    try {
+      await ipc.cancelAcpPrompt(activeThread.harnessId, liveId);
+    } catch (err) {
+      flashNotice(formatIpcError(err));
+    }
+  };
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (activeThread.isRunning) return;
+
+    const text = normalizeBulletsForMarkdown(composerText.trim());
+    if (!text && attachments.length === 0) return;
+
+    isPinnedToBottomRef.current = true;
+    setShowScrollToBottom(false);
+
+    const tr = getTranslations(languageRef.current);
+    const time = nowTime(languageRef.current);
+    const messageAttachments: MessageAttachment[] = attachments.map((file) => ({
+      id: file.id,
+      name: file.name,
+      kind: file.kind,
+      mimeType: file.mimeType,
+      sizeBytes: file.sizeBytes,
+      ...(file.relativePath ? { relativePath: file.relativePath } : {}),
+      ...(file.kind === "image" && (file.thumbnailDataUrl || file.dataUrl)
+        ? { previewDataUrl: file.thumbnailDataUrl ?? file.dataUrl }
+        : {}),
+    }));
+
+    const activeReply = replyTarget;
+    const userMsgId = `u-${Date.now()}`;
+    const userMsg: ChatMessage = {
+      id: userMsgId,
+      role: "user",
+      content: text,
+      timestamp: `${tr.common.you} · ${time}`,
+      ...(activeReply ? { replyTo: activeReply } : {}),
+      ...(messageAttachments.length > 0 ? { attachments: messageAttachments } : {}),
+    };
+
+    const threadId = activeThread.id;
+    const harnessId = activeThread.harnessId;
+    const existingLiveId = acpSessionIdsRef.current[threadId];
+    const cwd = activeThread.cwd || settings.defaultCwd;
+    const modelAtSend = activeThread.modelId || harnessId;
+    const placeholderId = `a-${Date.now() + 1}`;
+    const isFirstMessage = activeThread.messages.length === 0;
+
+    const pendingMsg: ChatMessage = {
+      id: placeholderId,
+      role: "assistant",
+      content: "",
+      loadingLabel: existingLiveId
+        ? tr.app.loadingElaboration
+        : tr.app.loadingStartingSession,
+      timestamp: `${modelAtSend} · ${time}`,
+      streaming: true,
+    };
+
+    const snapshotAttachments = [...attachments];
+
+    setHistory((prev) =>
+      prev.map((item) =>
+        item.id === threadId
+          ? {
+              ...item,
+              isRunning: true,
+              title: isFirstMessage
+                ? summarizeTitle(
+                    text || tr.app.attachmentsSessionTitle,
+                    languageRef.current,
+                  )
+                : item.title,
+              meta: formatMessage(tr.app.messagesCountMeta, {
+                harness: item.harnessId,
+                count: item.messages.length + 2,
+              }),
+              messages: [...item.messages, userMsg, pendingMsg],
+            }
+          : item,
+      ),
+    );
+    setComposerText("");
+    setAttachments([]);
+    setReplyTarget(null);
+    setPathSuggestions([]);
+
+    for (const file of snapshotAttachments) {
+      if (
+        file.kind === "image" &&
+        !file.thumbnailDataUrl &&
+        file.dataUrl &&
+        file.dataUrl.length > MAX_PERSISTED_PREVIEW_CHARS
+      ) {
+        void createImageThumbnailDataUrl(file.dataUrl).then(
+          (thumbnailDataUrl) => {
+            if (!thumbnailDataUrl) return;
+            setHistory((prev) =>
+              prev.map((item) =>
+                item.id !== threadId
+                  ? item
+                  : {
+                      ...item,
+                      messages: item.messages.map((m) =>
+                        m.id !== userMsgId || !m.attachments
+                          ? m
+                          : {
+                              ...m,
+                              attachments: m.attachments.map((att) =>
+                                typeof att !== "string" && att.id === file.id
+                                  ? { ...att, previewDataUrl: thumbnailDataUrl }
+                                  : att,
+                              ),
+                            },
+                      ),
+                    },
+              ),
+            );
+          },
+        );
+      }
+    }
+
+    void (async () => {
+      try {
+        if (!tauriConnected) {
+          throw new Error(tr.app.tauriNotConnectedError);
+        }
+
+        const priorMessages = activeThread.messages;
+        const persistedSessionId = activeThread.acpSessionIds?.[harnessId];
+        const isContextDirty = (
+          activeThread.contextDirtyHarnesses ?? []
+        ).includes(harnessId);
+        let shouldInjectContext = false;
+
+        let liveSessionId = existingLiveId;
+        if (!liveSessionId) {
+          const preferredOptions = activeThread.configOptions ?? [];
+          let created: CreateSessionResponse;
+          if (persistedSessionId) {
+            try {
+              created = await ipc.resumeAcpSession(
+                harnessId,
+                persistedSessionId,
+                cwd,
+                threadId,
+              );
+              shouldInjectContext = isContextDirty && priorMessages.length > 0;
+            } catch {
+              created = await ipc.createAcpSession(harnessId, cwd, threadId);
+              shouldInjectContext = priorMessages.length > 0;
+            }
+          } else {
+            created = await ipc.createAcpSession(harnessId, cwd, threadId);
+            shouldInjectContext = priorMessages.length > 0;
+          }
+          await ipc
+            .setChatScreenCapture(
+              threadId,
+              Boolean(activeThread.screenCaptureEnabled),
+            )
+            .catch(() => undefined);
+          liveSessionId = created.sessionId;
+          acpSessionIdsRef.current[threadId] = liveSessionId;
+          liveToThreadRef.current[liveSessionId] = threadId;
+
+          const preferredMap: Record<string, string> = {
+            ...(latestSettingsRef.current.lastConfigOptions?.[harnessId] ?? {}),
+            ...configOptionsToMap(preferredOptions),
+          };
+          const applied = await applyPreferredConfigOptions(
+            harnessId,
+            liveSessionId,
+            created.configOptions,
+            preferredMap,
+            [
+              latestSettingsRef.current.lastModels?.[harnessId],
+              activeThread.modelId,
+            ],
+          );
+          const mergedOptions = applied.options;
+          const nextModel = applied.modelId;
+          const pendingSendCmds =
+            pendingAvailableCommandsRef.current[created.sessionId];
+          const nextSendCommands =
+            pendingSendCmds && pendingSendCmds.length > 0
+              ? pendingSendCmds
+              : created.availableCommands;
+          rememberLastConfigOptions(
+            harnessId,
+            configOptionsToMap(mergedOptions),
+            nextModel,
+          );
+          if (mergedOptions.length > 0) {
+            lastHarnessConfigRef.current[harnessId] = {
+              modelId: nextModel ?? activeThread.modelId,
+              configOptions: mergedOptions.map((o) => ({ ...o })),
+              availableCommands:
+                nextSendCommands.length > 0
+                  ? nextSendCommands
+                  : (lastHarnessConfigRef.current[harnessId]?.availableCommands ?? []),
+            };
+          }
+          setHistory((prev) =>
+            prev.map((item) =>
+              item.id === threadId
+                ? {
+                    ...item,
+                    cwd: created.cwd,
+                    configOptions: mergedOptions,
+                    availableCommands:
+                      nextSendCommands.length > 0
+                        ? nextSendCommands
+                        : (item.availableCommands ?? []),
+                    modelId: nextModel ?? item.modelId,
+                    acpSessionIds: {
+                      ...(item.acpSessionIds ?? {}),
+                      [harnessId]: created.sessionId,
+                    },
+                    contextDirtyHarnesses: (
+                      item.contextDirtyHarnesses ?? []
+                    ).filter((id) => id !== harnessId),
+                    messages: item.messages.map((m) =>
+                      m.id === placeholderId
+                        ? {
+                            ...m,
+                            loadingLabel: tr.app.loadingElaboration,
+                            timestamp: `${nextModel ?? harnessId} · ${time}`,
+                          }
+                        : m,
+                    ),
+                  }
+                : item,
+            ),
+          );
+
+          void ipc
+            .listHarnesses()
+            .then((list) => setHarnesses(list))
+            .catch(() => undefined);
+
+          if (
+            created.bootstrapCheck &&
+            !created.bootstrapCheck.ok &&
+            created.bootstrapCheck.warning
+          ) {
+            flashNotice(created.bootstrapCheck.warning);
+          }
+        } else if (isContextDirty && priorMessages.length > 0) {
+          shouldInjectContext = true;
+          setHistory((prev) =>
+            prev.map((item) =>
+              item.id === threadId
+                ? {
+                    ...item,
+                    contextDirtyHarnesses: (
+                      item.contextDirtyHarnesses ?? []
+                    ).filter((id) => id !== harnessId),
+                  }
+                : item,
+            ),
+          );
+        }
+
+        const blocks: ContentBlock[] = [];
+        if (shouldInjectContext) {
+          const contextHint = buildConversationContextHint(priorMessages);
+          if (contextHint) {
+            blocks.push({ type: "text", text: contextHint });
+          }
+        }
+        const promptText = activeReply
+          ? `> ${activeReply.excerpt.replace(/\r?\n/g, "\n> ")}\n\n${text}`
+          : text;
+        if (promptText) {
+          blocks.push({ type: "text", text: promptText });
+        }
+
+        for (const file of snapshotAttachments) {
+          if (file.kind === "image" && file.dataUrl) {
+            const commaIdx = file.dataUrl.indexOf(",");
+            const base64 =
+              commaIdx !== -1 ? file.dataUrl.slice(commaIdx + 1) : file.dataUrl;
+            blocks.push({
+              type: "image",
+              data: base64,
+              mimeType: file.mimeType,
+            });
+          } else if (file.kind === "file_ref" && file.uri) {
+            blocks.push({
+              type: "resource_link",
+              uri: file.uri,
+              name: file.relativePath ?? file.name,
+              mimeType: file.mimeType,
+            });
+          } else if (file.kind === "file" && file.textContent !== undefined) {
+            blocks.push({
+              type: "resource",
+              uri: `file://${cwd}/${file.name}`,
+              text: file.textContent,
+              mimeType: file.mimeType,
+            });
+          }
+        }
+
+        const response = await ipc.sendAcpPrompt(harnessId, liveSessionId, blocks);
+
+        setHistory((prev) =>
+          prev.map((item) => {
+            if (item.id !== threadId) return item;
+            return {
+              ...item,
+              isRunning: false,
+              meta: formatMessage(
+                getTranslations(languageRef.current).app.messagesCountMeta,
+                { harness: item.harnessId, count: item.messages.length },
+              ),
+              messages: item.messages.map((m) => {
+                if (m.id !== placeholderId) return m;
+                const hasStreamedText = m.content.trim().length > 0;
+                const hasToolOrThought =
+                  Boolean(m.thought) ||
+                  Boolean(m.toolCalls && m.toolCalls.length > 0) ||
+                  Boolean(m.permissionRequest);
+                const finalContent = hasStreamedText
+                  ? m.content
+                  : response.text.trim()
+                    ? response.text
+                    : hasToolOrThought
+                      ? ""
+                      : formatMessage(
+                          getTranslations(languageRef.current).app
+                            .turnCompletedFallback,
+                          { reason: response.stopReason },
+                        );
+                return {
+                  ...m,
+                  content: finalContent,
+                  streaming: false,
+                  loadingLabel: undefined,
+                };
+              }),
+            };
+          }),
+        );
+      } catch (err) {
+        const errorMsg = formatIpcError(err);
+        setHistory((prev) =>
+          prev.map((item) => {
+            if (item.id !== threadId) return item;
+            const streamIdx = findLastStreamingIndex(item.messages);
+            const targetIdx =
+              streamIdx !== -1
+                ? streamIdx
+                : item.messages.findIndex((m) => m.id === placeholderId);
+            if (targetIdx === -1) {
+              return { ...item, isRunning: false };
+            }
+            return {
+              ...item,
+              isRunning: false,
+              messages: item.messages.map((m, idx) =>
+                idx === targetIdx
+                  ? {
+                      ...m,
+                      error: errorMsg,
+                      streaming: false,
+                      loadingLabel: undefined,
+                    }
+                  : m,
+              ),
+            };
+          }),
+        );
+      }
+    })();
+  };
+
+  // Keeps `history` in dependency check clean while exposing status helpers.
+  void history;
+
+  return {
+    isPreconnecting,
+    recentCompletedByThread,
+    recentErrorByThread,
+    activeEmotionByThread,
+    completedTimerRef,
+    clearCompletedGlobalTimer,
+    reconnectAttemptsRef,
+    acpSessionIdsRef,
+    liveToThreadRef,
+    preconnectAttemptedRef,
+    handleNewChat,
+    handleSelectHarness,
+    handlePreconnectSession,
+    handleCloseSession,
+    handleRenameSession,
+    handleConfigOptionChange,
+    handleResolvePermission,
+    handleResolveUserQuestion,
+    handleInitializeHarness,
+    syncOpencodeAfterProviderChange,
+    handleCancelActivePrompt,
+    handleSubmit,
+  };
+}

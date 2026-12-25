@@ -286,6 +286,11 @@ ul[role="listbox"].custom-select-menu,
   max-width: 680px;
 }
 
+.modal-card:focus,
+.image-lightbox-card:focus {
+  outline: none;
+}
+
 .modal-header {
   display: flex;
   align-items: flex-start;

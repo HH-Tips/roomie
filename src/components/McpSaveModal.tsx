@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useRef } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Check, X } from "lucide-react";
+import { useModalFocusTrap } from "@/hooks/useModalFocusTrap";
 import { useI18n } from "@/lib/i18n";
 import type { McpSaveRequest } from "@/types";
 
@@ -18,20 +19,13 @@ export function McpSaveModal({
   onConfirm,
 }: McpSaveModalProps) {
   const { t } = useI18n();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!busy) {
-          onCancel();
-        }
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [busy, onCancel]);
+  useModalFocusTrap(dialogRef, {
+    onEscape: () => {
+      if (!busy) onCancel();
+    },
+  });
 
   const isStdio = request.transport.toLowerCase() === "stdio";
   const envEntries = Object.entries(request.env);
@@ -47,6 +41,8 @@ export function McpSaveModal({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal-card"
         role="dialog"
         aria-modal="true"

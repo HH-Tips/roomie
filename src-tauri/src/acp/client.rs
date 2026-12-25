@@ -2,9 +2,10 @@
 //! gestione richieste agente (`session/request_permission`, `fs/*`) e chiusura pulita.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -57,10 +58,87 @@ struct PermissionOptionInfo {
 }
 
 #[derive(Debug, Clone)]
+enum PendingPermissionKind {
+    Standard {
+        options: Vec<PermissionOptionInfo>,
+    },
+    FsWriteTextFile {
+        path: String,
+        content: String,
+        allowlist_dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone)]
 struct PendingPermission {
     rpc_id: Value,
     session_id: String,
-    options: Vec<PermissionOptionInfo>,
+    kind: PendingPermissionKind,
+}
+
+/// Verifica se `target` è contenuto dentro `cwd` risolvendo i link simbolici sugli
+/// antenati esistenti ed evitando traversal `..` su segmenti non ancora creati.
+pub fn is_path_within_cwd(target: &Path, cwd: &Path) -> bool {
+    if !target.is_absolute() {
+        return false;
+    }
+    let Ok(canonical_cwd) = cwd.canonicalize() else {
+        return false;
+    };
+
+    if fs::symlink_metadata(target).is_ok() {
+        return target
+            .canonicalize()
+            .map(|c| c.starts_with(&canonical_cwd))
+            .unwrap_or(false);
+    }
+
+    let mut suffix: Vec<OsString> = Vec::new();
+    let mut curr = target;
+    while fs::symlink_metadata(curr).is_err() {
+        let Some(last) = curr.components().next_back() else {
+            return false;
+        };
+        match last {
+            Component::Normal(name) => suffix.push(name.to_os_string()),
+            Component::CurDir => {}
+            Component::ParentDir => return false,
+            Component::RootDir | Component::Prefix(_) => return false,
+        }
+        let Some(parent) = curr.parent() else {
+            return false;
+        };
+        if parent == curr {
+            return false;
+        }
+        curr = parent;
+    }
+
+    let Ok(mut resolved) = curr.canonicalize() else {
+        return false;
+    };
+    for part in suffix.into_iter().rev() {
+        resolved.push(part);
+    }
+    resolved.starts_with(&canonical_cwd)
+}
+
+/// Restituisce l'antenato directory esistente più profondo di `target` (canonicalizzato),
+/// evitando di mettere in allowlist la root del filesystem.
+fn resolve_existing_ancestor_dir(target: &Path) -> Option<PathBuf> {
+    let mut curr = target.parent()?;
+    while !curr.as_os_str().is_empty() && fs::symlink_metadata(curr).is_err() {
+        let parent = curr.parent()?;
+        if parent == curr {
+            return None;
+        }
+        curr = parent;
+    }
+    let canonical = curr.canonicalize().ok()?;
+    if !canonical.is_dir() || canonical.parent().is_none() {
+        return None;
+    }
+    Some(canonical)
 }
 
 /// Risposta alla policy permessi lato client (protocollo cooperativo, non sandbox OS).
@@ -95,6 +173,9 @@ pub struct AcpSubprocessClient {
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     pending_requests: PendingRequestMap,
     pending_permissions: Arc<Mutex<HashMap<String, PendingPermission>>>,
+    session_cwds: Arc<Mutex<HashMap<String, PathBuf>>>,
+    fallback_cwd: Arc<Mutex<Option<PathBuf>>>,
+    allowed_write_dirs: Arc<Mutex<HashSet<PathBuf>>>,
     active_collectors: Arc<Mutex<HashMap<String, String>>>,
     loading_sessions: Arc<Mutex<HashSet<String>>>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
@@ -125,6 +206,9 @@ impl AcpSubprocessClient {
             stdin: Arc::new(Mutex::new(None)),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             pending_permissions: Arc::new(Mutex::new(HashMap::new())),
+            session_cwds: Arc::new(Mutex::new(HashMap::new())),
+            fallback_cwd: Arc::new(Mutex::new(None)),
+            allowed_write_dirs: Arc::new(Mutex::new(HashSet::new())),
             active_collectors: Arc::new(Mutex::new(HashMap::new())),
             loading_sessions: Arc::new(Mutex::new(HashSet::new())),
             stderr_tail: Arc::new(Mutex::new(VecDeque::with_capacity(32))),
@@ -167,6 +251,12 @@ impl AcpSubprocessClient {
 
         if let Some(ref cwd) = spec.cwd {
             cmd.current_dir(cwd);
+            let canonical = Path::new(cwd)
+                .canonicalize()
+                .unwrap_or_else(|_| PathBuf::from(cwd));
+            if let Ok(mut guard) = self.fallback_cwd.lock() {
+                *guard = Some(canonical);
+            }
         }
 
         // Inietta variabili d'ambiente effimere (es. OPENCODE_DB, OPENCODE_CONFIG_CONTENT, API key).
@@ -255,6 +345,9 @@ impl AcpSubprocessClient {
         let stdin = Arc::clone(&self.stdin);
         let pending_requests = Arc::clone(&self.pending_requests);
         let pending_permissions = Arc::clone(&self.pending_permissions);
+        let session_cwds = Arc::clone(&self.session_cwds);
+        let fallback_cwd = Arc::clone(&self.fallback_cwd);
+        let allowed_write_dirs = Arc::clone(&self.allowed_write_dirs);
         let active_collectors = Arc::clone(&self.active_collectors);
         let loading_sessions = Arc::clone(&self.loading_sessions);
         let stderr_tail = Arc::clone(&self.stderr_tail);
@@ -284,6 +377,9 @@ impl AcpSubprocessClient {
                             msg.get("params").cloned().unwrap_or(Value::Null),
                             &stdin,
                             &pending_permissions,
+                            &session_cwds,
+                            &fallback_cwd,
+                            &allowed_write_dirs,
                             &event_sink,
                             &perm_provider,
                         );
@@ -340,6 +436,12 @@ impl AcpSubprocessClient {
             }
             if let Ok(mut perms) = pending_permissions.lock() {
                 perms.clear();
+            }
+            if let Ok(mut cwds) = session_cwds.lock() {
+                cwds.clear();
+            }
+            if let Ok(mut allowed) = allowed_write_dirs.lock() {
+                allowed.clear();
             }
             if let Ok(mut stdin_guard) = stdin.lock() {
                 stdin_guard.take();
@@ -464,15 +566,34 @@ impl AcpSubprocessClient {
         self.new_session_with_mcp(cwd, &[])
     }
 
+    fn record_session_cwd(&self, session_id: &str, cwd: &str) {
+        let path = Path::new(cwd);
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        if let Ok(mut guard) = self.fallback_cwd.lock() {
+            *guard = Some(canonical.clone());
+        }
+        if !session_id.is_empty() {
+            if let Ok(mut cwds) = self.session_cwds.lock() {
+                cwds.insert(session_id.to_string(), canonical);
+            }
+        }
+    }
+
     /// Crea una nuova sessione ACP v1 (`session/new`) passando eventuali server MCP locali.
     pub fn new_session_with_mcp(&self, cwd: &str, mcp_servers: &[Value]) -> AppResult<Value> {
-        self.send_request(
+        let result = self.send_request(
             "session/new",
             json!({
                 "cwd": cwd,
                 "mcpServers": mcp_servers
             }),
-        )
+        )?;
+        let sid = result
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        self.record_session_cwd(sid, cwd);
+        Ok(result)
     }
 
     /// Riaggancia una sessione ACP v1 esistente tramite `session/resume` (senza replay storico).
@@ -482,14 +603,20 @@ impl AcpSubprocessClient {
         cwd: &str,
         mcp_servers: &[Value],
     ) -> AppResult<Value> {
-        self.send_request(
+        let result = self.send_request(
             "session/resume",
             json!({
                 "sessionId": session_id,
                 "cwd": cwd,
                 "mcpServers": mcp_servers
             }),
-        )
+        )?;
+        let sid = result
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or(session_id);
+        self.record_session_cwd(sid, cwd);
+        Ok(result)
     }
 
     /// Riaggancia una sessione ACP v1 esistente tramite `session/load`,
@@ -520,14 +647,20 @@ impl AcpSubprocessClient {
             set: Arc::clone(&self.loading_sessions),
         };
 
-        self.send_request(
+        let result = self.send_request(
             "session/load",
             json!({
                 "sessionId": session_id,
                 "cwd": cwd,
                 "mcpServers": mcp_servers
             }),
-        )
+        )?;
+        let sid = result
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or(session_id);
+        self.record_session_cwd(sid, cwd);
+        Ok(result)
     }
 
     /// Aggiorna una `configOption` dinamica (`session/set_config_option`),
@@ -611,25 +744,62 @@ impl AcpSubprocessClient {
                 .ok_or_else(|| AppError::NotFound(format!("richiesta permesso non trovata: {request_id}")))?
         };
 
-        let outcome = match select_permission_option(&pending.options, decision) {
-            Some(option_id) => json!({
-                "outcome": "selected",
-                "optionId": option_id
-            }),
-            None => json!({
-                "outcome": "cancelled"
-            }),
-        };
-        let response = json!({
-            "jsonrpc": "2.0",
-            "id": pending.rpc_id,
-            "result": {
-                "outcome": outcome
+        match pending.kind {
+            PendingPermissionKind::Standard { options } => {
+                let outcome = match select_permission_option(&options, decision) {
+                    Some(option_id) => json!({
+                        "outcome": "selected",
+                        "optionId": option_id
+                    }),
+                    None => json!({
+                        "outcome": "cancelled"
+                    }),
+                };
+                let response = json!({
+                    "jsonrpc": "2.0",
+                    "id": pending.rpc_id,
+                    "result": {
+                        "outcome": outcome
+                    }
+                });
+                let encoded = serde_json::to_string(&response)
+                    .map_err(|e| AppError::Acp(format!("serializzazione permesso fallita: {e}")))?;
+                write_json_line_arc(&self.stdin, &self.harness_id, &encoded)
             }
-        });
-        let encoded = serde_json::to_string(&response)
-            .map_err(|e| AppError::Acp(format!("serializzazione permesso fallita: {e}")))?;
-        write_json_line_arc(&self.stdin, &self.harness_id, &encoded)
+            PendingPermissionKind::FsWriteTextFile {
+                path,
+                content,
+                allowlist_dir,
+            } => match decision {
+                PermissionDecision::AllowOnce => {
+                    execute_fs_write_text_file(&self.stdin, &pending.rpc_id, &path, &content);
+                    Ok(())
+                }
+                PermissionDecision::AllowAlways => {
+                    if let Some(dir) = allowlist_dir {
+                        if let Ok(mut allowed) = self.allowed_write_dirs.lock() {
+                            allowed.insert(dir);
+                        }
+                    }
+                    execute_fs_write_text_file(&self.stdin, &pending.rpc_id, &path, &content);
+                    Ok(())
+                }
+                PermissionDecision::RejectOnce | PermissionDecision::RejectAlways => {
+                    write_json_reply(
+                        &self.stdin,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": pending.rpc_id,
+                            "error": {
+                                "code": -32003,
+                                "message": "Scrittura file negata dall'utente: percorso fuori dalla cwd della sessione"
+                            }
+                        }),
+                    );
+                    Ok(())
+                }
+            },
+        }
     }
 
     /// Interrompe il turno attivo (`session/cancel`) e annulla eventuali permessi pendenti.
@@ -648,15 +818,25 @@ impl AcpSubprocessClient {
         };
 
         for perm in cancelled_perms {
-            let resp = json!({
-                "jsonrpc": "2.0",
-                "id": perm.rpc_id,
-                "result": {
-                    "outcome": {
-                        "outcome": "cancelled"
+            let resp = match perm.kind {
+                PendingPermissionKind::Standard { .. } => json!({
+                    "jsonrpc": "2.0",
+                    "id": perm.rpc_id,
+                    "result": {
+                        "outcome": {
+                            "outcome": "cancelled"
+                        }
                     }
-                }
-            });
+                }),
+                PendingPermissionKind::FsWriteTextFile { .. } => json!({
+                    "jsonrpc": "2.0",
+                    "id": perm.rpc_id,
+                    "error": {
+                        "code": -32003,
+                        "message": "Scrittura file annullata"
+                    }
+                }),
+            };
             if let Ok(encoded) = serde_json::to_string(&resp) {
                 let _ = write_json_line_arc(&self.stdin, &self.harness_id, &encoded);
             }
@@ -724,6 +904,9 @@ impl AcpSubprocessClient {
     }
 
     pub fn close_session(&self, session_id: &str) -> AppResult<()> {
+        if let Ok(mut cwds) = self.session_cwds.lock() {
+            cwds.remove(session_id);
+        }
         let supports_close = self
             .capabilities
             .lock()
@@ -748,6 +931,12 @@ impl AcpSubprocessClient {
         }
         if let Ok(mut perms) = self.pending_permissions.lock() {
             perms.clear();
+        }
+        if let Ok(mut cwds) = self.session_cwds.lock() {
+            cwds.clear();
+        }
+        if let Ok(mut allowed) = self.allowed_write_dirs.lock() {
+            allowed.clear();
         }
         if let Ok(mut pending) = self.pending_requests.lock() {
             for (_, tx) in pending.drain() {
@@ -870,12 +1059,45 @@ fn select_permission_option(
     }
 }
 
+fn execute_fs_write_text_file(
+    stdin: &Arc<Mutex<Option<ChildStdin>>>,
+    rpc_id: &Value,
+    path: &str,
+    content: &str,
+) {
+    let res = Path::new(path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(fs::create_dir_all)
+        .transpose()
+        .and_then(|_| fs::write(path, content));
+
+    match res {
+        Ok(()) => write_json_reply(
+            stdin,
+            &json!({ "jsonrpc": "2.0", "id": rpc_id, "result": {} }),
+        ),
+        Err(err) => write_json_reply(
+            stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "error": { "code": -32002, "message": err.to_string() }
+            }),
+        ),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn handle_agent_request(
     method: &str,
     rpc_id: Value,
     params: Value,
     stdin: &Arc<Mutex<Option<ChildStdin>>>,
     pending_permissions: &Arc<Mutex<HashMap<String, PendingPermission>>>,
+    session_cwds: &Arc<Mutex<HashMap<String, PathBuf>>>,
+    fallback_cwd: &Arc<Mutex<Option<PathBuf>>>,
+    allowed_write_dirs: &Arc<Mutex<HashSet<PathBuf>>>,
     event_sink: &EventSink,
     perm_provider: &PermissionProfileProvider,
 ) {
@@ -959,7 +1181,7 @@ fn handle_agent_request(
                     PendingPermission {
                         rpc_id,
                         session_id: session_id.clone(),
-                        options,
+                        kind: PendingPermissionKind::Standard { options },
                     },
                 );
             }
@@ -1062,27 +1284,79 @@ fn handle_agent_request(
                 .get("content")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let res = Path::new(path)
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .map(fs::create_dir_all)
-                .transpose()
-                .and_then(|_| fs::write(path, content));
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let target_path = Path::new(path);
+            let session_cwd = {
+                let by_session = if !session_id.is_empty() {
+                    session_cwds
+                        .lock()
+                        .ok()
+                        .and_then(|map| map.get(&session_id).cloned())
+                } else {
+                    None
+                };
+                by_session.or_else(|| fallback_cwd.lock().ok().and_then(|g| g.clone()))
+            };
 
-            match res {
-                Ok(()) => write_json_reply(
-                    stdin,
-                    &json!({ "jsonrpc": "2.0", "id": rpc_id, "result": {} }),
-                ),
-                Err(err) => write_json_reply(
-                    stdin,
-                    &json!({
-                        "jsonrpc": "2.0",
-                        "id": rpc_id,
-                        "error": { "code": -32002, "message": err.to_string() }
-                    }),
-                ),
+            let inside_cwd = session_cwd
+                .as_ref()
+                .is_some_and(|cwd| is_path_within_cwd(target_path, cwd));
+            let in_allowlist = allowed_write_dirs
+                .lock()
+                .ok()
+                .is_some_and(|dirs| dirs.iter().any(|dir| is_path_within_cwd(target_path, dir)));
+            let profile_auto_allows =
+                evaluate_permission_policy((perm_provider)(), "external_write").is_some();
+
+            if inside_cwd || in_allowlist || profile_auto_allows {
+                execute_fs_write_text_file(stdin, &rpc_id, path, content);
+                return;
             }
+
+            let allowlist_dir = resolve_existing_ancestor_dir(target_path);
+            let request_id = format!("fswrite-{}", rpc_id_to_string(&rpc_id));
+            if let Ok(mut guard) = pending_permissions.lock() {
+                guard.insert(
+                    request_id.clone(),
+                    PendingPermission {
+                        rpc_id,
+                        session_id: session_id.clone(),
+                        kind: PendingPermissionKind::FsWriteTextFile {
+                            path: path.to_string(),
+                            content: content.to_string(),
+                            allowlist_dir,
+                        },
+                    },
+                );
+            }
+
+            let description = match session_cwd {
+                Some(cwd) => format!(
+                    "L'agente richiede di scrivere fuori dalla cwd della sessione ({}): {}",
+                    cwd.display(),
+                    path
+                ),
+                None => format!(
+                    "L'agente richiede di scrivere un file senza cwd di sessione nota: {}",
+                    path
+                ),
+            };
+
+            (event_sink)(AcpStreamEvent::PermissionRequested {
+                request: PermissionRequestEvent {
+                    request_id: request_id.clone(),
+                    session_id,
+                    tool_call_id: request_id,
+                    title: "Scrittura file fuori dalla cwd".into(),
+                    description,
+                    kind: "external_write".into(),
+                    command: Some(path.to_string()),
+                },
+            });
         }
         _ => {
             write_json_reply(
@@ -1734,5 +2008,37 @@ mod tests {
         let update = parse_tool_call_update(&json!({ "toolCallId": "t1" }), false)
             .expect("update parsed");
         assert_eq!(update.status, ToolCallStatus::InProgress);
+    }
+
+    #[test]
+    fn is_path_within_cwd_handles_nested_traversal_relative_and_symlinks() {
+        let base = std::env::temp_dir().join(format!("roomie-cwd-test-{}", uuid::Uuid::new_v4()));
+        let cwd = base.join("workspace");
+        let outside = base.join("outside");
+        fs::create_dir_all(&cwd).expect("create cwd");
+        fs::create_dir_all(&outside).expect("create outside");
+
+        let existing_in = cwd.join("inside.txt");
+        fs::write(&existing_in, "ok").expect("write inside");
+
+        assert!(is_path_within_cwd(&existing_in, &cwd));
+        assert!(is_path_within_cwd(&cwd.join("nested/new/file.txt"), &cwd));
+        assert!(!is_path_within_cwd(&outside.join("secret.txt"), &cwd));
+        assert!(!is_path_within_cwd(&cwd.join("../outside/escape.txt"), &cwd));
+        assert!(!is_path_within_cwd(Path::new("relative/file.txt"), &cwd));
+
+        #[cfg(unix)]
+        {
+            let link_out = cwd.join("link-out");
+            std::os::unix::fs::symlink(&outside, &link_out).expect("symlink dir");
+            assert!(!is_path_within_cwd(&link_out.join("evil.txt"), &cwd));
+
+            let dangling = cwd.join("dangling-link");
+            std::os::unix::fs::symlink(outside.join("missing.txt"), &dangling)
+                .expect("dangling symlink");
+            assert!(!is_path_within_cwd(&dangling, &cwd));
+        }
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

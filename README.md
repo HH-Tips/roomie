@@ -229,29 +229,39 @@ Out of scope for v1: `dsh` (DeepSeek Harness) and migration to ACP v2 until the 
 
 ```text
 roomie/
+├── .github/workflows/          # CI matrix (ci.yml) and Windows installer (build-windows.yml)
 ├── docs/
 │   └── screenshots/            # Italian screenshots used in the Italian README section
 │       └── en/                 # English screenshots used in the English README section
 ├── src/                        # React + TypeScript + Vite frontend
-│   ├── components/             # BitMascot, CollapsedHandle, ContextMenu,
-│   │                           # CustomSelect, HandoffModal, MessageItem,
-│   │                           # RichMessageContent, SettingsPanel,
-│   │                           # SkillDeleteModal, TooltipOverlay, WorkspaceSidebar
-│   ├── lib/                    # i18n.tsx (en/it), ipc.ts (single Tauri wrapper),
-│   │                           # composerList.ts, mascotEmotion.ts, security.ts
+│   ├── components/             # BitMascot, CollapsedHandle, ContextMenu, CustomSelect,
+│   │   │                       # HandoffModal, MascotDeleteModal, MascotEditModal,
+│   │   │                       # McpDeleteModal, McpSaveModal, MessageAttachments,
+│   │   │                       # MessageItem, RichMessageContent, SettingsPanel,
+│   │   │                       # SkillDeleteModal, TooltipOverlay, UnsavedSettingsModal,
+│   │   │                       # WorkspaceSidebar
+│   │   └── settings/           # GeneralSettings, HarnessesSettings, ProvidersSettings,
+│   │                           # McpSettings, SkillsSettings, MascotSettings,
+│   │                           # SettingsPrimitives
+│   ├── hooks/                  # useAcpSessions, useContextMenu, useDrawerLifecycle,
+│   │                           # useModalFocusTrap
+│   ├── lib/                    # attachments, commandArgs, composerList, history, i18n (en/it),
+│   │                           # ipc (single Tauri wrapper), mascotEmotion, mascotValidation,
+│   │                           # security (+ Vitest *.test.ts unit tests)
 │   ├── styles/                 # Modular CSS (tokens, shell, chat, settings, overlays)
-│   ├── types/                  # TS types mirrored with Rust (drawer, acp, providers, context)
-│   ├── App.tsx                 # Drawer shell + real-time ACP v1 streaming
+│   ├── types/                  # TS types mirrored with Rust (drawer, acp, providers, context, mascot)
+│   ├── App.tsx                 # Drawer shell + lazy modals/settings orchestration
 │   └── styles.css              # Design system stylesheet entry point
 ├── src-tauri/                  # Rust / Tauri v2 backend
-│   ├── icons/                  # icon.png used by tauri::generate_context!()
+│   ├── icons/                  # icon.png / icon.ico used by tauri::generate_context!()
 │   ├── src/
 │   │   ├── platform/           # Only place with OS-specific APIs (linux.rs, windows.rs)
 │   │   ├── acp/                # Full-duplex ACP v1 client, AcpManager, adapters/,
-│   │   │                       # screen_mcp.rs, and skills_mcp.rs
+│   │   │                       # mcp_http.rs, screen_mcp.rs, and skills_mcp.rs
+│   │   ├── mascot/             # Custom pixel-art mascot definitions, validation, and storage
 │   │   ├── providers/          # Remote provider registry, local TCP discovery, OpenCode injection
 │   │   ├── context/            # cwd validation, @path indexer, secret filter
-│   │   ├── stt/                # STT config validation (audio capture upcoming)
+│   │   ├── stt/                # Push-to-talk audio capture and pre-prompt STT transcription
 │   │   ├── handoff/            # External terminal/IDE launch after session/close
 │   │   ├── storage/            # Atomic config.toml, history.json, and roomie.db persistence
 │   │   ├── drawer/             # Drawer state, settings validation, language, skills, and MCP
@@ -260,9 +270,10 @@ roomie/
 │   │   └── error.rs            # Unified IPC-serializable errors
 │   ├── tests/
 │   │   ├── mock_acp_server/    # Mock ACP v1 JSON-RPC server over stdio for automated tests
-│   │   └── acp_invariants.rs   # Streaming, permission, OpenCode DB, bootstrap, and secret tests
+│   │   └── acp_invariants.rs   # Streaming, permission, fs/write_text_file, OpenCode DB, and secret tests
 │   ├── Cargo.toml
 │   └── tauri.conf.json
+├── vitest.config.ts            # Vitest configuration for frontend unit tests
 ├── AGENTS.md                   # Architecture, invariants, and agent guidelines
 ├── SPECS.md                    # Technical and functional specifications v1.0
 └── CHANGELOG.md                # Change log (Keep a Changelog)
@@ -271,8 +282,9 @@ roomie/
 ### Development, checks, and tests
 
 ```bash
-# Frontend typecheck and build
+# Frontend typecheck, unit tests, and build
 npx tsc --noEmit
+npm test
 npm run build
 
 # Rust backend check, clippy, and automated tests
@@ -289,6 +301,7 @@ cargo check --manifest-path src-tauri/Cargo.toml --features full
 - **No plaintext secrets:** API keys live only in the OS keyring (Secret Service on Linux, Windows Credential Manager on Windows; service `roomie`) and are never written to `config.toml`, `roomie.db`, logs, or returned to the React frontend.
 - **OpenCode DB isolation:** `opencode acp` is launched with a dedicated absolute `OPENCODE_DB` (`opencode-roomie.db`), while sharing global config and `auth.json`.
 - **Privacy:** clipboard and active window title are never read or sent automatically; `roomie-screen` capture is strictly opt-in per chat and disabled by default.
+- **`fs/write_text_file` containment:** writes inside the session `cwd` proceed immediately; writes outside `cwd` (including symlink/traversal escapes) require explicit user confirmation (*Allow once*, *Allow always* for that directory, or *Deny*) under `Ask` and `Auto-Edit`, while `Full-Auto` auto-approves them.
 - **Protected MCP bridges:** `roomie-screen` and `roomie-skills` listen only on loopback with an ephemeral token, anti-traversal checks (`canonicalize` + `starts_with`), and a 512 KB cap on skill files read/written via MCP.
 - **ACP v1 trust model:** ACP v1 is a cooperative protocol, not an OS sandbox. `Full-Auto` mode always displays a high-visibility indicator in the open drawer header and on the mascot visor, and on the collapsed handle during active states or on hover.
 
@@ -539,29 +552,39 @@ Fuori scope v1: `dsh` (DeepSeek Harness) e migrazione ad ACP v2 finché la speci
 
 ```text
 roomie/
+├── .github/workflows/          # Matrix CI (ci.yml) e installer Windows (build-windows.yml)
 ├── docs/
 │   └── screenshots/            # Screenshot italiani usati nella sezione italiana del README
 │       └── en/                 # Screenshot inglesi usati nella sezione inglese del README
 ├── src/                        # Frontend React + TypeScript + Vite
-│   ├── components/             # BitMascot, CollapsedHandle, ContextMenu,
-│   │                           # CustomSelect, HandoffModal, MessageItem,
-│   │                           # RichMessageContent, SettingsPanel,
-│   │                           # SkillDeleteModal, TooltipOverlay, WorkspaceSidebar
-│   ├── lib/                    # i18n.tsx (en/it), ipc.ts (unico wrapper Tauri),
-│   │                           # composerList.ts, mascotEmotion.ts, security.ts
+│   ├── components/             # BitMascot, CollapsedHandle, ContextMenu, CustomSelect,
+│   │   │                       # HandoffModal, MascotDeleteModal, MascotEditModal,
+│   │   │                       # McpDeleteModal, McpSaveModal, MessageAttachments,
+│   │   │                       # MessageItem, RichMessageContent, SettingsPanel,
+│   │   │                       # SkillDeleteModal, TooltipOverlay, UnsavedSettingsModal,
+│   │   │                       # WorkspaceSidebar
+│   │   └── settings/           # GeneralSettings, HarnessesSettings, ProvidersSettings,
+│   │                           # McpSettings, SkillsSettings, MascotSettings,
+│   │                           # SettingsPrimitives
+│   ├── hooks/                  # useAcpSessions, useContextMenu, useDrawerLifecycle,
+│   │                           # useModalFocusTrap
+│   ├── lib/                    # attachments, commandArgs, composerList, history, i18n (en/it),
+│   │                           # ipc (unico wrapper Tauri), mascotEmotion, mascotValidation,
+│   │                           # security (+ test unitari Vitest *.test.ts)
 │   ├── styles/                 # CSS modulare (tokens, shell, chat, settings, overlays)
-│   ├── types/                  # Tipi TS specchiati con Rust (drawer, acp, providers, context)
-│   ├── App.tsx                 # Shell drawer + streaming ACP v1 in tempo reale
+│   ├── types/                  # Tipi TS specchiati con Rust (drawer, acp, providers, context, mascot)
+│   ├── App.tsx                 # Shell drawer + orchestrazione lazy modali/impostazioni
 │   └── styles.css              # Entry point del design system CSS
 ├── src-tauri/                  # Backend Rust / Tauri v2
-│   ├── icons/                  # icon.png usata da tauri::generate_context!()
+│   ├── icons/                  # icon.png / icon.ico usate da tauri::generate_context!()
 │   ├── src/
 │   │   ├── platform/           # Unico punto con API specifiche OS (linux.rs, windows.rs)
 │   │   ├── acp/                # Client ACP v1 full-duplex, AcpManager, adapters/,
-│   │   │                       # screen_mcp.rs e skills_mcp.rs
+│   │   │                       # mcp_http.rs, screen_mcp.rs e skills_mcp.rs
+│   │   ├── mascot/             # Mascotte pixel-art custom: schema, validazione e persistenza
 │   │   ├── providers/          # Registry provider remoti, discovery TCP locale, iniezione OpenCode
 │   │   ├── context/            # Validazione cwd, indexer @path, filtro anti-segreti
-│   │   ├── stt/                # Validazione configurazione STT (cattura audio in arrivo)
+│   │   ├── stt/                # Cattura audio push-to-talk e trascrizione STT pre-prompt
 │   │   ├── handoff/            # Piano e avvio terminale/IDE esterno post session/close
 │   │   ├── storage/            # Persistenza atomica config.toml, history.json e roomie.db
 │   │   ├── drawer/             # Stato drawer, validazione impostazioni, lingua, skills e MCP
@@ -570,9 +593,10 @@ roomie/
 │   │   └── error.rs            # Errori unificati serializzabili via IPC
 │   ├── tests/
 │   │   ├── mock_acp_server/    # Binario mock ACP v1 JSON-RPC su stdio per test automatici
-│   │   └── acp_invariants.rs   # Test streaming, permessi, OpenCode DB, bootstrap e segreti
+│   │   └── acp_invariants.rs   # Test streaming, permessi, fs/write_text_file, OpenCode DB e segreti
 │   ├── Cargo.toml
 │   └── tauri.conf.json
+├── vitest.config.ts            # Configurazione Vitest per test unitari frontend
 ├── AGENTS.md                   # Architettura, vincoli e istruzioni operative
 ├── SPECS.md                    # Specifiche tecniche e funzionali v1.0
 └── CHANGELOG.md                # Cronologia modifiche (Keep a Changelog)
@@ -581,8 +605,9 @@ roomie/
 ### Sviluppo, check e test
 
 ```bash
-# Typecheck e build frontend
+# Typecheck, test unitari e build frontend
 npx tsc --noEmit
+npm test
 npm run build
 
 # Verifica backend Rust, clippy e suite test automatici
@@ -599,6 +624,7 @@ cargo check --manifest-path src-tauri/Cargo.toml --features full
 - **Nessun segreto in chiaro:** le API key vivono solo nel keyring OS (Secret Service su Linux, Windows Credential Manager su Windows; service `roomie`) e non vengono mai salvate in `config.toml`, `roomie.db`, log o restituite al frontend React.
 - **Isolamento DB OpenCode:** `opencode acp` viene avviato con `OPENCODE_DB` assoluto dedicato (`opencode-roomie.db`), mantenendo condivisi configurazione globale e `auth.json`.
 - **Privacy:** clipboard e titolo finestra attiva non vengono mai letti né inviati automaticamente; la cattura schermo `roomie-screen` è strettamente opt-in per singola chat e disattivata di default.
+- **Contenimento `fs/write_text_file`:** le scritture dentro la `cwd` della sessione vengono eseguite subito; le scritture fuori dalla `cwd` (inclusi symlink o traversal `..`) richiedono conferma esplicita dell'utente (*Consenti una volta*, *Consenti sempre* per quella directory o *Nega*) in modalità `Ask` e `Auto-Edit`, mentre `Full-Auto` le auto-approva.
 - **Bridge MCP protetti:** `roomie-screen` e `roomie-skills` ascoltano solo su loopback con token effimero, validazione anti-traversal (`canonicalize` + `starts_with`) e limite di 512 KB sui file letti/scritti dalle skill.
 - **Modello di fiducia ACP v1:** ACP v1 è un protocollo cooperativo, non una sandbox OS. La modalità `Full-Auto` mostra sempre un indicatore ad alta visibilità nell'header del drawer aperto e sulla visiera della mascotte, e sull'handle collassato durante gli stati attivi o al passaggio del mouse.
 

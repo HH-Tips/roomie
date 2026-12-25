@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Bot,
@@ -16,8 +16,14 @@ import {
   X,
 } from "lucide-react";
 import { MessageAttachments } from "@/components/MessageAttachments";
-import { RichMessageContent } from "@/components/RichMessageContent";
 import { resolveMessageDisplay } from "@/lib/attachments";
+import { stripMascotEmotionTokens } from "@/lib/mascotEmotion";
+
+const RichMessageContent = lazy(() =>
+  import("@/components/RichMessageContent").then((m) => ({
+    default: m.RichMessageContent,
+  })),
+);
 import { formatMessage, useI18n } from "@/lib/i18n";
 import type {
   ChatMessage,
@@ -666,11 +672,19 @@ export const MessageItem = memo(function MessageItem({
                 <span>{message.error}</span>
               </div>
             ) : (
-              <RichMessageContent
-                content={displayContent}
-                isStreaming={message.streaming}
-                cwd={cwd}
-              />
+              <Suspense
+                fallback={
+                  <div className="msg-markdown">
+                    <p>{stripMascotEmotionTokens(displayContent)}</p>
+                  </div>
+                }
+              >
+                <RichMessageContent
+                  content={displayContent}
+                  isStreaming={message.streaming}
+                  cwd={cwd}
+                />
+              </Suspense>
             )}
           </div>
         )}
