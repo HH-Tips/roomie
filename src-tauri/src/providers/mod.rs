@@ -1103,8 +1103,40 @@ mod tests {
         let handle = thread::spawn(move || {
             for idx in 0..2 {
                 let (mut stream, _) = listener.accept().expect("accept");
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                let mut req = Vec::new();
                 let mut buf = [0u8; 4096];
-                let _ = stream.read(&mut buf);
+                let mut expected_total: Option<usize> = None;
+                loop {
+                    let Ok(n) = stream.read(&mut buf) else {
+                        break;
+                    };
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    if expected_total.is_none() {
+                        if let Some(hdr_end) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let headers = String::from_utf8_lossy(&req[..hdr_end]);
+                            let content_len = headers
+                                .lines()
+                                .find_map(|line| {
+                                    let (k, v) = line.split_once(':')?;
+                                    k.trim()
+                                        .eq_ignore_ascii_case("content-length")
+                                        .then(|| v.trim().parse::<usize>().ok())
+                                        .flatten()
+                                })
+                                .unwrap_or(0);
+                            expected_total = Some(hdr_end + 4 + content_len);
+                        }
+                    }
+                    if let Some(total) = expected_total {
+                        if req.len() >= total {
+                            break;
+                        }
+                    }
+                }
                 let body = if idx == 0 {
                     r#"{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"get_roomie_status","arguments":"{\"ping\":\"ok\"}"}}]}}]}"#
                 } else {
@@ -1116,6 +1148,7 @@ mod tests {
                 );
                 let _ = stream.write_all(resp.as_bytes());
                 let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Write);
             }
         });
 
