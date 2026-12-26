@@ -25,6 +25,8 @@ import type {
   PathMatch,
   PermissionDecision,
   PermissionProfile,
+  PinnedFavorite,
+  PromptSnippet,
   RecentCwdEntry,
   RuntimeInfo,
   SaveProviderResponse,
@@ -290,6 +292,21 @@ export const ipc = {
     });
   },
 
+  async forkAcpSession(
+    harnessId: string,
+    sessionId: string,
+    cwd: string,
+    chatId?: string,
+  ): Promise<CreateSessionResponse> {
+    requireTauri();
+    return invoke<CreateSessionResponse>("acp_fork_session", {
+      harnessId,
+      sessionId,
+      cwd,
+      chatId,
+    });
+  },
+
   async setChatScreenCapture(chatId: string, enabled: boolean): Promise<void> {
     requireTauri();
     await invoke("acp_set_chat_screen_capture", { chatId, enabled });
@@ -375,6 +392,36 @@ export const ipc = {
   async deleteCustomAdapter(id: string): Promise<CustomAdapterConfig[]> {
     requireTauri();
     return invoke<CustomAdapterConfig[]>("custom_adapters_delete", { id });
+  },
+
+  async listFavorites(): Promise<PinnedFavorite[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<PinnedFavorite[]>("favorites_list");
+  },
+
+  async saveFavorite(favorite: PinnedFavorite): Promise<PinnedFavorite[]> {
+    requireTauri();
+    return invoke<PinnedFavorite[]>("favorites_save", { favorite });
+  },
+
+  async deleteFavorite(id: string): Promise<PinnedFavorite[]> {
+    requireTauri();
+    return invoke<PinnedFavorite[]>("favorites_delete", { id });
+  },
+
+  async listSnippets(): Promise<PromptSnippet[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<PromptSnippet[]>("snippets_list");
+  },
+
+  async saveSnippet(snippet: PromptSnippet): Promise<PromptSnippet[]> {
+    requireTauri();
+    return invoke<PromptSnippet[]>("snippets_save", { snippet });
+  },
+
+  async deleteSnippet(id: string): Promise<PromptSnippet[]> {
+    requireTauri();
+    return invoke<PromptSnippet[]>("snippets_delete", { id });
   },
 
   async listProviders(): Promise<CustomProviderConfig[]> {
@@ -813,6 +860,17 @@ export const ipc = {
     }
     return listen<void>("roomie://open-settings", () => {
       handler();
+    });
+  },
+
+  async onOpenSession(
+    handler: (targetId: string) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<string>("roomie://open-session", (event) => {
+      handler(event.payload);
     });
   },
 

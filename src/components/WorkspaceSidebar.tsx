@@ -3,13 +3,16 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Download,
   FolderOpen,
   FolderSearch,
+  GitFork,
   History,
   Pencil,
   Pin,
   Search,
   SquarePen,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -19,12 +22,17 @@ import {
   type BitMascotEmotion,
   type BitMascotState,
 } from "@/components/BitMascot";
+import {
+  classifyHistoryGroup,
+  type HistoryTimeGroup,
+} from "@/lib/history";
 import { formatMessage, useI18n } from "@/lib/i18n";
 import type {
   HarnessDescriptor,
   HistoryItem,
   HistorySearchHit,
   MascotDefinition,
+  PinnedFavorite,
   RecentCwdEntry,
 } from "@/types";
 
@@ -50,6 +58,9 @@ interface WorkspaceSidebarProps {
   cwdCopied: boolean;
   cwdChangeDisabled?: boolean;
   recentCwds?: RecentCwdEntry[];
+  favorites?: PinnedFavorite[];
+  onApplyFavorite?: (fav: PinnedFavorite) => void;
+  onRemoveFavorite?: (id: string) => void;
   onCopyCwd: () => void;
   onChangeCwd: () => void;
   onSelectCwd?: (path: string) => void;
@@ -65,6 +76,10 @@ interface WorkspaceSidebarProps {
   onQueryChange: (q: string) => void;
   onSelect: (id: string) => void;
   onRename?: (id: string, nextTitle: string) => void;
+  onTogglePinChat?: (id: string) => void;
+  onForkChat?: (id: string) => void;
+  canForkHarness?: (harnessId: string) => boolean;
+  onExportChat?: (id: string) => void;
   onDelete?: (id: string) => void;
   onResizeWidth: (nextWidth: number) => void;
   onResetWidth: () => void;
@@ -89,6 +104,9 @@ export function WorkspaceSidebar({
   cwdCopied,
   cwdChangeDisabled = false,
   recentCwds = [],
+  favorites = [],
+  onApplyFavorite,
+  onRemoveFavorite,
   onCopyCwd,
   onChangeCwd,
   onSelectCwd,
@@ -104,6 +122,10 @@ export function WorkspaceSidebar({
   onQueryChange,
   onSelect,
   onRename,
+  onTogglePinChat,
+  onForkChat,
+  canForkHarness,
+  onExportChat,
   onDelete,
   onResizeWidth,
   onResetWidth,
@@ -116,6 +138,8 @@ export function WorkspaceSidebar({
   const [visibleLimit, setVisibleLimit] = useState(HISTORY_PAGE_SIZE);
   const [isResizing, setIsResizing] = useState(false);
   const [cwdPopoverOpen, setCwdPopoverOpen] = useState(false);
+  const [harnessFilter, setHarnessFilter] = useState<string>("all");
+  const [onlyCurrentCwd, setOnlyCurrentCwd] = useState(false);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const cwdPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -272,10 +296,23 @@ export function WorkspaceSidebar({
     () => items.filter((item) => item.messages.length > 0),
     [items],
   );
+  const availableFilterHarnesses = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of savedItems) {
+      if (item.harnessId) ids.add(item.harnessId);
+    }
+    return Array.from(ids);
+  }, [savedItems]);
   const normalized = query.trim().toLowerCase();
   const filtered = useMemo(() => {
-    if (!normalized) return savedItems;
     return savedItems.filter((item) => {
+      if (harnessFilter !== "all" && item.harnessId !== harnessFilter) {
+        return false;
+      }
+      if (onlyCurrentCwd && cwd && item.cwd !== cwd) {
+        return false;
+      }
+      if (!normalized) return true;
       if (
         item.title.toLowerCase().includes(normalized) ||
         item.harnessId.toLowerCase().includes(normalized) ||
@@ -290,7 +327,7 @@ export function WorkspaceSidebar({
         msg.content.toLowerCase().includes(normalized),
       );
     });
-  }, [normalized, savedItems, searchHits]);
+  }, [normalized, savedItems, searchHits, harnessFilter, onlyCurrentCwd, cwd]);
 
   const pagedFiltered = useMemo(
     () => filtered.slice(0, visibleLimit),
@@ -298,9 +335,27 @@ export function WorkspaceSidebar({
   );
   const remainingCount = Math.max(0, filtered.length - pagedFiltered.length);
 
-  const groups: Array<"Oggi" | "Ieri"> = ["Oggi", "Ieri"];
-  const groupLabel = (group: "Oggi" | "Ieri") =>
-    group === "Oggi" ? t.history.groupToday : t.history.groupYesterday;
+  const groups: HistoryTimeGroup[] = [
+    "pinned",
+    "today",
+    "yesterday",
+    "last7Days",
+    "older",
+  ];
+  const groupLabel = (group: HistoryTimeGroup) => {
+    switch (group) {
+      case "pinned":
+        return t.history.groupPinned;
+      case "today":
+        return t.history.groupToday;
+      case "yesterday":
+        return t.history.groupYesterday;
+      case "last7Days":
+        return t.history.groupLast7Days;
+      case "older":
+        return t.history.groupOlder;
+    }
+  };
 
   const activeHarnessDotClass =
     activeHarness?.state === "connected"
@@ -590,6 +645,36 @@ export function WorkspaceSidebar({
             )}
           </div>
 
+          {favorites.length > 0 && (
+            <div className="sidebar-favorites" aria-label={t.history.favoritesLabel}>
+              {favorites.map((fav) => (
+                <span key={fav.id} className="favorite-chip">
+                  <button
+                    type="button"
+                    className="favorite-chip-btn"
+                    title={`${fav.harnessId} · ${fav.modelId}${fav.reasoning ? ` · ${fav.reasoning}` : ""}`}
+                    onClick={() => onApplyFavorite?.(fav)}
+                  >
+                    <Star size={10} aria-hidden="true" />
+                    <span className="favorite-chip-label">{fav.label}</span>
+                  </button>
+                  {onRemoveFavorite && (
+                    <button
+                      type="button"
+                      className="favorite-chip-remove"
+                      aria-label={formatMessage(t.history.removeFavoriteAriaLabel, {
+                        label: fav.label,
+                      })}
+                      onClick={() => onRemoveFavorite(fav.id)}
+                    >
+                      <X size={10} aria-hidden="true" />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
+
           <div className="sidebar-actions">
             <button
               type="button"
@@ -646,11 +731,51 @@ export function WorkspaceSidebar({
                 </kbd>
               )}
             </div>
+
+            {(availableFilterHarnesses.length > 1 || Boolean(cwd)) && (
+              <div className="sidebar-filter-bar">
+                {availableFilterHarnesses.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      className={`sidebar-filter-chip${harnessFilter === "all" ? " is-active" : ""}`}
+                      onClick={() => setHarnessFilter("all")}
+                    >
+                      {t.history.filterAllHarnesses}
+                    </button>
+                    {availableFilterHarnesses.map((hid) => (
+                      <button
+                        key={hid}
+                        type="button"
+                        className={`sidebar-filter-chip${harnessFilter === hid ? " is-active" : ""}`}
+                        onClick={() =>
+                          setHarnessFilter((prev) => (prev === hid ? "all" : hid))
+                        }
+                      >
+                        {hid}
+                      </button>
+                    ))}
+                  </>
+                )}
+                {cwd && (
+                  <button
+                    type="button"
+                    className={`sidebar-filter-chip${onlyCurrentCwd ? " is-active" : ""}`}
+                    onClick={() => setOnlyCurrentCwd((prev) => !prev)}
+                  >
+                    <FolderOpen size={10} aria-hidden="true" />
+                    <span>{t.history.filterCurrentCwd}</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="sidebar-history-list">
             {groups.map((group) => {
-              const groupItems = pagedFiltered.filter((item) => item.group === group);
+              const groupItems = pagedFiltered.filter(
+                (item) => classifyHistoryGroup(item) === group,
+              );
               if (groupItems.length === 0) return null;
               return (
                 <div key={group} className="history-group">
@@ -733,6 +858,58 @@ export function WorkspaceSidebar({
                               )}
                             </button>
                             <div className="history-item-actions">
+                              {onTogglePinChat && (
+                                <button
+                                  type="button"
+                                  className={`history-action-btn${item.pinned ? " is-pinned" : ""}`}
+                                  aria-label={formatMessage(
+                                    item.pinned
+                                      ? t.history.unpinChatAriaLabel
+                                      : t.history.pinChatAriaLabel,
+                                    { title: item.title },
+                                  )}
+                                  title={
+                                    item.pinned
+                                      ? t.history.groupPinned
+                                      : formatMessage(t.history.pinChatAriaLabel, {
+                                          title: item.title,
+                                        })
+                                  }
+                                  onClick={() => onTogglePinChat(item.id)}
+                                >
+                                  <Pin size={12} aria-hidden="true" />
+                                </button>
+                              )}
+                              {onForkChat &&
+                                canForkHarness?.(item.harnessId) &&
+                                Boolean(item.acpSessionIds?.[item.harnessId]) && (
+                                  <button
+                                    type="button"
+                                    className="history-action-btn"
+                                    aria-label={formatMessage(
+                                      t.history.forkChatAriaLabel,
+                                      { title: item.title },
+                                    )}
+                                    title={t.app.forkSessionLabel}
+                                    onClick={() => onForkChat(item.id)}
+                                  >
+                                    <GitFork size={12} aria-hidden="true" />
+                                  </button>
+                                )}
+                              {onExportChat && (
+                                <button
+                                  type="button"
+                                  className="history-action-btn"
+                                  aria-label={formatMessage(
+                                    t.history.exportChatAriaLabel,
+                                    { title: item.title },
+                                  )}
+                                  title={t.app.exportMarkdownLabel}
+                                  onClick={() => onExportChat(item.id)}
+                                >
+                                  <Download size={12} aria-hidden="true" />
+                                </button>
+                              )}
                               {onRename && (
                                 <button
                                   type="button"

@@ -4,20 +4,20 @@ Backlog di miglioramenti, roadmap delle prossime feature e attività completate 
 
 ## Roadmap — Prossime feature
 
-### Produttività e UX
-- [ ] **Coda messaggi durante turno attivo (Prompt Queue)** (`src/hooks/useAcpSessions.ts`, `src/App.tsx`): accodare prompt di follow-up mentre un turno è in corso (chip modificabili/eliminabili sopra il composer) con invio automatico su `PromptCompleted`.
-- [ ] **Preset preferiti (`harness + modello + reasoning`) e Command Palette (`Ctrl+Shift+P`)** (`src/types/providers.ts`, `src/App.tsx`): scorciatoie a 1 click per combinazioni frequenti e palette comandi tastiera per saltare tra chat, preset, `cwd`, skill e azioni.
-- [ ] **Fork conversazione (`session/fork`) ed Export Markdown** (`src-tauri/src/acp/`, `src/hooks/useAcpSessions.ts`, `src/components/WorkspaceSidebar.tsx`): diramare una sessione ACP sugli harness che annunciano `session.fork` ed esportare/copiare una chat in Markdown.
-- [ ] **Organizzazione cronologia avanzata in `WorkspaceSidebar`** (`src/components/WorkspaceSidebar.tsx`, `src-tauri/src/storage/db.rs`): chat fissate in alto (*Pin*), gruppi temporali completi (*Oggi*, *Ieri*, *Ultimi 7 giorni*, *Più vecchie*) e filtri rapidi per harness o `cwd`.
-- [ ] **Libreria di Prompt Snippet / comandi `/` personalizzati** (`src-tauri/src/storage/mod.rs`, `src/components/SettingsPanel.tsx`, `src/App.tsx`): template utente richiamabili con `/` o dalle card di avvio rapido nello stato vuoto.
-- [ ] **Deep-link dalle notifiche OS alla sessione corretta** (`src-tauri/src/notifications.rs`, `src-tauri/src/lib.rs`, `src/App.tsx`): il click sulla notifica apre il drawer direttamente sulla chat che ha completato o richiesto un permesso.
-
 ### Sicurezza, trasparenza e controllo operativo
 - [ ] **Regole permessi persistenti e gestione allowlist** (`src-tauri/src/storage/db.rs`, `src-tauri/src/acp/client.rs`, `src/components/SettingsPanel.tsx`): persistere in `permission_rules` le scelte *Consenti sempre / Nega sempre* (inclusa allowlist directory per `fs/write_text_file`) con vista in Impostazioni per ispezionarle e revocarle.
 - [ ] **Smoke test agentico read-only per Provider Remoti** (`src-tauri/src/providers/mod.rs`, `src/components/settings/ProvidersSettings.tsx`): pulsante **Test agentico** per verificare il tool calling read-only sui modelli API custom.
 - [ ] **Badge branch Git sulla `cwd` e telemetria di turno** (`src-tauri/src/context/mod.rs`, `src/components/WorkspaceSidebar.tsx`, `src/components/MessageItem.tsx`): indicatore passivo del branch Git corrente (e stato dirty) nella pillola `cwd`, più riepilogo compatto a fine turno (durata, numero tool call e uso contesto/token quando esposto dall'harness).
 
 ## Completati
+
+### Produttività e UX
+- [x] **Coda messaggi durante turno attivo (Prompt Queue)** (`src/types/drawer.ts`, `src/hooks/useAcpSessions.ts`, `src/App.tsx`, `src/styles/chat.css`): accodamento automatico di follow-up durante lo streaming con chip modificabili/eliminabili sopra il composer e invio automatico alla conclusione del turno (non su `cancelled` o errore).
+- [x] **Preset preferiti (`harness + modello + reasoning`) e Command Palette (`Ctrl+Shift+P`)** (`src-tauri/src/storage/mod.rs`, `src-tauri/src/drawer/mod.rs`, `src-tauri/src/commands/settings.rs`, `src/components/CommandPaletteModal.tsx`, `src/components/WorkspaceSidebar.tsx`, `src/App.tsx`): persistenza `pinned_favorites` in `config.toml`, toggle stella nel composer, chip rapidi in sidebar e Command Palette tastiera (`Ctrl+Shift+P`).
+- [x] **Fork conversazione (`session/fork`) ed Export Markdown** (`src-tauri/src/acp/client.rs`, `src-tauri/src/acp/manager.rs`, `src-tauri/src/commands/acp.rs`, `src-tauri/tests/mock_acp_server/main.rs`, `src-tauri/tests/acp_invariants.rs`, `src/lib/exportMarkdown.ts`, `src/lib/exportMarkdown.test.ts`, `src/hooks/useAcpSessions.ts`, `src/components/WorkspaceSidebar.tsx`): diramazione sessione ACP capability-gated con test di integrazione, esportazione file `.md` e copia Markdown.
+- [x] **Organizzazione cronologia avanzata in `WorkspaceSidebar`** (`src/lib/history.ts`, `src/lib/history.test.ts`, `src/components/WorkspaceSidebar.tsx`, `src/styles/shell.css`): chat fissate (*Pin*), gruppi temporali completi (*Fissate*, *Oggi*, *Ieri*, *Ultimi 7 giorni*, *Più vecchie*) e filtri rapidi per harness e cartella corrente.
+- [x] **Libreria di Prompt Snippet / comandi `/` personalizzati** (`src-tauri/src/storage/mod.rs`, `src-tauri/src/drawer/mod.rs`, `src-tauri/src/commands/settings.rs`, `src/components/settings/SnippetsSettings.tsx`, `src/components/SettingsPanel.tsx`, `src/App.tsx`): tab *Snippet* in Impostazioni, integrazione nell'autocomplete `/` e card di avvio rapido nello stato vuoto.
+- [x] **Deep-link dalle notifiche OS alla sessione corretta** (`src-tauri/src/platform/`, `src-tauri/src/notifications.rs`, `src-tauri/src/acp/manager.rs`, `src-tauri/src/lib.rs`, `src/lib/ipc.ts`, `src/App.tsx`): azione click su `notify-send` in thread staccato (Linux) e `launch='roomie://session/...'` (Windows), con evento `roomie://open-session` verso la chat corretta.
 
 ### Quick Win
 - [x] **Guardiano anti-segreti pre-invio nel composer** (`src/lib/security.ts`, `src/lib/security.test.ts`, `src-tauri/src/context/mod.rs`, `src/hooks/useAcpSessions.ts`, `src/App.tsx`, `src/styles/chat.css`): esteso `scanSecretsLocal` e `scan_secrets` con blocchi PEM completi, prefissi token comuni, JWT, Bearer, DB URL con credenziali e assegnazioni `.env` (con euristica entropia e skip di `{env:...}`/`[REDACTED]`/placeholder), più banner inline pre-invio *Oscura e invia (`[REDACTED]`)* / *Invia comunque* / *Annulla* su testo e allegati inline.

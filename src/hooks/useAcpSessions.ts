@@ -46,6 +46,7 @@ import type {
   MessageAttachment,
   PathMatch,
   PermissionDecision,
+  QueuedPrompt,
   ReplyQuote,
   UserQuestionResponse,
 } from "@/types";
@@ -134,6 +135,11 @@ export function useAcpSessions({
   flashNotice,
 }: UseAcpSessionsParams) {
   const [isPreconnecting, setIsPreconnecting] = useState(false);
+  const [queuedPromptsByThread, setQueuedPromptsByThread] = useState<
+    Record<string, QueuedPrompt[]>
+  >({});
+  const queuedPromptsByThreadRef = useRef<Record<string, QueuedPrompt[]>>({});
+  queuedPromptsByThreadRef.current = queuedPromptsByThread;
   const [opencodeBootstrapCheck, setOpencodeBootstrapCheck] =
     useState<BootstrapCheckResult | null>(null);
   const [recentCompletedByThread, setRecentCompletedByThread] = useState<
@@ -895,6 +901,13 @@ export function useAcpSessions({
     }
     delete acpSessionIdsRef.current[id];
     delete scrollStateByThreadRef.current[id];
+    setQueuedPromptsByThread((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      queuedPromptsByThreadRef.current = next;
+      return next;
+    });
     setVisibleMsgCountByThread((prev) => {
       if (!(id in prev)) return prev;
       const next = { ...prev };
@@ -926,6 +939,116 @@ export function useAcpSessions({
     setHistory((prev) =>
       prev.map((s) => (s.id === id ? { ...s, title: nextTitle } : s)),
     );
+  };
+
+  const handleTogglePinSession = (id: string) => {
+    setHistory((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, pinned: !s.pinned } : s)),
+    );
+  };
+
+  const handleForkSession = async (threadId?: string) => {
+    const tr = getTranslations(languageRef.current);
+    const targetId = threadId ?? activeThread.id;
+    const source = historyRef.current.find((s) => s.id === targetId);
+    if (!source) return;
+    const harnessId = source.harnessId;
+    const harness = harnessesRef.current.find((h) => h.id === harnessId);
+    if (!harness?.capabilities.session.fork) {
+      flashNotice(tr.app.forkUnavailableNotice);
+      return;
+    }
+    const sourceLiveId =
+      acpSessionIdsRef.current[source.id] ?? source.acpSessionIds?.[harnessId];
+    const cwd = source.cwd || settings.defaultCwd || defaultCwdRef.current;
+    if (!tauriConnected || !sourceLiveId || !cwd) {
+      flashNotice(tr.app.forkUnavailableNotice);
+      return;
+    }
+    const now = Date.now();
+    const newThreadId = `session-${now}-${Math.random().toString(36).slice(2, 6)}`;
+    try {
+      const forked = await ipc.forkAcpSession(
+        harnessId,
+        sourceLiveId,
+        cwd,
+        newThreadId,
+      );
+      acpSessionIdsRef.current[newThreadId] = forked.sessionId;
+      liveToThreadRef.current[forked.sessionId] = newThreadId;
+      const cloned: HistoryItem = {
+        ...source,
+        id: newThreadId,
+        title: `${source.title} (fork)`,
+        pinned: false,
+        unread: false,
+        isRunning: false,
+        createdAt: now,
+        updatedAt: now,
+        cwd: forked.cwd || cwd,
+        configOptions:
+          forked.configOptions.length > 0
+            ? forked.configOptions
+            : source.configOptions,
+        availableCommands:
+          forked.availableCommands.length > 0
+            ? forked.availableCommands
+            : source.availableCommands,
+        acpSessionIds: { [harnessId]: forked.sessionId },
+        contextDirtyHarnesses: [],
+        messages: source.messages.map((m) => ({
+          ...m,
+          id: `${m.id}-fork-${Math.random().toString(36).slice(2, 5)}`,
+          streaming: false,
+          loadingLabel: undefined,
+        })),
+      };
+      setHistory((prev) => [cloned, ...prev]);
+      setActiveHistoryId(newThreadId);
+      setActiveTab("chat");
+      if (isCompactViewport) setSidebarOpen(false);
+      flashNotice(tr.app.forkedSessionNotice);
+    } catch (err) {
+      flashNotice(formatIpcError(err));
+    }
+  };
+
+  const removeQueuedPrompt = (threadId: string, queueId: string) => {
+    setQueuedPromptsByThread((prev) => {
+      const current = prev[threadId];
+      if (!current) return prev;
+      const nextList = current.filter((item) => item.id !== queueId);
+      const next = { ...prev };
+      if (nextList.length === 0) {
+        delete next[threadId];
+      } else {
+        next[threadId] = nextList;
+      }
+      queuedPromptsByThreadRef.current = next;
+      return next;
+    });
+  };
+
+  const clearQueuedPrompts = (threadId: string) => {
+    setQueuedPromptsByThread((prev) => {
+      if (!(threadId in prev)) return prev;
+      const next = { ...prev };
+      delete next[threadId];
+      queuedPromptsByThreadRef.current = next;
+      return next;
+    });
+  };
+
+  const takeQueuedPromptForEdit = (
+    threadId: string,
+    queueId: string,
+  ): QueuedPrompt | null => {
+    const current = queuedPromptsByThreadRef.current[threadId] ?? [];
+    const target = current.find((item) => item.id === queueId) ?? null;
+    if (target) {
+      removeQueuedPrompt(threadId, queueId);
+    }
+    return target;
   };
 
   const handleConfigOptionChange = async (optionId: string, value: string) => {
@@ -1226,8 +1349,15 @@ export function useAcpSessions({
   const submitPrompt = (override?: {
     text?: string;
     attachments?: AttachedFileItem[];
+    targetThreadId?: string;
+    replyTo?: ReplyQuote | null;
+    skipComposerReset?: boolean;
   }) => {
-    if (activeThread.isRunning) return;
+    const tr = getTranslations(languageRef.current);
+    const targetThread = override?.targetThreadId
+      ? (historyRef.current.find((h) => h.id === override.targetThreadId) ??
+        activeThread)
+      : activeThread;
 
     const rawText = override?.text !== undefined ? override.text : composerText;
     const activeAttachments =
@@ -1235,10 +1365,37 @@ export function useAcpSessions({
     const text = normalizeBulletsForMarkdown(rawText.trim());
     if (!text && activeAttachments.length === 0) return;
 
+    const activeReply =
+      override?.replyTo !== undefined ? override.replyTo : replyTarget;
+
+    if (targetThread.isRunning && !override?.skipComposerReset) {
+      const queuedItem: QueuedPrompt = {
+        id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        text: rawText.trim(),
+        attachments: [...activeAttachments],
+        replyTo: activeReply,
+      };
+      setQueuedPromptsByThread((prev) => {
+        const next = {
+          ...prev,
+          [targetThread.id]: [...(prev[targetThread.id] ?? []), queuedItem],
+        };
+        queuedPromptsByThreadRef.current = next;
+        return next;
+      });
+      setComposerText("");
+      setAttachments([]);
+      setReplyTarget(null);
+      setPathSuggestions([]);
+      flashNotice(tr.app.promptQueuedNotice);
+      return;
+    }
+
+    if (targetThread.isRunning) return;
+
     isPinnedToBottomRef.current = true;
     setShowScrollToBottom(false);
 
-    const tr = getTranslations(languageRef.current);
     const time = nowTime(languageRef.current);
     const messageAttachments: MessageAttachment[] = activeAttachments.map((file) => ({
       id: file.id,
@@ -1252,7 +1409,6 @@ export function useAcpSessions({
         : {}),
     }));
 
-    const activeReply = replyTarget;
     const userMsgId = `u-${Date.now()}`;
     const userMsg: ChatMessage = {
       id: userMsgId,
@@ -1263,13 +1419,13 @@ export function useAcpSessions({
       ...(messageAttachments.length > 0 ? { attachments: messageAttachments } : {}),
     };
 
-    const threadId = activeThread.id;
-    const harnessId = activeThread.harnessId;
+    const threadId = targetThread.id;
+    const harnessId = targetThread.harnessId;
     const existingLiveId = acpSessionIdsRef.current[threadId];
-    const cwd = activeThread.cwd || settings.defaultCwd;
-    const modelAtSend = activeThread.modelId || harnessId;
+    const cwd = targetThread.cwd || settings.defaultCwd;
+    const modelAtSend = targetThread.modelId || harnessId;
     const placeholderId = `a-${Date.now() + 1}`;
-    const isFirstMessage = activeThread.messages.length === 0;
+    const isFirstMessage = targetThread.messages.length === 0;
 
     const pendingMsg: ChatMessage = {
       id: placeholderId,
@@ -1284,12 +1440,14 @@ export function useAcpSessions({
 
     const snapshotAttachments = [...activeAttachments];
 
+    const nowMs = Date.now();
     setHistory((prev) =>
       prev.map((item) =>
         item.id === threadId
           ? {
               ...item,
               isRunning: true,
+              updatedAt: nowMs,
               title: isFirstMessage
                 ? summarizeTitle(
                     text || tr.app.attachmentsSessionTitle,
@@ -1305,10 +1463,12 @@ export function useAcpSessions({
           : item,
       ),
     );
-    setComposerText("");
-    setAttachments([]);
-    setReplyTarget(null);
-    setPathSuggestions([]);
+    if (!override?.skipComposerReset) {
+      setComposerText("");
+      setAttachments([]);
+      setReplyTarget(null);
+      setPathSuggestions([]);
+    }
 
     for (const file of snapshotAttachments) {
       if (
@@ -1352,16 +1512,16 @@ export function useAcpSessions({
           throw new Error(tr.app.tauriNotConnectedError);
         }
 
-        const priorMessages = activeThread.messages;
-        const persistedSessionId = activeThread.acpSessionIds?.[harnessId];
+        const priorMessages = targetThread.messages;
+        const persistedSessionId = targetThread.acpSessionIds?.[harnessId];
         const isContextDirty = (
-          activeThread.contextDirtyHarnesses ?? []
+          targetThread.contextDirtyHarnesses ?? []
         ).includes(harnessId);
         let shouldInjectContext = false;
 
         let liveSessionId = existingLiveId;
         if (!liveSessionId) {
-          const preferredOptions = activeThread.configOptions ?? [];
+          const preferredOptions = targetThread.configOptions ?? [];
           let created: CreateSessionResponse;
           if (persistedSessionId) {
             try {
@@ -1383,7 +1543,7 @@ export function useAcpSessions({
           await ipc
             .setChatScreenCapture(
               threadId,
-              Boolean(activeThread.screenCaptureEnabled),
+              Boolean(targetThread.screenCaptureEnabled),
             )
             .catch(() => undefined);
           liveSessionId = created.sessionId;
@@ -1401,7 +1561,7 @@ export function useAcpSessions({
             preferredMap,
             [
               latestSettingsRef.current.lastModels?.[harnessId],
-              activeThread.modelId,
+              targetThread.modelId,
             ],
           );
           const mergedOptions = applied.options;
@@ -1419,7 +1579,7 @@ export function useAcpSessions({
           );
           if (mergedOptions.length > 0) {
             lastHarnessConfigRef.current[harnessId] = {
-              modelId: nextModel ?? activeThread.modelId,
+              modelId: nextModel ?? targetThread.modelId,
               configOptions: mergedOptions.map((o) => ({ ...o })),
               availableCommands:
                 nextSendCommands.length > 0
@@ -1537,6 +1697,7 @@ export function useAcpSessions({
             return {
               ...item,
               isRunning: false,
+              updatedAt: Date.now(),
               meta: formatMessage(
                 getTranslations(languageRef.current).app.messagesCountMeta,
                 { harness: item.harnessId, count: item.messages.length },
@@ -1569,6 +1730,32 @@ export function useAcpSessions({
             };
           }),
         );
+
+        if (response.stopReason !== "cancelled") {
+          const queued = queuedPromptsByThreadRef.current[threadId] ?? [];
+          if (queued.length > 0) {
+            const [nextQueued, ...rest] = queued;
+            setQueuedPromptsByThread((prev) => {
+              const next = { ...prev };
+              if (rest.length === 0) {
+                delete next[threadId];
+              } else {
+                next[threadId] = rest;
+              }
+              queuedPromptsByThreadRef.current = next;
+              return next;
+            });
+            window.setTimeout(() => {
+              submitPrompt({
+                text: nextQueued.text,
+                attachments: nextQueued.attachments,
+                targetThreadId: threadId,
+                replyTo: nextQueued.replyTo,
+                skipComposerReset: true,
+              });
+            }, 40);
+          }
+        }
       } catch (err) {
         const errorMsg = formatIpcError(err);
         setHistory((prev) =>
@@ -1612,6 +1799,10 @@ export function useAcpSessions({
 
   return {
     isPreconnecting,
+    queuedPromptsByThread,
+    removeQueuedPrompt,
+    clearQueuedPrompts,
+    takeQueuedPromptForEdit,
     opencodeBootstrapCheck,
     setOpencodeBootstrapCheck,
     recentCompletedByThread,
@@ -1628,6 +1819,8 @@ export function useAcpSessions({
     handlePreconnectSession,
     handleCloseSession,
     handleRenameSession,
+    handleTogglePinSession,
+    handleForkSession,
     handleConfigOptionChange,
     handleResolvePermission,
     handleResolveUserQuestion,

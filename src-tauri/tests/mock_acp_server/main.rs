@@ -320,6 +320,29 @@ fn main() {
                     }),
                 );
             }
+            "session/fork" => {
+                emit(
+                    &mut out,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "sessionId": "mock-session-fork-1",
+                            "configOptions": [
+                                {
+                                    "id": "model",
+                                    "label": "Modello",
+                                    "category": "model",
+                                    "currentValue": "mock/default",
+                                    "options": [
+                                        { "value": "mock/default", "label": "Mock Default" }
+                                    ]
+                                }
+                            ]
+                        }
+                    }),
+                );
+            }
             "session/set_config_option" | "session/close" => {
                 emit(
                     &mut out,

@@ -19,7 +19,7 @@ use crate::acp::{
     AcpManager, AcpStreamEvent, ScreenCaptureBridge, SkillsMcpBridge, ACP_STREAM_EVENT,
 };
 use crate::drawer::AppState;
-use crate::notifications::{maybe_notify, NotificationEventKind};
+use crate::notifications::{maybe_notify_with_action, NotificationEventKind};
 use crate::platform::{
     current_audio_recorder, current_global_hotkey, current_notifications, current_screenshot,
     GlobalHotkeyBackend, PlatformOverlay,
@@ -28,6 +28,7 @@ use crate::stt::SttManager;
 
 pub const FOCUS_COMPOSER_EVENT: &str = "roomie://focus-composer";
 pub const OPEN_SETTINGS_EVENT: &str = "roomie://open-settings";
+pub const OPEN_SESSION_EVENT: &str = "roomie://open-session";
 pub const SETTINGS_UPDATED_EVENT: &str = "roomie://settings-updated";
 pub const ADAPTERS_RESTARTED_EVENT: &str = "roomie://adapters-restarted";
 
@@ -308,6 +309,8 @@ pub fn run() {
         .setup(move |app| {
             let app_handle = app.handle().clone();
             let state_notify = Arc::clone(&state_for_setup);
+            let acp_for_notify = Arc::clone(&acp_for_setup);
+            let overlay_for_notify = Arc::clone(&overlay_for_setup);
 
             acp_for_setup.set_event_sink(Arc::new(move |event: AcpStreamEvent| {
                 let _ = app_handle.emit(ACP_STREAM_EVENT, &event);
@@ -353,7 +356,34 @@ pub fn run() {
                         let focused = get_main_window(&app_handle)
                             .and_then(|w| w.is_focused().ok())
                             .unwrap_or(false);
-                        let _ = maybe_notify(
+                        let target_id = session_id.map(|sid| {
+                            acp_for_notify
+                                .chat_id_for_session(sid)
+                                .unwrap_or_else(|| sid.to_string())
+                        });
+                        let app_for_click = app_handle.clone();
+                        let state_for_click = Arc::clone(&state_notify);
+                        let overlay_for_click = Arc::clone(&overlay_for_notify);
+                        let on_click = target_id.as_ref().map(|_| {
+                            let cb: crate::platform::NotificationClickCallback =
+                                Arc::new(move |clicked_id: String| {
+                                    if let Ok(next_drawer) = state_for_click.set_drawer_open(true) {
+                                        let _ = app_for_click.emit(
+                                            crate::drawer::DRAWER_STATE_EVENT,
+                                            &next_drawer,
+                                        );
+                                    }
+                                    if let Some(window) = get_main_window(&app_for_click) {
+                                        let _ = overlay_for_click
+                                            .set_drawer_input_region(&window, true);
+                                        let _ = overlay_for_click.show_drawer(&window);
+                                        let _ = window.set_focus();
+                                    }
+                                    let _ = app_for_click.emit(OPEN_SESSION_EVENT, clicked_id);
+                                });
+                            cb
+                        });
+                        let _ = maybe_notify_with_action(
                             current_notifications().as_ref(),
                             settings.notifications_enabled,
                             drawer.is_open,
@@ -362,7 +392,8 @@ pub fn run() {
                             notif_kind,
                             &notif_title,
                             &notif_body,
-                            session_id,
+                            target_id.as_deref(),
+                            on_click,
                         );
                     }
                 }
@@ -945,12 +976,19 @@ pub fn run() {
             commands::settings::custom_adapters_list,
             commands::settings::custom_adapters_save,
             commands::settings::custom_adapters_delete,
+            commands::settings::favorites_list,
+            commands::settings::favorites_save,
+            commands::settings::favorites_delete,
+            commands::settings::snippets_list,
+            commands::settings::snippets_save,
+            commands::settings::snippets_delete,
             commands::acp::acp_list_harnesses,
             commands::acp::acp_list_sessions,
             commands::acp::acp_close_session,
             commands::acp::acp_initialize_harness,
             commands::acp::acp_create_session,
             commands::acp::acp_resume_session,
+            commands::acp::acp_fork_session,
             commands::acp::acp_set_chat_screen_capture,
             commands::acp::acp_send_prompt,
             commands::acp::acp_set_config_option,

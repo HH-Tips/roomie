@@ -849,9 +849,23 @@ pub trait ScreenshotBackend: Send + Sync {
     fn capture_screen_png_base64(&self) -> AppResult<String>;
 }
 
+/// Callback opzionale invocato quando l'utente clicca sull'azione di una notifica OS.
+pub type NotificationClickCallback = std::sync::Arc<dyn Fn(String) + Send + Sync>;
+
 /// Notifiche native OS (inviate solo se drawer collassato o non focalizzato).
 pub trait NotificationBackend: Send + Sync {
     fn notify(&self, title: &str, body: &str, session_id: Option<&str>) -> AppResult<()>;
+
+    fn notify_with_action(
+        &self,
+        title: &str,
+        body: &str,
+        session_id: Option<&str>,
+        on_click: Option<NotificationClickCallback>,
+    ) -> AppResult<()> {
+        let _ = on_click;
+        self.notify(title, body, session_id)
+    }
 }
 
 /// Accesso al keyring OS (`roomie`). Nessun segreto viene mai salvato in chiaro.

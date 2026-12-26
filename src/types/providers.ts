@@ -49,3 +49,12 @@ export interface OpencodeFallbackStatus {
   configPath: string;
   managedProviderIds: string[];
 }
+
+export interface PinnedFavorite {
+  id: string;
+  label: string;
+  harnessId: string;
+  modelId: string;
+  mode?: string;
+  reasoning?: string;
+}

@@ -1717,6 +1717,48 @@ impl NotificationBackend for LinuxNotifications {
         }
         Ok(())
     }
+
+    fn notify_with_action(
+        &self,
+        title: &str,
+        body: &str,
+        session_id: Option<&str>,
+        on_click: Option<crate::platform::NotificationClickCallback>,
+    ) -> AppResult<()> {
+        let (Some(sid), Some(cb)) = (session_id.map(str::to_string), on_click) else {
+            return self.notify(title, body, session_id);
+        };
+        let title_owned = title.to_string();
+        let body_owned = body.to_string();
+        let spawn_res = std::thread::Builder::new()
+            .name("roomie-notify-click".into())
+            .spawn(move || {
+                let output = Command::new("notify-send")
+                    .arg("--app-name=roomie")
+                    .arg("--wait")
+                    .arg("--action=open=Open")
+                    .arg(format!("--hint=string:x-roomie-session:{sid}"))
+                    .arg("--")
+                    .arg(&title_owned)
+                    .arg(&body_owned)
+                    .output();
+                match output {
+                    Ok(out) if out.status.success() => {
+                        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                        if chosen == "open" || chosen == "default" {
+                            (cb)(sid);
+                        }
+                    }
+                    _ => {
+                        let _ = LinuxNotifications.notify(&title_owned, &body_owned, Some(&sid));
+                    }
+                }
+            });
+        if spawn_res.is_err() {
+            return self.notify(title, body, session_id);
+        }
+        Ok(())
+    }
 }
 
 /// Accesso al Secret Service Linux (`roomie`).

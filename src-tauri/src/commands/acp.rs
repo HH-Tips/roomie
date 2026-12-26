@@ -225,6 +225,31 @@ pub async fn acp_resume_session(
 }
 
 #[tauri::command]
+pub async fn acp_fork_session(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    harness_id: String,
+    session_id: String,
+    cwd: String,
+    chat_id: Option<String>,
+) -> AppResult<CreateSessionResponse> {
+    let (ctx, injected_provider_ids) = build_adapter_context(&state, &acp, &harness_id)?;
+    let acp_arc = Arc::clone(&acp);
+    tauri::async_runtime::spawn_blocking(move || {
+        acp_arc.fork_session(
+            &harness_id,
+            &session_id,
+            &ctx,
+            Path::new(&cwd),
+            &injected_provider_ids,
+            chat_id.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| AppError::Acp(format!("errore task fork session: {e}")))?
+}
+
+#[tauri::command]
 pub fn acp_set_chat_screen_capture(
     acp: State<'_, Arc<AcpManager>>,
     chat_id: String,

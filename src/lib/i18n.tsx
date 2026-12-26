@@ -163,6 +163,25 @@ export interface Translations {
     opencodeFallbackRevertBtn: string;
     opencodeFallbackEnabledNotice: string;
     opencodeFallbackRevertedNotice: string;
+    promptQueueTitle: string;
+    promptQueueClear: string;
+    promptQueueEditAriaLabel: string;
+    promptQueueRemoveAriaLabel: string;
+    promptQueuedNotice: string;
+    queuePromptTitle: string;
+    favoritePinTitle: string;
+    favoriteUnpinTitle: string;
+    favoriteSavedNotice: string;
+    favoriteRemovedNotice: string;
+    commandPaletteTitle: string;
+    forkSessionLabel: string;
+    forkedSessionNotice: string;
+    forkUnavailableNotice: string;
+    exportMarkdownLabel: string;
+    copyMarkdownLabel: string;
+    markdownCopiedNotice: string;
+    markdownExportedNotice: string;
+    snippetBadge: string;
     contextMenu: {
       replyQuote: string;
       copyLink: string;
@@ -191,8 +210,19 @@ export interface Translations {
     closeAriaLabel: string;
     searchPlaceholder: string;
     searchAriaLabel: string;
+    groupPinned: string;
     groupToday: string;
     groupYesterday: string;
+    groupLast7Days: string;
+    groupOlder: string;
+    filterAllHarnesses: string;
+    filterCurrentCwd: string;
+    pinChatAriaLabel: string;
+    unpinChatAriaLabel: string;
+    forkChatAriaLabel: string;
+    exportChatAriaLabel: string;
+    favoritesLabel: string;
+    removeFavoriteAriaLabel: string;
     newTitleAriaLabel: string;
     titlePlaceholder: string;
     saveTitleAriaLabel: string;
@@ -320,6 +350,19 @@ export interface Translations {
     anthropicNoMessagesError: string;
     anthropicMustEndV1Error: string;
   };
+  palette: {
+    ariaLabel: string;
+    placeholder: string;
+    empty: string;
+    groups: {
+      actions: string;
+      presets: string;
+      chats: string;
+      directories: string;
+      snippets: string;
+      skills: string;
+    };
+  };
   settings: {
     subnavAriaLabel: string;
     sections: {
@@ -328,7 +371,27 @@ export interface Translations {
       providers: string;
       mcp: string;
       skills: string;
+      snippets: string;
       mascot: string;
+    };
+    snippets: {
+      intro: string;
+      listTitle: string;
+      empty: string;
+      starterBadge: string;
+      addTitle: string;
+      editTitle: string;
+      triggerPlaceholder: string;
+      titlePlaceholder: string;
+      contentPlaceholder: string;
+      showInStarterLabel: string;
+      showInStarterDesc: string;
+      addButton: string;
+      updateButton: string;
+      savedNotice: string;
+      invalidTriggerError: string;
+      titleRequiredError: string;
+      contentRequiredError: string;
     };
     mascot: {
       groupTitle: string;
@@ -754,6 +817,25 @@ const en: Translations = {
     opencodeFallbackRevertBtn: "Revert fallback",
     opencodeFallbackEnabledNotice: "Reversible OpenCode fallback enabled in {path}.",
     opencodeFallbackRevertedNotice: "Managed OpenCode fallback removed from opencode.json.",
+    promptQueueTitle: "Queued ({count})",
+    promptQueueClear: "Clear",
+    promptQueueEditAriaLabel: "Edit queued prompt",
+    promptQueueRemoveAriaLabel: "Remove queued prompt",
+    promptQueuedNotice: "Prompt queued for the next turn.",
+    queuePromptTitle: "Queue prompt (Enter)",
+    favoritePinTitle: "Save current harness/model/reasoning as preset",
+    favoriteUnpinTitle: "Remove current preset from favorites",
+    favoriteSavedNotice: "Preset saved to favorites.",
+    favoriteRemovedNotice: "Preset removed from favorites.",
+    commandPaletteTitle: "Command palette (Ctrl+Shift+P)",
+    forkSessionLabel: "Fork chat",
+    forkedSessionNotice: "Conversation forked.",
+    forkUnavailableNotice: "This harness does not support session fork yet.",
+    exportMarkdownLabel: "Export Markdown",
+    copyMarkdownLabel: "Copy Markdown",
+    markdownCopiedNotice: "Conversation copied as Markdown.",
+    markdownExportedNotice: "Conversation exported as Markdown.",
+    snippetBadge: "Snippet",
     contextMenu: {
       replyQuote: "Reply quoting",
       copyLink: "Copy link",
@@ -803,8 +885,19 @@ const en: Translations = {
     closeAriaLabel: "Close history",
     searchPlaceholder: "Search chats...",
     searchAriaLabel: "Search history",
+    groupPinned: "Pinned",
     groupToday: "Today",
     groupYesterday: "Yesterday",
+    groupLast7Days: "Last 7 days",
+    groupOlder: "Older",
+    filterAllHarnesses: "All",
+    filterCurrentCwd: "This folder",
+    pinChatAriaLabel: "Pin chat {title}",
+    unpinChatAriaLabel: "Unpin chat {title}",
+    forkChatAriaLabel: "Fork chat {title}",
+    exportChatAriaLabel: "Export chat {title} as Markdown",
+    favoritesLabel: "Presets",
+    removeFavoriteAriaLabel: "Remove preset {label}",
     newTitleAriaLabel: "New conversation title",
     titlePlaceholder: "Conversation title...",
     saveTitleAriaLabel: "Save title",
@@ -936,6 +1029,19 @@ const en: Translations = {
     anthropicNoMessagesError: "For Anthropic-compatible providers, base URL must not include /messages.",
     anthropicMustEndV1Error: "For Anthropic-compatible providers (@ai-sdk/anthropic), base URL must end with /v1.",
   },
+  palette: {
+    ariaLabel: "Command palette",
+    placeholder: "Search actions, presets, chats, folders, snippets, skills…",
+    empty: "No matching commands.",
+    groups: {
+      actions: "Actions",
+      presets: "Presets",
+      chats: "Chats",
+      directories: "Directories",
+      snippets: "Snippets",
+      skills: "Skills",
+    },
+  },
   settings: {
     subnavAriaLabel: "Settings sections",
     sections: {
@@ -944,7 +1050,27 @@ const en: Translations = {
       providers: "API Models",
       mcp: "MCP",
       skills: "Skills",
+      snippets: "Snippets",
       mascot: "Mascot",
+    },
+    snippets: {
+      intro: "Create reusable prompt templates invoked with custom / commands or shown in the empty state.",
+      listTitle: "Saved snippets",
+      empty: "No prompt snippets yet.",
+      starterBadge: "Starter",
+      addTitle: "Add snippet",
+      editTitle: "Edit snippet",
+      triggerPlaceholder: "/review",
+      titlePlaceholder: "Title (e.g. Code Review)",
+      contentPlaceholder: "Prompt template text inserted into the composer…",
+      showInStarterLabel: "Show on empty state",
+      showInStarterDesc: "Add this snippet as a quick-start card in new chats.",
+      addButton: "Add snippet",
+      updateButton: "Update snippet",
+      savedNotice: "Snippet saved.",
+      invalidTriggerError: "Trigger must contain only letters, numbers, '-' or '_'.",
+      titleRequiredError: "Enter a snippet title.",
+      contentRequiredError: "Enter snippet template content.",
     },
     mascot: {
       groupTitle: "Available mascots",
@@ -1383,6 +1509,25 @@ const it: Translations = {
     opencodeFallbackRevertBtn: "Ripristina fallback",
     opencodeFallbackEnabledNotice: "Fallback reversibile OpenCode attivato in {path}.",
     opencodeFallbackRevertedNotice: "Fallback gestito OpenCode rimosso da opencode.json.",
+    promptQueueTitle: "In coda ({count})",
+    promptQueueClear: "Svuota",
+    promptQueueEditAriaLabel: "Modifica messaggio in coda",
+    promptQueueRemoveAriaLabel: "Rimuovi messaggio in coda",
+    promptQueuedNotice: "Messaggio accodato per il prossimo turno.",
+    queuePromptTitle: "Accoda messaggio (Invio)",
+    favoritePinTitle: "Salva combinazione harness/modello/reasoning nei preferiti",
+    favoriteUnpinTitle: "Rimuovi preset dai preferiti",
+    favoriteSavedNotice: "Preset salvato nei preferiti.",
+    favoriteRemovedNotice: "Preset rimosso dai preferiti.",
+    commandPaletteTitle: "Command palette (Ctrl+Shift+P)",
+    forkSessionLabel: "Fork chat",
+    forkedSessionNotice: "Conversazione diramata.",
+    forkUnavailableNotice: "Questo harness non supporta ancora session/fork.",
+    exportMarkdownLabel: "Esporta Markdown",
+    copyMarkdownLabel: "Copia Markdown",
+    markdownCopiedNotice: "Conversazione copiata in Markdown.",
+    markdownExportedNotice: "Conversazione esportata in Markdown.",
+    snippetBadge: "Snippet",
     contextMenu: {
       replyQuote: "Rispondi citando",
       copyLink: "Copia link",
@@ -1432,8 +1577,19 @@ const it: Translations = {
     closeAriaLabel: "Chiudi cronologia",
     searchPlaceholder: "Cerca chat...",
     searchAriaLabel: "Cerca nella cronologia",
+    groupPinned: "Fissate",
     groupToday: "Oggi",
     groupYesterday: "Ieri",
+    groupLast7Days: "Ultimi 7 giorni",
+    groupOlder: "Più vecchie",
+    filterAllHarnesses: "Tutti",
+    filterCurrentCwd: "Questa cartella",
+    pinChatAriaLabel: "Fissa chat {title}",
+    unpinChatAriaLabel: "Rimuovi pin da {title}",
+    forkChatAriaLabel: "Dirama chat {title}",
+    exportChatAriaLabel: "Esporta chat {title} in Markdown",
+    favoritesLabel: "Preset",
+    removeFavoriteAriaLabel: "Rimuovi preset {label}",
     newTitleAriaLabel: "Nuovo titolo conversazione",
     titlePlaceholder: "Titolo conversazione...",
     saveTitleAriaLabel: "Salva titolo",
@@ -1565,6 +1721,19 @@ const it: Translations = {
     anthropicNoMessagesError: "Per provider Anthropic-compatibili il base URL non deve includere /messages.",
     anthropicMustEndV1Error: "Per provider Anthropic-compatibili (@ai-sdk/anthropic) il base URL deve terminare con /v1.",
   },
+  palette: {
+    ariaLabel: "Command palette",
+    placeholder: "Cerca azioni, preset, chat, cartelle, snippet, skill…",
+    empty: "Nessun comando trovato.",
+    groups: {
+      actions: "Azioni",
+      presets: "Preset",
+      chats: "Chat",
+      directories: "Cartelle",
+      snippets: "Snippet",
+      skills: "Skill",
+    },
+  },
   settings: {
     subnavAriaLabel: "Sezioni impostazioni",
     sections: {
@@ -1573,7 +1742,27 @@ const it: Translations = {
       providers: "Modelli API",
       mcp: "MCP",
       skills: "Skills",
+      snippets: "Snippet",
       mascot: "Mascotte",
+    },
+    snippets: {
+      intro: "Crea template riutilizzabili richiamabili con comandi / personalizzati o dalle card nello stato vuoto.",
+      listTitle: "Snippet salvati",
+      empty: "Nessuno snippet salvato.",
+      starterBadge: "Avvio rapido",
+      addTitle: "Aggiungi snippet",
+      editTitle: "Modifica snippet",
+      triggerPlaceholder: "/review",
+      titlePlaceholder: "Titolo (es. Code Review)",
+      contentPlaceholder: "Testo del template inserito nel composer…",
+      showInStarterLabel: "Mostra nello stato vuoto",
+      showInStarterDesc: "Aggiunge questo snippet come card rapida nelle nuove chat.",
+      addButton: "Aggiungi snippet",
+      updateButton: "Aggiorna snippet",
+      savedNotice: "Snippet salvato.",
+      invalidTriggerError: "Il trigger può contenere solo lettere, numeri, '-' o '_'.",
+      titleRequiredError: "Inserisci un titolo per lo snippet.",
+      contentRequiredError: "Inserisci il contenuto del template.",
     },
     mascot: {
       groupTitle: "Mascotte disponibili",

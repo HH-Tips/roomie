@@ -719,7 +719,7 @@ impl ActiveWindowBackend for WindowsActiveWindow {
 pub struct WindowsNotifications;
 
 impl NotificationBackend for WindowsNotifications {
-    fn notify(&self, title: &str, body: &str, _session_id: Option<&str>) -> AppResult<()> {
+    fn notify(&self, title: &str, body: &str, session_id: Option<&str>) -> AppResult<()> {
         // Invoca WinRT Toast Notification in modo non bloccante passando titolo/corpo via env
         // ed eseguendo l'escape XML tramite SecurityElement per evitare injection.
         let script = r#"
@@ -727,16 +727,24 @@ impl NotificationBackend for WindowsNotifications {
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null
 $t = [System.Security.SecurityElement]::Escape($env:ROOMIE_NOTIFY_TITLE)
 $b = [System.Security.SecurityElement]::Escape($env:ROOMIE_NOTIFY_BODY)
+$launchAttr = ''
+if ($env:ROOMIE_NOTIFY_SESSION) {
+  $s = [System.Security.SecurityElement]::Escape($env:ROOMIE_NOTIFY_SESSION)
+  $launchAttr = " launch='roomie://session/$s'"
+}
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-$xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
+$xml.LoadXml("<toast$launchAttr><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
 $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('roomie').Show($toast)
 "#;
-        Command::new("powershell")
-            .creation_flags(CREATE_NO_WINDOW)
+        let mut cmd = Command::new("powershell");
+        cmd.creation_flags(CREATE_NO_WINDOW)
             .env("ROOMIE_NOTIFY_TITLE", title)
-            .env("ROOMIE_NOTIFY_BODY", body)
-            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("ROOMIE_NOTIFY_BODY", body);
+        if let Some(sid) = session_id {
+            cmd.env("ROOMIE_NOTIFY_SESSION", sid);
+        }
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

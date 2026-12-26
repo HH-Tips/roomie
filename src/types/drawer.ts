@@ -114,6 +114,35 @@ export interface ChatMessage {
   attachments?: Array<MessageAttachment | string>;
 }
 
+/** Prompt accodato mentre un turno è in corso. */
+export interface QueuedPrompt {
+  id: string;
+  text: string;
+  attachments: Array<{
+    id: string;
+    name: string;
+    kind: "file" | "file_ref" | "image";
+    mimeType: string;
+    sizeBytes?: number;
+    dataUrl?: string;
+    thumbnailDataUrl?: string;
+    textContent?: string;
+    uri?: string;
+    relativePath?: string;
+    absolutePath?: string;
+  }>;
+  replyTo?: ReplyQuote | null;
+}
+
+/** Template prompt / comando `/` personalizzato dall'utente. */
+export interface PromptSnippet {
+  id: string;
+  trigger: string;
+  title: string;
+  content: string;
+  showInStarter: boolean;
+}
+
 /** Sessione persistente visualizzata nei tab paralleli e nella cronologia. */
 export interface HistoryItem {
   id: string;
@@ -123,6 +152,9 @@ export interface HistoryItem {
   harnessId: string;
   modelId: string;
   cwd: string;
+  pinned?: boolean;
+  createdAt?: number;
+  updatedAt?: number;
   disconnected?: boolean;
   isRunning?: boolean;
   unread?: boolean;

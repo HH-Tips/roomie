@@ -10,6 +10,7 @@ import {
   BookOpen,
   Bot,
   Check,
+  FileCode2,
   Plug,
   ShieldAlert,
   SlidersHorizontal,
@@ -29,6 +30,7 @@ import {
   type SettingsSection,
 } from "@/components/settings/SettingsPrimitives";
 import { SkillsSettings } from "@/components/settings/SkillsSettings";
+import { SnippetsSettings } from "@/components/settings/SnippetsSettings";
 import { useI18n } from "@/lib/i18n";
 import { formatIpcError } from "@/lib/ipc";
 import type {
@@ -41,6 +43,7 @@ import type {
   MascotsOverview,
   McpServerConfig,
   OpencodeFallbackStatus,
+  PromptSnippet,
   SaveProviderResponse,
   SkillsOverview,
   SttConfig,
@@ -70,6 +73,7 @@ interface SettingsPanelProps {
   providers: CustomProviderConfig[];
   mcpServers: McpServerConfig[];
   skillsOverview: SkillsOverview;
+  snippets: PromptSnippet[];
   mascotsOverview: MascotsOverview;
   isNormalWindow: boolean;
   supportsAnchoredDrawer: boolean;
@@ -101,6 +105,8 @@ interface SettingsPanelProps {
   onAddSkillDir: (dir: string) => Promise<SkillsOverview>;
   onRemoveSkillDir: (dir: string) => Promise<void>;
   onDeleteSkill: (id: string) => Promise<void>;
+  onSaveSnippet: (snippet: PromptSnippet) => Promise<void>;
+  onDeleteSnippet: (id: string) => Promise<void>;
   onRefreshMascots: () => Promise<void>;
   onSelectMascot: (id: string) => Promise<void>;
   onSaveMascot: (mascot: MascotDefinition) => Promise<void>;
@@ -123,6 +129,7 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       providers,
       mcpServers,
       skillsOverview,
+      snippets,
       mascotsOverview,
       isNormalWindow,
       supportsAnchoredDrawer,
@@ -147,6 +154,8 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       onAddSkillDir,
       onRemoveSkillDir,
       onDeleteSkill,
+      onSaveSnippet,
+      onDeleteSnippet,
       onRefreshMascots,
       onSelectMascot,
       onSaveMascot,
@@ -167,6 +176,7 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       { id: "providers", label: t.settings.sections.providers, icon: Sparkles },
       { id: "mcp", label: t.settings.sections.mcp, icon: Plug },
       { id: "skills", label: t.settings.sections.skills, icon: BookOpen },
+      { id: "snippets", label: t.settings.sections.snippets, icon: FileCode2 },
       { id: "mascot", label: t.settings.sections.mascot, icon: Smile },
     ];
 
@@ -326,6 +336,9 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
         const enabledCount = skillsOverview.skills.filter((sk) => sk.enabled).length;
         return enabledCount > 0 ? enabledCount : null;
       }
+      if (id === "snippets") {
+        return snippets.length > 0 ? snippets.length : null;
+      }
       if (id === "mascot") {
         return mascotsOverview.mascots.length > 1 ? mascotsOverview.mascots.length : null;
       }
@@ -445,6 +458,14 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
                 onAddSkillDir={onAddSkillDir}
                 onRemoveSkillDir={onRemoveSkillDir}
                 onDeleteSkill={onDeleteSkill}
+              />
+            )}
+
+            {section === "snippets" && (
+              <SnippetsSettings
+                snippets={snippets}
+                onSaveSnippet={onSaveSnippet}
+                onDeleteSnippet={onDeleteSnippet}
               />
             )}
 

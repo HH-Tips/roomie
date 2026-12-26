@@ -53,6 +53,8 @@ export type {
   Language,
   MessageAttachment,
   PermissionProfile,
+  PromptSnippet,
+  QueuedPrompt,
   ReplyQuote,
   ThemeMode,
   WindowMode,
@@ -64,6 +66,7 @@ export type {
   CustomProviderConfig,
   LocalDiscoveryCandidate,
   OpencodeFallbackStatus,
+  PinnedFavorite,
   ProviderProtocol,
   SaveProviderResponse,
 } from "./providers";

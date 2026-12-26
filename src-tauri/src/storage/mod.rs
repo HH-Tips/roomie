@@ -16,8 +16,8 @@ use crate::stt::SttConfig;
 
 pub mod db;
 
-/// Preferito fissato in alto nel quick switcher (`harness + model`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Preferito fissato in alto nel quick switcher (`harness + model + reasoning`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PinnedFavorite {
     pub id: String,
@@ -26,6 +26,64 @@ pub struct PinnedFavorite {
     pub model_id: String,
     #[serde(default)]
     pub mode: Option<String>,
+    #[serde(default)]
+    pub reasoning: Option<String>,
+}
+
+/// Template prompt / comando `/` personalizzato dall'utente.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptSnippet {
+    pub id: String,
+    pub trigger: String,
+    pub title: String,
+    pub content: String,
+    #[serde(default)]
+    pub show_in_starter: bool,
+}
+
+impl PromptSnippet {
+    /// Normalizza il trigger assicurando il prefisso `/` e valida tutti i campi.
+    pub fn normalized_and_validated(mut self) -> AppResult<Self> {
+        self.id = self.id.trim().to_string();
+        if self.id.is_empty()
+            || !self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(AppError::Validation(
+                "ID snippet non valido: usa solo lettere, numeri, '-' o '_'.".into(),
+            ));
+        }
+
+        let raw_trigger = self.trigger.trim().trim_start_matches('/').to_lowercase();
+        if raw_trigger.is_empty()
+            || !raw_trigger
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(AppError::Validation(
+                "Trigger snippet non valido: usa solo lettere, numeri, '-' o '_' (es. /review)."
+                    .into(),
+            ));
+        }
+        self.trigger = format!("/{raw_trigger}");
+
+        self.title = self.title.trim().to_string();
+        if self.title.is_empty() {
+            return Err(AppError::Validation(
+                "Inserisci un titolo per lo snippet.".into(),
+            ));
+        }
+
+        if self.content.trim().is_empty() {
+            return Err(AppError::Validation(
+                "Inserisci il testo del template per lo snippet.".into(),
+            ));
+        }
+        Ok(self)
+    }
 }
 
 /// Percorsi runtime canonici di `roomie` (Linux / Windows).
@@ -115,6 +173,8 @@ pub struct RoomieConfig {
     pub extra_skill_dirs: Vec<String>,
     #[serde(default)]
     pub pinned_favorites: Vec<PinnedFavorite>,
+    #[serde(default)]
+    pub prompt_snippets: Vec<PromptSnippet>,
     #[serde(default)]
     pub stt: SttConfig,
     #[serde(default)]
@@ -430,5 +490,55 @@ pinned = true
             headers: good_headers,
         };
         assert!(good_http.validate().is_ok());
+    }
+
+    #[test]
+    fn prompt_snippets_and_favorites_roundtrip_and_validate() {
+        let dir = std::env::temp_dir().join(format!(
+            "roomie-snippets-favs-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let path = dir.join("config.toml");
+
+        let snippet = PromptSnippet {
+            id: "snip-review".into(),
+            trigger: "Review".into(),
+            title: "Code Review".into(),
+            content: "Review these changes for bugs and security issues.".into(),
+            show_in_starter: true,
+        }
+        .normalized_and_validated()
+        .expect("valid snippet");
+        assert_eq!(snippet.trigger, "/review");
+
+        let bad_snippet = PromptSnippet {
+            id: "bad snip".into(),
+            trigger: "/ok".into(),
+            title: "Bad".into(),
+            content: "Body".into(),
+            show_in_starter: false,
+        };
+        assert!(bad_snippet.normalized_and_validated().is_err());
+
+        let fav = PinnedFavorite {
+            id: "fav-1".into(),
+            label: "OpenCode · Sonnet".into(),
+            harness_id: "opencode".into(),
+            model_id: "anthropic/claude-sonnet-4".into(),
+            mode: None,
+            reasoning: Some("high".into()),
+        };
+
+        let cfg = RoomieConfig {
+            pinned_favorites: vec![fav.clone()],
+            prompt_snippets: vec![snippet.clone()],
+            ..RoomieConfig::default()
+        };
+        cfg.save(&path).expect("save config");
+        let loaded = RoomieConfig::load(&path).expect("load config");
+        assert_eq!(loaded.pinned_favorites, vec![fav]);
+        assert_eq!(loaded.prompt_snippets, vec![snippet]);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

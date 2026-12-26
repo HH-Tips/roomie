@@ -14,7 +14,7 @@ use crate::mascot::{
     MascotsOverview, DEFAULT_MASCOT_ID,
 };
 use crate::providers::{validate_provider, CustomProviderConfig};
-use crate::storage::{RoomieConfig, StoragePaths};
+use crate::storage::{PinnedFavorite, PromptSnippet, RoomieConfig, StoragePaths};
 use crate::stt::SttConfig;
 
 pub const DRAWER_STATE_EVENT: &str = "roomie://drawer-state";
@@ -215,6 +215,8 @@ pub struct AppState {
     pub custom_providers: Mutex<Vec<CustomProviderConfig>>,
     pub custom_adapters: Mutex<Vec<CustomAdapterConfig>>,
     pub mcp_servers: Mutex<Vec<McpServerConfig>>,
+    pub pinned_favorites: Mutex<Vec<PinnedFavorite>>,
+    pub prompt_snippets: Mutex<Vec<PromptSnippet>>,
     pub disabled_skills: Mutex<Vec<String>>,
     pub extra_skill_dirs: Mutex<Vec<String>>,
     pub stt_config: Mutex<SttConfig>,
@@ -254,6 +256,8 @@ impl AppState {
             custom_providers: Mutex::new(loaded.custom_providers),
             custom_adapters: Mutex::new(loaded.custom_adapters),
             mcp_servers: Mutex::new(loaded.mcp_servers),
+            pinned_favorites: Mutex::new(loaded.pinned_favorites),
+            prompt_snippets: Mutex::new(loaded.prompt_snippets),
             disabled_skills: Mutex::new(loaded.disabled_skills),
             extra_skill_dirs: Mutex::new(loaded.extra_skill_dirs),
             stt_config: Mutex::new(loaded.stt),
@@ -437,6 +441,109 @@ impl AppState {
         };
         self.update_config_file(|cfg| {
             cfg.custom_adapters = updated.clone();
+        })?;
+        Ok(updated)
+    }
+
+    pub fn list_pinned_favorites(&self) -> AppResult<Vec<PinnedFavorite>> {
+        self.pinned_favorites
+            .lock()
+            .map(|g| g.clone())
+            .map_err(|_| AppError::State("mutex pinned_favorites corrotto".into()))
+    }
+
+    pub fn upsert_pinned_favorite(
+        &self,
+        mut fav: PinnedFavorite,
+    ) -> AppResult<Vec<PinnedFavorite>> {
+        fav.id = fav.id.trim().to_string();
+        fav.label = fav.label.trim().to_string();
+        fav.harness_id = fav.harness_id.trim().to_string();
+        fav.model_id = fav.model_id.trim().to_string();
+        if fav.id.is_empty() || fav.harness_id.is_empty() || fav.model_id.is_empty() {
+            return Err(AppError::Validation(
+                "Preset non valido: id, harness e modello sono obbligatori.".into(),
+            ));
+        }
+        if fav.label.is_empty() {
+            fav.label = format!("{} · {}", fav.harness_id, fav.model_id);
+        }
+        let updated = {
+            let mut guard = self
+                .pinned_favorites
+                .lock()
+                .map_err(|_| AppError::State("mutex pinned_favorites corrotto".into()))?;
+            if let Some(existing) = guard.iter_mut().find(|f| f.id == fav.id) {
+                *existing = fav;
+            } else {
+                guard.push(fav);
+            }
+            guard.clone()
+        };
+        self.update_config_file(|cfg| {
+            cfg.pinned_favorites = updated.clone();
+        })?;
+        Ok(updated)
+    }
+
+    pub fn delete_pinned_favorite(&self, id: &str) -> AppResult<Vec<PinnedFavorite>> {
+        let trimmed = id.trim();
+        let updated = {
+            let mut guard = self
+                .pinned_favorites
+                .lock()
+                .map_err(|_| AppError::State("mutex pinned_favorites corrotto".into()))?;
+            guard.retain(|f| f.id != trimmed);
+            guard.clone()
+        };
+        self.update_config_file(|cfg| {
+            cfg.pinned_favorites = updated.clone();
+        })?;
+        Ok(updated)
+    }
+
+    pub fn list_prompt_snippets(&self) -> AppResult<Vec<PromptSnippet>> {
+        self.prompt_snippets
+            .lock()
+            .map(|g| g.clone())
+            .map_err(|_| AppError::State("mutex prompt_snippets corrotto".into()))
+    }
+
+    pub fn upsert_prompt_snippet(
+        &self,
+        snippet: PromptSnippet,
+    ) -> AppResult<Vec<PromptSnippet>> {
+        let clean = snippet.normalized_and_validated()?;
+        let updated = {
+            let mut guard = self
+                .prompt_snippets
+                .lock()
+                .map_err(|_| AppError::State("mutex prompt_snippets corrotto".into()))?;
+            if let Some(existing) = guard.iter_mut().find(|s| s.id == clean.id) {
+                *existing = clean;
+            } else {
+                guard.push(clean);
+            }
+            guard.clone()
+        };
+        self.update_config_file(|cfg| {
+            cfg.prompt_snippets = updated.clone();
+        })?;
+        Ok(updated)
+    }
+
+    pub fn delete_prompt_snippet(&self, id: &str) -> AppResult<Vec<PromptSnippet>> {
+        let trimmed = id.trim();
+        let updated = {
+            let mut guard = self
+                .prompt_snippets
+                .lock()
+                .map_err(|_| AppError::State("mutex prompt_snippets corrotto".into()))?;
+            guard.retain(|s| s.id != trimmed);
+            guard.clone()
+        };
+        self.update_config_file(|cfg| {
+            cfg.prompt_snippets = updated.clone();
         })?;
         Ok(updated)
     }

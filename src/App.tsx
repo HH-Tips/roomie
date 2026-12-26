@@ -18,18 +18,21 @@ import {
   ArrowUpRight,
   Bug,
   ChevronUp,
+  Command,
   Compass,
   Crop,
   ExternalLink,
   FolderOpen,
   GitCompare,
   ListChecks,
+  ListPlus,
   Loader2,
   MessageSquare,
   Mic,
   Monitor,
   MonitorOff,
   PanelLeft,
+  Pencil,
   Pin,
   Plug,
   Plus,
@@ -39,6 +42,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Star,
   Terminal,
   X,
 } from "lucide-react";
@@ -103,7 +107,13 @@ import {
   ipc,
   isTauriRuntime,
 } from "@/lib/ipc";
+import {
+  downloadMarkdownFile,
+  exportThreadToMarkdown,
+  suggestMarkdownFilename,
+} from "@/lib/exportMarkdown";
 import { redactSecrets, scanSecretsLocal } from "@/lib/security";
+import type { PaletteItem } from "@/components/CommandPaletteModal";
 import type {
   AttachedFileItem,
   ChatMessage,
@@ -127,6 +137,8 @@ import type {
   OpencodeFallbackStatus,
   PathMatch,
   PermissionProfile,
+  PinnedFavorite,
+  PromptSnippet,
   RecentCwdEntry,
   ReplyQuote,
   SaveProviderResponse,
@@ -166,6 +178,11 @@ const MascotDeleteModal = lazy(() =>
     default: m.MascotDeleteModal,
   })),
 );
+const CommandPaletteModal = lazy(() =>
+  import("@/components/CommandPaletteModal").then((m) => ({
+    default: m.CommandPaletteModal,
+  })),
+);
 
 const PERMISSION_LABEL: Record<PermissionProfile, string> = {
   ask: "Ask",
@@ -194,6 +211,9 @@ export function App() {
     });
   const [fallbackBannerDismissed, setFallbackBannerDismissed] = useState(false);
   const [recentCwds, setRecentCwds] = useState<RecentCwdEntry[]>([]);
+  const [favorites, setFavorites] = useState<PinnedFavorite[]>([]);
+  const [snippets, setSnippets] = useState<PromptSnippet[]>([]);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [isCapturingRegion, setIsCapturingRegion] = useState(false);
   const [pendingSecretGuard, setPendingSecretGuard] = useState<{
     textFindings: SecretFinding[];
@@ -345,10 +365,18 @@ export function App() {
           c.name.toLowerCase().startsWith(slashQuery),
         )
       : [];
+  const snippetMatches =
+    slashQuery.length > 0 && !composerText.includes(" ")
+      ? snippets.filter(
+          (s) =>
+            s.trigger.toLowerCase().startsWith(slashQuery) ||
+            s.title.toLowerCase().includes(slashQuery.slice(1)),
+        )
+      : [];
   const activeAutocompleteKind: "slash" | "path" | null =
     autocompleteDismissed
       ? null
-      : slashMatches.length > 0
+      : slashMatches.length > 0 || snippetMatches.length > 0
         ? "slash"
         : pathSuggestions.length > 0
           ? "path"
@@ -431,6 +459,10 @@ export function App() {
 
   const {
     isPreconnecting,
+    queuedPromptsByThread,
+    removeQueuedPrompt,
+    clearQueuedPrompts,
+    takeQueuedPromptForEdit,
     opencodeBootstrapCheck,
     setOpencodeBootstrapCheck,
     recentCompletedByThread,
@@ -446,6 +478,8 @@ export function App() {
     handlePreconnectSession,
     handleCloseSession,
     handleRenameSession,
+    handleTogglePinSession,
+    handleForkSession,
     handleConfigOptionChange,
     handleResolvePermission,
     handleResolveUserQuestion,
@@ -508,7 +542,6 @@ export function App() {
 
   const handleComposerSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (activeThread.isRunning) return;
 
     const textFindings = scanSecretsLocal(composerText);
     const attachmentFindings: Array<{
@@ -686,6 +719,7 @@ export function App() {
     let unlistenMascotDelete: (() => void) | undefined;
     let unlistenFocusComposer: (() => void) | undefined;
     let unlistenOpenSettings: (() => void) | undefined;
+    let unlistenOpenSession: (() => void) | undefined;
     let unlistenSettingsUpdated: (() => void) | undefined;
 
     Promise.all([
@@ -694,6 +728,8 @@ export function App() {
       ipc.getRuntimeInfo(),
       ipc.listHarnesses(),
       ipc.listCustomAdapters().catch(() => []),
+      ipc.listFavorites().catch(() => []),
+      ipc.listSnippets().catch(() => []),
       ipc.listProviders(),
       ipc.getOpencodeFallbackStatus().catch(() => ({
         active: false,
@@ -715,6 +751,8 @@ export function App() {
           runtimeInfo,
           loadedHarnesses,
           loadedCustomAdapters,
+          loadedFavorites,
+          loadedSnippets,
           loadedProviders,
           loadedFallbackStatus,
           loadedRecentCwds,
@@ -742,6 +780,8 @@ export function App() {
           setOpencodeDbPath(runtimeInfo.opencodeDbPath);
           setHarnesses(loadedHarnesses);
           setCustomAdapters(loadedCustomAdapters);
+          setFavorites(loadedFavorites);
+          setSnippets(loadedSnippets);
           setProviders(loadedProviders);
           setOpencodeFallbackStatus(loadedFallbackStatus);
           setRecentCwds(loadedRecentCwds);
@@ -1054,6 +1094,34 @@ export function App() {
       .catch(() => undefined);
 
     ipc
+      .onOpenSession((targetId) => {
+        if (!mounted || !targetId) return;
+        const mapped = liveToThreadRef.current[targetId];
+        const found = historyRef.current.find(
+          (item) =>
+            item.id === targetId ||
+            item.id === mapped ||
+            Object.values(item.acpSessionIds ?? {}).includes(targetId),
+        );
+        if (found) {
+          setActiveHistoryId(found.id);
+          setHistory((prev) =>
+            prev.map((s) => (s.id === found.id ? { ...s, unread: false } : s)),
+          );
+        }
+        setActiveTab("chat");
+        window.setTimeout(() => inputRef.current?.focus(), 40);
+      })
+      .then((fn) => {
+        if (!mounted) {
+          fn();
+        } else {
+          unlistenOpenSession = fn;
+        }
+      })
+      .catch(() => undefined);
+
+    ipc
       .onSettingsUpdated((next) => {
         if (!mounted) return;
         const clamped: DrawerSettings = {
@@ -1087,6 +1155,7 @@ export function App() {
       unlistenMascotDelete?.();
       unlistenFocusComposer?.();
       unlistenOpenSettings?.();
+      unlistenOpenSession?.();
       unlistenSettingsUpdated?.();
     };
   }, [tauriConnected]);
@@ -1399,6 +1468,11 @@ export function App() {
       if (document.querySelector('[data-roomie-modal-open="true"]')) return;
 
       const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
       if (mod && !e.altKey && !e.shiftKey) {
         const lower = e.key.toLowerCase();
         if (lower === "k") {
@@ -2063,6 +2137,127 @@ export function App() {
     setHarnesses(nextHarnesses);
   };
 
+  const handleSaveSnippet = async (snippet: PromptSnippet) => {
+    const updated = await ipc.saveSnippet(snippet);
+    setSnippets(updated);
+  };
+
+  const handleDeleteSnippet = async (id: string) => {
+    const updated = await ipc.deleteSnippet(id);
+    setSnippets(updated);
+  };
+
+  const getCurrentReasoningValue = (): string | undefined => {
+    const opt = (activeThread.configOptions ?? []).find(
+      (o) =>
+        o.category === "thought_level" ||
+        o.id.includes("thought") ||
+        o.id.includes("reason"),
+    );
+    return opt?.currentValue || undefined;
+  };
+
+  const currentFavoriteId = activeThread.modelId
+    ? `fav-${activeThread.harnessId}-${activeThread.modelId}-${getCurrentReasoningValue() ?? "default"}`
+    : "";
+  const isCurrentFavorite =
+    Boolean(currentFavoriteId) && favorites.some((f) => f.id === currentFavoriteId);
+
+  const handleToggleCurrentFavorite = async () => {
+    if (!tauriConnected || !activeThread.modelId) return;
+    const reasoning = getCurrentReasoningValue();
+    const id = `fav-${activeThread.harnessId}-${activeThread.modelId}-${reasoning ?? "default"}`;
+    try {
+      if (favorites.some((f) => f.id === id)) {
+        const updated = await ipc.deleteFavorite(id);
+        setFavorites(updated);
+        flashNotice(t.app.favoriteRemovedNotice);
+      } else {
+        const shortModel =
+          activeThread.modelId.split("/").pop() ?? activeThread.modelId;
+        const label = reasoning
+          ? `${shortModel} (${reasoning})`
+          : shortModel;
+        const updated = await ipc.saveFavorite({
+          id,
+          label,
+          harnessId: activeThread.harnessId,
+          modelId: activeThread.modelId,
+          reasoning,
+        });
+        setFavorites(updated);
+        flashNotice(t.app.favoriteSavedNotice);
+      }
+    } catch (err) {
+      flashNotice(formatIpcError(err));
+    }
+  };
+
+  const handleRemoveFavorite = async (id: string) => {
+    if (!tauriConnected) return;
+    try {
+      const updated = await ipc.deleteFavorite(id);
+      setFavorites(updated);
+      flashNotice(t.app.favoriteRemovedNotice);
+    } catch (err) {
+      flashNotice(formatIpcError(err));
+    }
+  };
+
+  const applyFavoritePreset = (fav: PinnedFavorite) => {
+    if (activeThread.harnessId !== fav.harnessId) {
+      handleSelectHarness(fav.harnessId);
+    }
+    const modelOpt = (activeThread.configOptions ?? []).find(
+      (o) => o.category === "model" || o.id === "model",
+    );
+    if (modelOpt && modelOpt.options.some((c) => c.value === fav.modelId)) {
+      void handleConfigOptionChange(modelOpt.id, fav.modelId);
+    }
+    if (fav.reasoning) {
+      const reasonOpt = (activeThread.configOptions ?? []).find(
+        (o) =>
+          o.category === "thought_level" ||
+          o.id.includes("thought") ||
+          o.id.includes("reason"),
+      );
+      if (reasonOpt && reasonOpt.options.some((c) => c.value === fav.reasoning)) {
+        void handleConfigOptionChange(reasonOpt.id, fav.reasoning);
+      }
+    }
+    const merged: DrawerSettings = {
+      ...latestSettingsRef.current,
+      lastModels: {
+        ...(latestSettingsRef.current.lastModels ?? {}),
+        [fav.harnessId]: fav.modelId,
+      },
+    };
+    latestSettingsRef.current = merged;
+    setSettings(merged);
+    if (tauriConnected) {
+      void ipc.updateSettings(merged).catch(() => undefined);
+    }
+    setActiveTab("chat");
+  };
+
+  const handleExportThreadMarkdown = (threadId: string) => {
+    const target = history.find((item) => item.id === threadId);
+    if (!target) return;
+    const md = exportThreadToMarkdown(target, language);
+    downloadMarkdownFile(suggestMarkdownFilename(target.title), md);
+    flashNotice(t.app.markdownExportedNotice);
+  };
+
+  const handleCopyThreadMarkdown = (threadId: string) => {
+    const target = history.find((item) => item.id === threadId);
+    if (!target || !navigator.clipboard?.writeText) return;
+    const md = exportThreadToMarkdown(target, language);
+    void navigator.clipboard
+      .writeText(md)
+      .then(() => flashNotice(t.app.markdownCopiedNotice))
+      .catch(() => undefined);
+  };
+
   const handleApplyOpencodeFallback = async () => {
     try {
       const next = await ipc.applyOpencodeFallback();
@@ -2298,6 +2493,165 @@ export function App() {
           : "green";
   const isNormalWindow = Boolean(drawerState.isNormalWindow);
   const clampedWidthPercent = clampWidthPercent(settings.widthPercent);
+  const activeQueue = queuedPromptsByThread[activeThread.id] ?? [];
+  const paletteItems: PaletteItem[] = useMemo(() => {
+    const list: PaletteItem[] = [
+      {
+        id: "act-new-chat",
+        group: t.palette.groups.actions,
+        title: t.app.newChat,
+        shortcut: "Ctrl+N",
+        onSelect: () => handleNewChat(),
+      },
+      {
+        id: "act-settings",
+        group: t.palette.groups.actions,
+        title: t.app.tabSettings,
+        shortcut: "Ctrl+,",
+        onSelect: () => setActiveTab("settings"),
+      },
+      {
+        id: "act-sidebar",
+        group: t.palette.groups.actions,
+        title: t.app.toggleSidebarAriaLabel,
+        shortcut: "Ctrl+B",
+        onSelect: () => {
+          setSidebarOpen((prev) => {
+            const next = !prev;
+            if (!isCompactViewport) userCollapsedSidebarRef.current = !next;
+            return next;
+          });
+        },
+      },
+      {
+        id: "act-perm",
+        group: t.palette.groups.actions,
+        title: `${t.app.permissionBadgeTitle}: ${PERMISSION_LABEL[drawerState.permissionProfile]}`,
+        onSelect: () => void handleCyclePermission(),
+      },
+    ];
+    if (!isNormalWindow) {
+      list.push({
+        id: "act-pin",
+        group: t.palette.groups.actions,
+        title: drawerState.isPinned ? t.app.autoCollapseLabel : t.app.pinnedLabel,
+        onSelect: () => void handleTogglePin(),
+      });
+    }
+    if (tauriConnected) {
+      list.push({
+        id: "act-capture",
+        group: t.palette.groups.actions,
+        title: t.app.captureRegionAriaLabel,
+        onSelect: () => void handleCaptureRegion(),
+      });
+      list.push({
+        id: "act-handoff",
+        group: t.palette.groups.actions,
+        title: t.app.openIn,
+        onSelect: () => void handleOpenHandoff(),
+      });
+    }
+    if (activeThread.messages.length > 0) {
+      if (
+        activeHarness?.capabilities.session.fork &&
+        Boolean(activeLiveSessionId || activeThread.acpSessionIds?.[activeThread.harnessId])
+      ) {
+        list.push({
+          id: "act-fork",
+          group: t.palette.groups.actions,
+          title: t.app.forkSessionLabel,
+          onSelect: () => void handleForkSession(activeThread.id),
+        });
+      }
+      list.push({
+        id: "act-export-md",
+        group: t.palette.groups.actions,
+        title: t.app.exportMarkdownLabel,
+        onSelect: () => handleExportThreadMarkdown(activeThread.id),
+      });
+      list.push({
+        id: "act-copy-md",
+        group: t.palette.groups.actions,
+        title: t.app.copyMarkdownLabel,
+        onSelect: () => handleCopyThreadMarkdown(activeThread.id),
+      });
+    }
+    for (const fav of favorites) {
+      list.push({
+        id: `fav-${fav.id}`,
+        group: t.palette.groups.presets,
+        title: fav.label,
+        subtitle: `${fav.harnessId} · ${fav.modelId}`,
+        onSelect: () => applyFavoritePreset(fav),
+      });
+    }
+    for (const chat of history) {
+      if (chat.messages.length === 0) continue;
+      list.push({
+        id: `chat-${chat.id}`,
+        group: t.palette.groups.chats,
+        title: chat.title,
+        subtitle: `${chat.harnessId} · ${chat.cwd}`,
+        onSelect: () => {
+          setActiveHistoryId(chat.id);
+          setActiveTab("chat");
+        },
+      });
+    }
+    for (const dir of recentCwds) {
+      list.push({
+        id: `cwd-${dir.path}`,
+        group: t.palette.groups.directories,
+        title: dir.path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || dir.path,
+        subtitle: dir.path,
+        onSelect: () => handleSelectRecentCwd(dir.path),
+      });
+    }
+    for (const snip of snippets) {
+      list.push({
+        id: `snip-${snip.id}`,
+        group: t.palette.groups.snippets,
+        title: `${snip.trigger} · ${snip.title}`,
+        subtitle: snip.content.slice(0, 72),
+        onSelect: () => {
+          setActiveTab("chat");
+          setComposerText(snip.content);
+          window.setTimeout(() => inputRef.current?.focus(), 20);
+        },
+      });
+    }
+    for (const sk of skillsOverview.skills.filter((s) => s.enabled)) {
+      list.push({
+        id: `skill-${sk.id}`,
+        group: t.palette.groups.skills,
+        title: sk.name,
+        subtitle: sk.description,
+        onSelect: () => {
+          setActiveTab("chat");
+          setComposerText((prev) => `${prev ? `${prev} ` : ""}${sk.name} `);
+          window.setTimeout(() => inputRef.current?.focus(), 20);
+        },
+      });
+    }
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    t,
+    isCompactViewport,
+    isNormalWindow,
+    drawerState.permissionProfile,
+    drawerState.isPinned,
+    tauriConnected,
+    activeThread,
+    activeHarness,
+    activeLiveSessionId,
+    favorites,
+    history,
+    recentCwds,
+    snippets,
+    skillsOverview.skills,
+  ]);
   const drawerShellWidth = isNormalWindow
     ? "100%"
     : tauriConnected
@@ -2438,6 +2792,16 @@ export function App() {
             )}
 
             <div className="header-right">
+              <button
+                type="button"
+                className="ctrl-btn icon-only"
+                aria-label={t.palette.ariaLabel}
+                title={t.app.commandPaletteTitle}
+                onClick={() => setCommandPaletteOpen(true)}
+              >
+                <Command size={13} aria-hidden="true" />
+              </button>
+
               {activeTab === "chat" && (
                 <button
                   type="button"
@@ -2516,6 +2880,9 @@ export function App() {
                 cwdCopied={cwdCopied}
                 cwdChangeDisabled={activeThread.isRunning || isPickingCwd}
                 recentCwds={recentCwds}
+                favorites={favorites}
+                onApplyFavorite={applyFavoritePreset}
+                onRemoveFavorite={(id) => void handleRemoveFavorite(id)}
                 onSelectCwd={handleSelectRecentCwd}
                 onTogglePinCwd={(path, pinned) => void handleTogglePinCwd(path, pinned)}
                 onRemoveRecentCwd={(path) => void handleRemoveRecentCwd(path)}
@@ -2569,6 +2936,15 @@ export function App() {
                   }
                 }}
                 onRename={handleRenameSession}
+                onTogglePinChat={handleTogglePinSession}
+                onForkChat={(id) => void handleForkSession(id)}
+                canForkHarness={(hid) =>
+                  Boolean(
+                    harnesses.find((h) => h.id === hid)?.capabilities.session
+                      .fork,
+                  )
+                }
+                onExportChat={handleExportThreadMarkdown}
                 onDelete={handleCloseSession}
                 onResizeWidth={setSidebarWidth}
                 onResetWidth={() => setSidebarWidth(SIDEBAR_DEFAULT_WIDTH)}
@@ -2656,6 +3032,41 @@ export function App() {
                               </button>
                             );
                           })}
+                          {snippets
+                            .filter((s) => s.showInStarter)
+                            .map((snip) => (
+                              <button
+                                key={snip.id}
+                                type="button"
+                                className="empty-starter-card"
+                                onClick={() => {
+                                  setComposerText(snip.content);
+                                  window.setTimeout(() => {
+                                    const el = inputRef.current;
+                                    if (!el) return;
+                                    el.focus();
+                                    el.setSelectionRange(
+                                      snip.content.length,
+                                      snip.content.length,
+                                    );
+                                  }, 10);
+                                }}
+                              >
+                                <span className="empty-starter-card-icon" aria-hidden="true">
+                                  <Sparkles size={15} />
+                                </span>
+                                <span className="empty-starter-card-text">
+                                  <span className="empty-starter-card-label">
+                                    {snip.title}
+                                  </span>
+                                </span>
+                                <ArrowUpRight
+                                  size={13}
+                                  className="empty-starter-card-arrow"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            ))}
                         </div>
                         <div className="empty-shortcuts-hint" aria-hidden="true">
                           <span>
@@ -2774,6 +3185,28 @@ export function App() {
                           <span className="mono-muted">{cmd.description}</span>
                         </button>
                       ))}
+                      {snippetMatches.map((snip, sIdx) => {
+                        const idx = slashMatches.length + sIdx;
+                        return (
+                          <button
+                            key={snip.id}
+                            type="button"
+                            role="option"
+                            aria-selected={idx === autocompleteIndex}
+                            className={`autocomplete-item${idx === autocompleteIndex ? " is-active" : ""}`}
+                            onMouseEnter={() => setAutocompleteIndex(idx)}
+                            onClick={() => {
+                              setComposerText(snip.content);
+                              setAutocompleteDismissed(true);
+                              inputRef.current?.focus();
+                            }}
+                          >
+                            <code>{snip.trigger}</code>
+                            <span className="mono-muted">{snip.title}</span>
+                            <span className="cap-badge">{t.app.snippetBadge}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -2810,6 +3243,66 @@ export function App() {
                   {statusNotice && (
                     <div className="composer-notice" role="status">
                       {statusNotice}
+                    </div>
+                  )}
+
+                  {activeQueue.length > 0 && (
+                    <div className="prompt-queue-bar" aria-live="polite">
+                      <div className="prompt-queue-head">
+                        <span className="prompt-queue-title">
+                          {formatMessage(t.app.promptQueueTitle, {
+                            count: activeQueue.length,
+                          })}
+                        </span>
+                        <button
+                          type="button"
+                          className="prompt-queue-clear"
+                          onClick={() => clearQueuedPrompts(activeThread.id)}
+                        >
+                          {t.app.promptQueueClear}
+                        </button>
+                      </div>
+                      <div className="prompt-queue-chips">
+                        {activeQueue.map((item) => (
+                          <span key={item.id} className="prompt-queue-chip">
+                            <span className="prompt-queue-chip-text" title={item.text}>
+                              {item.text || `(${item.attachments.length} files)`}
+                            </span>
+                            <button
+                              type="button"
+                              className="attachment-remove"
+                              aria-label={t.app.promptQueueEditAriaLabel}
+                              title={t.app.promptQueueEditAriaLabel}
+                              onClick={() => {
+                                const taken = takeQueuedPromptForEdit(
+                                  activeThread.id,
+                                  item.id,
+                                );
+                                if (!taken) return;
+                                setComposerText(taken.text);
+                                setAttachments(taken.attachments);
+                                if (taken.replyTo !== undefined) {
+                                  setReplyTarget(taken.replyTo);
+                                }
+                                inputRef.current?.focus();
+                              }}
+                            >
+                              <Pencil size={11} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              className="attachment-remove"
+                              aria-label={t.app.promptQueueRemoveAriaLabel}
+                              title={t.app.promptQueueRemoveAriaLabel}
+                              onClick={() =>
+                                removeQueuedPrompt(activeThread.id, item.id)
+                              }
+                            >
+                              <X size={11} aria-hidden="true" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   )}
 
@@ -3077,7 +3570,7 @@ export function App() {
                         if (activeAutocompleteKind !== null) {
                           const listLen =
                             activeAutocompleteKind === "slash"
-                              ? slashMatches.length
+                              ? slashMatches.length + snippetMatches.length
                               : pathSuggestions.length;
                           if (listLen > 0) {
                             if (e.key === "ArrowDown") {
@@ -3096,10 +3589,18 @@ export function App() {
                               e.preventDefault();
                               const safeIdx = Math.min(autocompleteIndex, listLen - 1);
                               if (activeAutocompleteKind === "slash") {
-                                const cmd = slashMatches[safeIdx];
-                                if (cmd) {
-                                  setComposerText(`${cmd.name} `);
-                                  setAutocompleteDismissed(true);
+                                if (safeIdx < slashMatches.length) {
+                                  const cmd = slashMatches[safeIdx];
+                                  if (cmd) {
+                                    setComposerText(`${cmd.name} `);
+                                    setAutocompleteDismissed(true);
+                                  }
+                                } else {
+                                  const snip = snippetMatches[safeIdx - slashMatches.length];
+                                  if (snip) {
+                                    setComposerText(snip.content);
+                                    setAutocompleteDismissed(true);
+                                  }
                                 }
                               } else {
                                 const match = pathSuggestions[safeIdx];
@@ -3335,6 +3836,26 @@ export function App() {
                                 </div>
                               );
                             })}
+                            {tauriConnected && activeThread.modelId && (
+                              <button
+                                type="button"
+                                className={`composer-icon-btn${isCurrentFavorite ? " is-active" : ""}`}
+                                aria-pressed={isCurrentFavorite}
+                                aria-label={
+                                  isCurrentFavorite
+                                    ? t.app.favoriteUnpinTitle
+                                    : t.app.favoritePinTitle
+                                }
+                                title={
+                                  isCurrentFavorite
+                                    ? t.app.favoriteUnpinTitle
+                                    : t.app.favoritePinTitle
+                                }
+                                onClick={() => void handleToggleCurrentFavorite()}
+                              >
+                                <Star size={13} aria-hidden="true" />
+                              </button>
+                            )}
                           </div>
                         ) : (
                           tauriConnected &&
@@ -3358,6 +3879,17 @@ export function App() {
                       </div>
 
                       <div className="composer-toolbar-right">
+                        {activeThread.isRunning &&
+                          (composerText.trim().length > 0 || attachments.length > 0) && (
+                            <button
+                              type="submit"
+                              className="composer-icon-btn"
+                              aria-label={t.app.queuePromptTitle}
+                              title={t.app.queuePromptTitle}
+                            >
+                              <ListPlus size={15} aria-hidden="true" />
+                            </button>
+                          )}
                         {activeThread.isRunning && activeLiveSessionId ? (
                           <button
                             type="button"
@@ -3406,6 +3938,7 @@ export function App() {
               providers={providers}
               mcpServers={mcpServers}
               skillsOverview={skillsOverview}
+              snippets={snippets}
               mascotsOverview={mascotsOverview}
               isNormalWindow={isNormalWindow}
               supportsAnchoredDrawer={Boolean(drawerState.supportsAnchoredDrawer)}
@@ -3430,6 +3963,8 @@ export function App() {
               onAddSkillDir={handleAddSkillDir}
               onRemoveSkillDir={handleRemoveSkillDir}
               onDeleteSkill={handleDeleteSkill}
+              onSaveSnippet={handleSaveSnippet}
+              onDeleteSnippet={handleDeleteSnippet}
               onRefreshMascots={handleRefreshMascots}
               onSelectMascot={handleSelectMascot}
               onSaveMascot={handleSaveMascot}
@@ -3481,6 +4016,14 @@ export function App() {
         </section>
       </div>
 
+      {commandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPaletteModal
+            items={paletteItems}
+            onClose={() => setCommandPaletteOpen(false)}
+          />
+        </Suspense>
+      )}
       {handoffState && (
         <Suspense fallback={null}>
         <HandoffModal

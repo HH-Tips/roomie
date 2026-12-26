@@ -10,6 +10,7 @@ use crate::drawer::{AppState, DrawerSettings};
 use crate::error::AppResult;
 use crate::mascot::{MascotDefinition, MascotsOverview, MASCOTS_UPDATED_EVENT};
 use crate::platform::{current_autostart, parse_hotkey_spec, GlobalHotkeyBackend, PlatformOverlay};
+use crate::storage::{PinnedFavorite, PromptSnippet};
 
 #[tauri::command]
 pub fn settings_get(state: State<'_, Arc<AppState>>) -> AppResult<DrawerSettings> {
@@ -285,4 +286,46 @@ pub fn custom_adapters_delete(
     let updated = state.delete_custom_adapter(&id)?;
     acp.set_custom_adapters(updated.clone());
     Ok(updated)
+}
+
+#[tauri::command]
+pub fn favorites_list(state: State<'_, Arc<AppState>>) -> AppResult<Vec<PinnedFavorite>> {
+    state.list_pinned_favorites()
+}
+
+#[tauri::command]
+pub fn favorites_save(
+    state: State<'_, Arc<AppState>>,
+    favorite: PinnedFavorite,
+) -> AppResult<Vec<PinnedFavorite>> {
+    state.upsert_pinned_favorite(favorite)
+}
+
+#[tauri::command]
+pub fn favorites_delete(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> AppResult<Vec<PinnedFavorite>> {
+    state.delete_pinned_favorite(&id)
+}
+
+#[tauri::command]
+pub fn snippets_list(state: State<'_, Arc<AppState>>) -> AppResult<Vec<PromptSnippet>> {
+    state.list_prompt_snippets()
+}
+
+#[tauri::command]
+pub fn snippets_save(
+    state: State<'_, Arc<AppState>>,
+    snippet: PromptSnippet,
+) -> AppResult<Vec<PromptSnippet>> {
+    state.upsert_prompt_snippet(snippet)
+}
+
+#[tauri::command]
+pub fn snippets_delete(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> AppResult<Vec<PromptSnippet>> {
+    state.delete_prompt_snippet(&id)
 }

@@ -619,6 +619,29 @@ impl AcpSubprocessClient {
         Ok(result)
     }
 
+    /// Dirama una sessione ACP v1 esistente tramite `session/fork`.
+    pub fn fork_session_with_mcp(
+        &self,
+        session_id: &str,
+        cwd: &str,
+        mcp_servers: &[Value],
+    ) -> AppResult<Value> {
+        let result = self.send_request(
+            "session/fork",
+            json!({
+                "sessionId": session_id,
+                "cwd": cwd,
+                "mcpServers": mcp_servers
+            }),
+        )?;
+        let sid = result
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or(session_id);
+        self.record_session_cwd(sid, cwd);
+        Ok(result)
+    }
+
     /// Riaggancia una sessione ACP v1 esistente tramite `session/load`,
     /// sopprimendo i chunk di replay storico perché la UI conserva già la cronologia.
     pub fn load_session_with_mcp(

@@ -29,20 +29,60 @@ export function nowTime(language: Language = DEFAULT_LANGUAGE): string {
   });
 }
 
+export type HistoryTimeGroup =
+  | "pinned"
+  | "today"
+  | "yesterday"
+  | "last7Days"
+  | "older";
+
+function extractTimestampFromSessionId(id: string): number | undefined {
+  const match = id.match(/^session-(\d{10,})-/);
+  if (!match) return undefined;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+export function classifyHistoryGroup(
+  item: HistoryItem,
+  nowMs: number = Date.now(),
+): HistoryTimeGroup {
+  if (item.pinned) return "pinned";
+  const ts =
+    item.updatedAt ?? item.createdAt ?? extractTimestampFromSessionId(item.id);
+  if (!ts) {
+    return item.group === "Ieri" ? "yesterday" : "today";
+  }
+  const now = new Date(nowMs);
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const oneDayMs = 24 * 60 * 60 * 1000;
+  if (ts >= startOfToday) return "today";
+  if (ts >= startOfToday - oneDayMs) return "yesterday";
+  if (ts >= startOfToday - 7 * oneDayMs) return "last7Days";
+  return "older";
+}
+
 export function createEmptySession(
   harnessId: string,
   cwd: string,
   language: Language = DEFAULT_LANGUAGE,
 ): HistoryItem {
   const { app } = getTranslations(language);
+  const now = Date.now();
   return {
-    id: `session-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    id: `session-${now}-${Math.random().toString(36).slice(2, 6)}`,
     group: "Oggi",
     title: app.newSessionTitle,
     meta: formatMessage(app.newSessionMeta, { harness: harnessId }),
     harnessId,
     modelId: "",
     cwd,
+    createdAt: now,
+    updatedAt: now,
     configOptions: [],
     availableCommands: [],
     messages: [],

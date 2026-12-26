@@ -291,6 +291,13 @@ impl AcpManager {
             .ok_or_else(|| AppError::NotFound(format!("sessione non trovata: {session_id}")))
     }
 
+    pub fn chat_id_for_session(&self, session_id: &str) -> Option<String> {
+        self.session_to_chat
+            .lock()
+            .ok()
+            .and_then(|map| map.get(session_id).cloned())
+    }
+
     pub fn close_session(&self, session_id: &str) -> AppResult<()> {
         let harness_id = {
             let mut sessions = self
@@ -773,6 +780,116 @@ impl AcpManager {
 
         Ok(CreateSessionResponse {
             session_id: effective_session_id,
+            harness_id: harness_id.to_string(),
+            cwd: cwd_str,
+            config_options,
+            available_commands,
+            capabilities,
+            bootstrap_check,
+        })
+    }
+
+    /// Dirama una sessione ACP esistente rispettando la capability `session.fork`.
+    pub fn fork_session(
+        &self,
+        harness_id: &str,
+        session_id: &str,
+        ctx: &AdapterContext,
+        cwd: &Path,
+        injected_provider_ids: &[String],
+        chat_id: Option<&str>,
+    ) -> AppResult<CreateSessionResponse> {
+        let valid_cwd = validate_absolute_cwd(cwd)?;
+        let client = self.ensure_client(harness_id, ctx, &valid_cwd)?;
+        let cwd_str = valid_cwd.to_string_lossy().into_owned();
+        let capabilities = client
+            .capabilities
+            .lock()
+            .map(|c| c.clone())
+            .unwrap_or_default();
+        if !capabilities.session.fork {
+            return Err(AppError::Acp(format!(
+                "l'harness '{harness_id}' non annuncia session/fork"
+            )));
+        }
+        let mcp_servers =
+            self.active_mcp_servers(chat_id.unwrap_or(""), capabilities.supports_mcp_http);
+        let forked = client.fork_session_with_mcp(session_id, &cwd_str, &mcp_servers)?;
+
+        let new_session_id = forked
+            .get("sessionId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| {
+                AppError::Acp(format!(
+                    "risposta session/fork priva di sessionId per '{harness_id}'"
+                ))
+            })?;
+
+        let (config_options, uses_legacy_models, uses_legacy_modes) =
+            normalize_config_options(&forked);
+        let available_commands = normalize_available_commands(&forked);
+
+        let now = now_epoch_secs();
+        let info = SessionInfo {
+            session_id: new_session_id.clone(),
+            harness_id: harness_id.to_string(),
+            title: "Sessione diramata".into(),
+            cwd: cwd_str.clone(),
+            created_at: now,
+            updated_at: now,
+            is_running: false,
+            disconnected: false,
+            unread: false,
+            config_options: config_options.clone(),
+            available_commands: available_commands.clone(),
+        };
+
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.insert(new_session_id.clone(), info);
+        }
+        if let Ok(mut meta) = self.session_meta.lock() {
+            meta.insert(
+                new_session_id.clone(),
+                SessionProtocolMeta {
+                    uses_legacy_models,
+                    uses_legacy_modes,
+                    formatting_hint_sent: true,
+                },
+            );
+        }
+        if let Some(cid) = chat_id.filter(|s| !s.trim().is_empty()) {
+            if let Ok(mut map) = self.session_to_chat.lock() {
+                map.insert(new_session_id.clone(), cid.to_string());
+            }
+        }
+
+        if !config_options.is_empty() {
+            let (sink, _) = self.current_hooks();
+            (sink)(AcpStreamEvent::ConfigOptionsUpdated {
+                session_id: new_session_id.clone(),
+                options: config_options.clone(),
+            });
+        }
+        if !available_commands.is_empty() {
+            let (sink, _) = self.current_hooks();
+            (sink)(AcpStreamEvent::AvailableCommandsUpdated {
+                session_id: new_session_id.clone(),
+                commands: available_commands.clone(),
+            });
+        }
+
+        let bootstrap_check = if harness_id == "opencode" && !injected_provider_ids.is_empty() {
+            Some(verify_opencode_bootstrap_ids(
+                injected_provider_ids,
+                &config_options,
+            ))
+        } else {
+            None
+        };
+
+        Ok(CreateSessionResponse {
+            session_id: new_session_id,
             harness_id: harness_id.to_string(),
             cwd: cwd_str,
             config_options,

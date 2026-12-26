@@ -2,7 +2,7 @@
 
 use crate::drawer::Language;
 use crate::error::AppResult;
-use crate::platform::NotificationBackend;
+use crate::platform::{NotificationBackend, NotificationClickCallback};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationEventKind {
@@ -23,6 +23,33 @@ pub fn maybe_notify(
     body: &str,
     session_id: Option<&str>,
 ) -> AppResult<bool> {
+    maybe_notify_with_action(
+        backend,
+        enabled,
+        drawer_is_open,
+        drawer_is_focused,
+        language,
+        kind,
+        title,
+        body,
+        session_id,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn maybe_notify_with_action(
+    backend: &dyn NotificationBackend,
+    enabled: bool,
+    drawer_is_open: bool,
+    drawer_is_focused: bool,
+    language: Language,
+    kind: NotificationEventKind,
+    title: &str,
+    body: &str,
+    session_id: Option<&str>,
+    on_click: Option<NotificationClickCallback>,
+) -> AppResult<bool> {
     if !enabled || (drawer_is_open && drawer_is_focused) {
         return Ok(false);
     }
@@ -36,6 +63,93 @@ pub fn maybe_notify(
         (Language::It, NotificationEventKind::PermissionRequested) => "Richiesta conferma",
     };
 
-    backend.notify(&format!("roomie · {prefix}: {title}"), body, session_id)?;
+    backend.notify_with_action(
+        &format!("roomie · {prefix}: {title}"),
+        body,
+        session_id,
+        on_click,
+    )?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct RecordingBackend {
+        calls: Mutex<Vec<(String, Option<String>)>>,
+    }
+
+    impl NotificationBackend for RecordingBackend {
+        fn notify(&self, title: &str, _body: &str, session_id: Option<&str>) -> AppResult<()> {
+            self.calls
+                .lock()
+                .expect("lock")
+                .push((title.to_string(), session_id.map(str::to_string)));
+            Ok(())
+        }
+
+        fn notify_with_action(
+            &self,
+            title: &str,
+            _body: &str,
+            session_id: Option<&str>,
+            on_click: Option<NotificationClickCallback>,
+        ) -> AppResult<()> {
+            self.calls
+                .lock()
+                .expect("lock")
+                .push((title.to_string(), session_id.map(str::to_string)));
+            if let (Some(sid), Some(cb)) = (session_id, on_click) {
+                (cb)(sid.to_string());
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn suppresses_when_open_and_focused_and_forwards_click_otherwise() {
+        let backend = RecordingBackend::default();
+        let clicked = Arc::new(Mutex::new(None::<String>));
+        let clicked_cb = Arc::clone(&clicked);
+
+        let sent_suppressed = maybe_notify_with_action(
+            &backend,
+            true,
+            true,
+            true,
+            Language::En,
+            NotificationEventKind::TaskCompleted,
+            "Done",
+            "Body",
+            Some("chat-1"),
+            Some(Arc::new(move |id| {
+                *clicked_cb.lock().expect("lock") = Some(id);
+            })),
+        )
+        .expect("ok");
+        assert!(!sent_suppressed);
+        assert!(clicked.lock().expect("lock").is_none());
+
+        let clicked_cb2 = Arc::clone(&clicked);
+        let sent = maybe_notify_with_action(
+            &backend,
+            true,
+            false,
+            false,
+            Language::En,
+            NotificationEventKind::PermissionRequested,
+            "Approve",
+            "Body",
+            Some("chat-42"),
+            Some(Arc::new(move |id| {
+                *clicked_cb2.lock().expect("lock") = Some(id);
+            })),
+        )
+        .expect("ok");
+        assert!(sent);
+        assert_eq!(clicked.lock().expect("lock").as_deref(), Some("chat-42"));
+    }
 }

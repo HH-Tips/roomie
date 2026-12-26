@@ -370,6 +370,32 @@ fn reject_permission_sends_cancelled_when_no_reject_option_is_offered() {
 }
 
 #[test]
+fn fork_session_returns_new_session_id_and_tracks_cwd() {
+    let mock_bin = env!("CARGO_BIN_EXE_mock_acp_server");
+    let temp_cwd = std::env::temp_dir();
+    let temp_cwd_str = temp_cwd.to_string_lossy();
+    let spec = SpawnSpec {
+        command: mock_bin.to_string(),
+        args: vec![],
+        env: BTreeMap::new(),
+        cwd: None,
+    };
+    let client = AcpSubprocessClient::with_hooks(
+        "mock-fork",
+        Arc::new(|_| {}),
+        Arc::new(|| PermissionProfile::Ask),
+    );
+    client.spawn_and_initialize(&spec).expect("init ok");
+    let created = client.new_session(&temp_cwd_str).expect("session ok");
+    let sid = created["sessionId"].as_str().unwrap().to_string();
+    let forked = client
+        .fork_session_with_mcp(&sid, &temp_cwd_str, &[])
+        .expect("fork ok");
+    assert_eq!(forked["sessionId"].as_str(), Some("mock-session-fork-1"));
+    client.shutdown();
+}
+
+#[test]
 fn opencode_resume_command_escapes_shell_metacharacters() {
     let ctx = AdapterContext {
         opencode_db_path: "/tmp/my \"db\"/$HOME/`id`.db".into(),

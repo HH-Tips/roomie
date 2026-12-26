@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_PERSISTED_PREVIEW_CHARS } from "@/lib/attachments";
 import {
   buildConversationContextHint,
+  classifyHistoryGroup,
   sanitizeHistoryForPersistence,
   sortHarnessesByOrder,
   summarizeTitle,
@@ -121,5 +122,25 @@ describe("history helpers", () => {
     expect(hint).toContain("User: Ping");
     expect(hint).toContain("Assistant: Pong");
     expect(hint).not.toContain("wip");
+  });
+
+  it("classifies history items into pinned and time buckets", () => {
+    const now = new Date(2026, 11, 26, 12, 0, 0).getTime();
+    const day = 24 * 60 * 60 * 1000;
+    const base: HistoryItem = {
+      id: "s-1",
+      group: "Oggi",
+      title: "Chat",
+      meta: "",
+      harnessId: "opencode",
+      modelId: "",
+      cwd: "/tmp",
+      messages: [],
+    };
+    expect(classifyHistoryGroup({ ...base, pinned: true, updatedAt: now - 30 * day }, now)).toBe("pinned");
+    expect(classifyHistoryGroup({ ...base, updatedAt: now - 60_000 }, now)).toBe("today");
+    expect(classifyHistoryGroup({ ...base, updatedAt: now - day }, now)).toBe("yesterday");
+    expect(classifyHistoryGroup({ ...base, updatedAt: now - 4 * day }, now)).toBe("last7Days");
+    expect(classifyHistoryGroup({ ...base, updatedAt: now - 14 * day }, now)).toBe("older");
   });
 });
