@@ -11,6 +11,9 @@ import type { BitMascotEmotion } from "@/lib/mascotEmotion";
 const RoomieMascot3D = lazy(() =>
   import("./RoomieMascot3D").then((m) => ({ default: m.RoomieMascot3D })),
 );
+const MascotPreviewModal = lazy(() =>
+  import("./MascotPreviewModal").then((m) => ({ default: m.MascotPreviewModal })),
+);
 
 export type { BitMascotEmotion };
 
@@ -144,14 +147,12 @@ export function BitMascot({
   const { t } = useI18n();
   const [gaze, setGaze] = useState({ x: 0, y: 0 });
   const [isBlinking, setIsBlinking] = useState(false);
-  const [reaction, setReaction] = useState<BitMascotReaction>("none");
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const targetGazeRef = useRef({ x: 0, y: 0 });
   const currentGazeRef = useRef({ x: 0, y: 0 });
-  const clickTimestampsRef = useRef<number[]>([]);
-  const reactionTimerRef = useRef<number | null>(null);
 
   // Eye-tracking on-demand solo quando interactive è attivo e la pagina è visibile.
   useEffect(() => {
@@ -262,47 +263,18 @@ export function BitMascot({
     };
   }, [interactive]);
 
-  useEffect(() => {
-    return () => {
-      if (reactionTimerRef.current !== null) {
-        window.clearTimeout(reactionTimerRef.current);
-      }
-    };
-  }, []);
-
   const handleInteract = useCallback(() => {
     if (!interactive) return;
-    const now = Date.now();
-    clickTimestampsRef.current = [
-      ...clickTimestampsRef.current.filter((t) => now - t < 1100),
-      now,
-    ];
-    if (reactionTimerRef.current !== null) {
-      window.clearTimeout(reactionTimerRef.current);
-    }
-
-    if (clickTimestampsRef.current.length >= 4) {
-      setReaction("poke");
-      clickTimestampsRef.current = [];
-      reactionTimerRef.current = window.setTimeout(() => {
-        setReaction("none");
-      }, 1500);
-    } else {
-      setReaction("happy");
-      reactionTimerRef.current = window.setTimeout(() => {
-        setReaction("none");
-      }, 1500);
-    }
+    setPreviewOpen(true);
   }, [interactive]);
 
   const harness = getBitHarnessAccent(harnessId);
   const effectiveEmotion =
     state !== "listening" && state !== "permission" ? emotion : null;
   const isHappy =
-    reaction === "happy" ||
     effectiveEmotion === "happy" ||
     (effectiveEmotion === null && state === "done");
-  const isPoke = reaction === "poke" || effectiveEmotion === "surprised";
+  const isPoke = effectiveEmotion === "surprised";
   const isSad = effectiveEmotion === "sad";
   const isCry = effectiveEmotion === "cry";
   const isConfused = effectiveEmotion === "confused";
@@ -376,6 +348,21 @@ export function BitMascot({
     </div>
   );
 
+  const previewModal =
+    interactive && previewOpen ? (
+      <Suspense fallback={null}>
+        <MascotPreviewModal
+          name={labelName}
+          state={state}
+          harnessId={harnessId}
+          mascot={mascot}
+          emotion={emotion}
+          initialFraming={framing === "portrait" ? "full" : framing}
+          onClose={() => setPreviewOpen(false)}
+        />
+      </Suspense>
+    ) : null;
+
   // Default Roomie mascot: crisp icon in compact mode, interactive 3D WebGL otherwise.
   if (!isCustomMascot) {
     if (compact) {
@@ -398,7 +385,6 @@ export function BitMascot({
           state={state}
           harnessId={harnessId}
           emotion={emotion}
-          reaction={reaction}
           framing={framing}
           interactive={interactive}
           animatePreview={animatePreview}
@@ -423,20 +409,20 @@ export function BitMascot({
     }
 
     return (
-      <div ref={containerRef} className="bit-mascot-stage">
-        <button
-          type="button"
-          className="bit-mascot-btn"
-          onClick={handleInteract}
-          title={formatMessage(t.mascot.interactTitle, { name: labelName })}
-          aria-label={formatMessage(t.mascot.interactAriaLabel, {
-            name: labelName,
-            status: statusLabel,
-          })}
-        >
-          {mascot3d}
-        </button>
-      </div>
+      <>
+        <div ref={containerRef} className="bit-mascot-stage">
+          <button
+            type="button"
+            className="bit-mascot-btn"
+            onClick={handleInteract}
+            title={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
+            aria-label={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
+          >
+            {mascot3d}
+          </button>
+        </div>
+        {previewModal}
+      </>
     );
   }
 
@@ -706,20 +692,20 @@ export function BitMascot({
   }
 
   return (
-    <div ref={containerRef} className="bit-mascot-stage">
-      <button
-        type="button"
-        className="bit-mascot-btn"
-        onClick={handleInteract}
-        title={formatMessage(t.mascot.interactTitle, { name: labelName })}
-        aria-label={formatMessage(t.mascot.interactAriaLabel, {
-          name: labelName,
-          status: statusLabel,
-        })}
-      >
-        {svg}
-      </button>
-    </div>
+    <>
+      <div ref={containerRef} className="bit-mascot-stage">
+        <button
+          type="button"
+          className="bit-mascot-btn"
+          onClick={handleInteract}
+          title={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
+          aria-label={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
+        >
+          {svg}
+        </button>
+      </div>
+      {previewModal}
+    </>
   );
 }
 

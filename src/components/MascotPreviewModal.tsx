@@ -1,0 +1,233 @@
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { RotateCcw, X } from "lucide-react";
+import {
+  BitMascot,
+  type BitMascotEmotion,
+  type BitMascotReaction,
+  type BitMascotState,
+} from "@/components/BitMascot";
+import { RoomieMascot3D } from "@/components/RoomieMascot3D";
+import { useModalFocusTrap } from "@/hooks/useModalFocusTrap";
+import { useI18n } from "@/lib/i18n";
+import type { MascotDefinition } from "@/types";
+
+type PreviewOverride =
+  | "live"
+  | "happy"
+  | "thinking"
+  | "permission"
+  | "full_auto"
+  | "love";
+
+interface MascotPreviewModalProps {
+  name: string;
+  state: BitMascotState;
+  harnessId: string;
+  mascot?: MascotDefinition | null;
+  emotion?: BitMascotEmotion | null;
+  initialFraming?: "portrait" | "full";
+  onClose: () => void;
+}
+
+export function MascotPreviewModal({
+  name,
+  state,
+  harnessId,
+  mascot = null,
+  emotion = null,
+  initialFraming = "full",
+  onClose,
+}: MascotPreviewModalProps) {
+  const { t } = useI18n();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const clickTimestampsRef = useRef<number[]>([]);
+  const reactionTimerRef = useRef<number | null>(null);
+
+  const [framing, setFraming] = useState<"portrait" | "full">(initialFraming);
+  const [previewOverride, setPreviewOverride] = useState<PreviewOverride>("live");
+  const [reaction, setReaction] = useState<BitMascotReaction>("none");
+  const [resetOrbitTick, setResetOrbitTick] = useState(0);
+
+  const isCustomMascot = Boolean(mascot && mascot.id !== "default");
+
+  useModalFocusTrap(dialogRef, { onEscape: onClose });
+
+  useEffect(() => {
+    return () => {
+      if (reactionTimerRef.current !== null) {
+        window.clearTimeout(reactionTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleInteract = useCallback(() => {
+    const now = Date.now();
+    clickTimestampsRef.current = [
+      ...clickTimestampsRef.current.filter((ts) => now - ts < 1100),
+      now,
+    ];
+    if (reactionTimerRef.current !== null) {
+      window.clearTimeout(reactionTimerRef.current);
+    }
+    if (clickTimestampsRef.current.length >= 4) {
+      setReaction("poke");
+      clickTimestampsRef.current = [];
+    } else {
+      setReaction("happy");
+    }
+    reactionTimerRef.current = window.setTimeout(() => {
+      setReaction("none");
+    }, 1500);
+  }, []);
+
+  const effectiveState: BitMascotState =
+    previewOverride === "thinking" ||
+    previewOverride === "permission" ||
+    previewOverride === "full_auto"
+      ? previewOverride
+      : previewOverride === "live"
+        ? state
+        : "idle";
+
+  const effectiveEmotion: BitMascotEmotion | null =
+    previewOverride === "happy" || previewOverride === "love"
+      ? previewOverride
+      : previewOverride === "live"
+        ? emotion
+        : null;
+
+  const fallback = (
+    <div className="roomie-3d-stage" aria-hidden="true">
+      <img
+        src="/roomie-icon.png"
+        alt=""
+        className="roomie-mascot-fallback"
+        draggable={false}
+      />
+    </div>
+  );
+
+  return createPortal(
+    <div
+      className="modal-backdrop mascot-preview-backdrop"
+      data-roomie-modal-open="true"
+      role="presentation"
+      onClick={onClose}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="modal-card mascot-preview-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mascot-preview-title"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="mascot-preview-header">
+          <h2 id="mascot-preview-title" className="mascot-preview-title">
+            {name}
+          </h2>
+          <div className="mascot-preview-header-actions">
+            {!isCustomMascot && (
+              <>
+                <div className="mascot-preview-framing" role="group">
+                  <button
+                    type="button"
+                    className={`mascot-preview-pill${framing === "full" ? " is-active" : ""}`}
+                    onClick={() => setFraming("full")}
+                  >
+                    {t.mascot.previewFramingFull}
+                  </button>
+                  <button
+                    type="button"
+                    className={`mascot-preview-pill${framing === "portrait" ? " is-active" : ""}`}
+                    onClick={() => setFraming("portrait")}
+                  >
+                    {t.mascot.previewFramingPortrait}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="modal-close-btn"
+                  aria-label={t.mascot.resetViewTitle}
+                  title={t.mascot.resetViewTitle}
+                  onClick={() => setResetOrbitTick((n) => n + 1)}
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="modal-close-btn"
+              aria-label={t.mascot.closePreviewAriaLabel}
+              onClick={onClose}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        <div className="mascot-preview-stage">
+          {isCustomMascot ? (
+            <div className="mascot-preview-custom-wrap">
+              <BitMascot
+                state={effectiveState}
+                harnessId={harnessId}
+                mascot={mascot}
+                emotion={effectiveEmotion}
+                interactive={false}
+              />
+            </div>
+          ) : (
+            <Suspense fallback={fallback}>
+              <RoomieMascot3D
+                state={effectiveState}
+                harnessId={harnessId}
+                emotion={effectiveEmotion}
+                reaction={reaction}
+                framing={framing}
+                interactive
+                animatePreview
+                orbitable
+                resetOrbitTick={resetOrbitTick}
+                onInteract={handleInteract}
+              />
+            </Suspense>
+          )}
+        </div>
+
+        <footer className="mascot-preview-footer">
+          <div className="mascot-preview-pills">
+            {(
+              [
+                "live",
+                "happy",
+                "thinking",
+                "permission",
+                "full_auto",
+                "love",
+              ] as const
+            ).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                className={`mascot-preview-pill${previewOverride === mode ? " is-active" : ""}`}
+                onClick={() => setPreviewOverride(mode)}
+              >
+                {mode === "live"
+                  ? t.mascot.previewLive
+                  : t.settings.mascot.previewStates[mode]}
+              </button>
+            ))}
+          </div>
+          {!isCustomMascot && (
+            <span className="mascot-preview-hint">{t.mascot.previewHint}</span>
+          )}
+        </footer>
+      </div>
+    </div>,
+    document.body,
+  );
+}

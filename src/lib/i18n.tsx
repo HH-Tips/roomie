@@ -202,6 +202,13 @@ export interface Translations {
     ariaLabel: string;
     interactAriaLabel: string;
     interactTitle: string;
+    enlargeTitle: string;
+    closePreviewAriaLabel: string;
+    previewHint: string;
+    previewFramingFull: string;
+    previewFramingPortrait: string;
+    previewLive: string;
+    resetViewTitle: string;
     status: Record<BitMascotState, string>;
     emotion: Record<BitMascotEmotion, string>;
   };
@@ -877,6 +884,13 @@ const en: Translations = {
     ariaLabel: "Mascot {name} ({status})",
     interactAriaLabel: "Click to greet {name} ({status})",
     interactTitle: "Interact with {name}",
+    enlargeTitle: "Open enlarged preview of {name}",
+    closePreviewAriaLabel: "Close mascot preview",
+    previewHint: "Drag to rotate 360° · Scroll to zoom · Double-click to reset",
+    previewFramingFull: "Full body",
+    previewFramingPortrait: "Portrait",
+    previewLive: "Live",
+    resetViewTitle: "Reset camera view",
     status: {
       idle: "Ready",
       listening: "Listening",
@@ -1585,6 +1599,13 @@ const it: Translations = {
     ariaLabel: "Mascotte {name} ({status})",
     interactAriaLabel: "Clicca per salutare {name} ({status})",
     interactTitle: "Interagisci con {name}",
+    enlargeTitle: "Apri anteprima ingrandita di {name}",
+    closePreviewAriaLabel: "Chiudi anteprima mascotte",
+    previewHint: "Trascina per ruotare 360° · Rotellina per zoom · Doppio clic per reset",
+    previewFramingFull: "Figura intera",
+    previewFramingPortrait: "Ritratto",
+    previewLive: "Live",
+    resetViewTitle: "Ripristina vista camera",
     status: {
       idle: "Pronto",
       listening: "In ascolto",

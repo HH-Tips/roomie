@@ -584,6 +584,12 @@ export interface RoomieMascot3DProps {
   framing?: "portrait" | "full";
   interactive?: boolean;
   animatePreview?: boolean;
+  /** Abilita rotazione 360° con drag, zoom con rotellina e doppio clic per reset. */
+  orbitable?: boolean;
+  /** Incrementato per riportare dolcemente la camera alla vista frontale predefinita. */
+  resetOrbitTick?: number;
+  /** Invocato su click pulito (senza trascinamento) quando `orbitable` è attivo. */
+  onInteract?: () => void;
   className?: string;
 }
 
@@ -595,12 +601,16 @@ export function RoomieMascot3D({
   framing = "portrait",
   interactive = false,
   animatePreview = false,
+  orbitable = false,
+  resetOrbitTick = 0,
+  onInteract,
   className = "",
 }: RoomieMascot3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [ready, setReady] = useState(false);
   const [fallback, setFallback] = useState(false);
+  const [dragging, setDragging] = useState(false);
 
   const propsRef = useRef({
     state,
@@ -610,6 +620,8 @@ export function RoomieMascot3D({
     framing,
     interactive,
     animatePreview,
+    orbitable,
+    onInteract,
   });
   propsRef.current = {
     state,
@@ -619,13 +631,48 @@ export function RoomieMascot3D({
     framing,
     interactive,
     animatePreview,
+    orbitable,
+    onInteract,
   };
+
+  const orbitRef = useRef({
+    yaw: 0,
+    pitch: 0,
+    zoom: 1,
+    targetYaw: 0,
+    targetPitch: 0,
+    targetZoom: 1,
+    dragging: false,
+    moved: false,
+    lastX: 0,
+    lastY: 0,
+    startX: 0,
+    startY: 0,
+  });
 
   const triggerRenderRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    if (resetOrbitTick > 0) {
+      orbitRef.current.targetYaw = 0;
+      orbitRef.current.targetPitch = 0;
+      orbitRef.current.targetZoom = 1;
+      triggerRenderRef.current?.();
+    }
+  }, [resetOrbitTick]);
+
+  useEffect(() => {
     triggerRenderRef.current?.();
-  }, [state, harnessId, emotion, reaction, framing, interactive, animatePreview]);
+  }, [
+    state,
+    harnessId,
+    emotion,
+    reaction,
+    framing,
+    interactive,
+    animatePreview,
+    orbitable,
+  ]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -749,6 +796,29 @@ export function RoomieMascot3D({
     };
     applyFraming(propsRef.current.framing);
 
+    const orbitTarget = new THREE.Vector3();
+    const updateOrbitCamera = (mode: "portrait" | "full", dt: number) => {
+      const orbit = orbitRef.current;
+      const ease = reducedMotionQuery?.matches ? 1 : Math.min(1, dt * 10);
+      orbit.yaw += (orbit.targetYaw - orbit.yaw) * ease;
+      orbit.pitch += (orbit.targetPitch - orbit.pitch) * ease;
+      orbit.zoom += (orbit.targetZoom - orbit.zoom) * ease;
+
+      const baseDist = mode === "full" ? 4.1 : 3.65;
+      const baseTargetY = mode === "full" ? 0.9 : 1.24;
+      const basePitch = mode === "full" ? 0.01 : 0.038;
+      const dist = baseDist * orbit.zoom;
+      const pitch = basePitch + orbit.pitch;
+
+      orbitTarget.set(0, baseTargetY, 0);
+      camera.position.set(
+        Math.sin(orbit.yaw) * Math.cos(pitch) * dist,
+        baseTargetY + Math.sin(pitch) * dist,
+        Math.cos(orbit.yaw) * Math.cos(pitch) * dist,
+      );
+      camera.lookAt(orbitTarget);
+    };
+
     const syncSize = () => {
       const w = Math.max(2, container.clientWidth);
       const h = Math.max(2, container.clientHeight);
@@ -772,12 +842,101 @@ export function RoomieMascot3D({
     };
 
     const handleMouseMove = (e: MouseEvent) => {
-      if (!propsRef.current.interactive || document.hidden) return;
+      if (
+        !propsRef.current.interactive ||
+        orbitRef.current.dragging ||
+        document.hidden
+      ) {
+        return;
+      }
       pointerRef.clientX = e.clientX;
       pointerRef.clientY = e.clientY;
       pointerRef.pending = true;
     };
     window.addEventListener("mousemove", handleMouseMove, { passive: true });
+
+    // Orbit drag, wheel zoom & double-click reset when `orbitable` is active.
+    const handlePointerDown = (e: PointerEvent) => {
+      if (!propsRef.current.orbitable || e.button !== 0) return;
+      const orbit = orbitRef.current;
+      orbit.dragging = true;
+      orbit.moved = false;
+      orbit.lastX = e.clientX;
+      orbit.lastY = e.clientY;
+      orbit.startX = e.clientX;
+      orbit.startY = e.clientY;
+      setDragging(true);
+      try {
+        container.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if unsupported
+      }
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const orbit = orbitRef.current;
+      if (!propsRef.current.orbitable || !orbit.dragging) return;
+      const dx = e.clientX - orbit.lastX;
+      const dy = e.clientY - orbit.lastY;
+      orbit.lastX = e.clientX;
+      orbit.lastY = e.clientY;
+      if (
+        !orbit.moved &&
+        Math.hypot(e.clientX - orbit.startX, e.clientY - orbit.startY) > 5
+      ) {
+        orbit.moved = true;
+      }
+      orbit.targetYaw -= dx * 0.011;
+      orbit.targetPitch = Math.max(
+        -0.45,
+        Math.min(0.85, orbit.targetPitch + dy * 0.009),
+      );
+      triggerRenderRef.current?.();
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      const orbit = orbitRef.current;
+      if (!orbit.dragging) return;
+      const wasClick = !orbit.moved;
+      orbit.dragging = false;
+      setDragging(false);
+      try {
+        if (container.hasPointerCapture(e.pointerId)) {
+          container.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore if unsupported
+      }
+      if (wasClick && propsRef.current.orbitable) {
+        propsRef.current.onInteract?.();
+      }
+    };
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!propsRef.current.orbitable) return;
+      e.preventDefault();
+      const orbit = orbitRef.current;
+      orbit.targetZoom = Math.max(
+        0.75,
+        Math.min(1.45, orbit.targetZoom + e.deltaY * 0.0012),
+      );
+      triggerRenderRef.current?.();
+    };
+
+    const handleDoubleClick = () => {
+      if (!propsRef.current.orbitable) return;
+      orbitRef.current.targetYaw = 0;
+      orbitRef.current.targetPitch = 0;
+      orbitRef.current.targetZoom = 1;
+      triggerRenderRef.current?.();
+    };
+
+    container.addEventListener("pointerdown", handlePointerDown);
+    container.addEventListener("pointermove", handlePointerMove);
+    container.addEventListener("pointerup", handlePointerUp);
+    container.addEventListener("pointercancel", handlePointerUp);
+    container.addEventListener("wheel", handleWheel, { passive: false });
+    container.addEventListener("dblclick", handleDoubleClick);
 
     // Rig references populated after GLB loads.
     let modelRoot: THREE.Object3D | null = null;
@@ -946,12 +1105,16 @@ export function RoomieMascot3D({
         applyFraming(p.framing);
       }
 
+      if (p.orbitable) {
+        updateOrbitCamera(p.framing, dt);
+      }
+
       if (shouldAnimate) {
         elapsed += dt;
       }
 
       // Pointer tracking inside RAF only.
-      if (pointerRef.pending && p.interactive) {
+      if (pointerRef.pending && p.interactive && !orbitRef.current.dragging) {
         pointerRef.pending = false;
         const rect = container.getBoundingClientRect();
         const cx = rect.left + rect.width / 2;
@@ -1485,6 +1648,12 @@ export function RoomieMascot3D({
       triggerRenderRef.current = null;
       stopLoop();
       window.removeEventListener("mousemove", handleMouseMove);
+      container.removeEventListener("pointerdown", handlePointerDown);
+      container.removeEventListener("pointermove", handlePointerMove);
+      container.removeEventListener("pointerup", handlePointerUp);
+      container.removeEventListener("pointercancel", handlePointerUp);
+      container.removeEventListener("wheel", handleWheel);
+      container.removeEventListener("dblclick", handleDoubleClick);
       document.removeEventListener("visibilitychange", handleVisibility);
       canvas.removeEventListener("webglcontextlost", handleContextLost);
       resizeObserver?.disconnect();
@@ -1502,7 +1671,7 @@ export function RoomieMascot3D({
   return (
     <div
       ref={containerRef}
-      className={`roomie-3d-stage${isFullAuto ? " is-full-auto" : ""}${ready && !fallback ? " is-ready" : ""} ${className}`.trim()}
+      className={`roomie-3d-stage${orbitable ? " is-orbitable" : ""}${dragging ? " is-dragging" : ""}${isFullAuto ? " is-full-auto" : ""}${ready && !fallback ? " is-ready" : ""} ${className}`.trim()}
       aria-hidden="true"
     >
       <img

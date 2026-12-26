@@ -128,11 +128,11 @@
 }
 
 .chat-empty-icon {
-  width: 116px;
-  height: 116px;
+  width: 132px;
+  height: 132px;
   border-radius: var(--radius-xl);
-  background: linear-gradient(180deg, #090c22 0%, #111538 54%, #1e1948 100%);
-  border: 1px solid var(--border-subtle);
+  background: transparent;
+  border: none;
   display: flex;
   align-items: center;
   justify-content: center;

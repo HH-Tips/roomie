@@ -434,7 +434,7 @@ body.preview-stage .drawer-shell:not(.is-window-mode) .drawer-chassis {
   padding: 0;
   border-radius: 6px;
   background: transparent;
-  border: 1px solid var(--border-subtle);
+  border: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -825,8 +825,8 @@ html.dark .perm-badge.full_auto {
   width: 60px;
   height: 60px;
   border-radius: var(--radius-md);
-  background: linear-gradient(180deg, #090c22 0%, #111538 54%, #1e1948 100%);
-  border: 1px solid var(--border-subtle);
+  background: transparent;
+  border: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1772,16 +1772,21 @@ html.dark .perm-badge.full_auto {
   width: 100%;
   height: 100%;
   border-radius: inherit;
+  border: none;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(180deg, #090c22 0%, #111538 54%, #1e1948 100%);
+  background: transparent;
 }
 
-.roomie-3d-stage.is-full-auto {
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--dot-coral) 82%, transparent),
-    0 0 10px color-mix(in srgb, var(--dot-coral) 28%, transparent);
+.roomie-3d-stage.is-orbitable {
+  cursor: grab;
+  touch-action: none;
+}
+
+.roomie-3d-stage.is-orbitable.is-dragging {
+  cursor: grabbing;
 }
 
 .roomie-mascot-fallback {
