@@ -41,7 +41,7 @@ Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, wher
   - **Native external harnesses:** keep their own agentic loop, authentication, tools, and selectors (`opencode`, `agy`, `codex`, `claude_code`, `custom`).
   - **Remote Providers (via OpenCode):** OpenAI-compatible and Anthropic-compatible (`/v1` without `/messages`), persisted in `config.toml` with no plaintext secrets. On save, `/models` is queried automatically, available models are imported with search/toggles in Settings, and `opencode acp` is re-synced immediately. Basic TCP probing for local servers is also included. *(Dedicated local inference engine management is maintained on the `test/local-inference-engines` branch.)*
 - **Built-in MCP & Agent Skills:** local loopback MCP bridges protected by an ephemeral token (`roomie-screen` for opt-in per-chat screen capture excluding `roomie`, and `roomie-skills` to list/read/create/update/delete `SKILL.md`), plus user-defined `stdio` and `http` MCP servers.
-- **Rich chat & handoff:** pixel-art mascot `Bit` reacting to agent states and emotions, streaming text/reasoning/tool calls/unified diffs, GFM Markdown and sanitized HTML (tables, task lists, GitHub callouts, safe inline colors, code blocks with copy button), interactive `session/request_permission` banner, quote-reply from the context menu, attachments (`+`, drag-and-drop, `Ctrl+V` images, automatic `cwd` references), `@path` autocomplete, dynamic slash commands (`/`), and clean handoff to terminal/IDE.
+- **Rich chat & handoff:** pixel-art mascot `Bit` reacting to agent states and emotions, streaming text/reasoning/tool calls/unified diffs (with copy and Open in IDE on first hunk), GFM Markdown and sanitized HTML (tables, task lists, GitHub callouts, safe inline colors, code blocks with copy button), interactive `session/request_permission` banner, quote-reply from the context menu, attachments (`+`, drag-and-drop, `Ctrl+V` images, manual screen region capture, automatic `cwd` references), pre-send secret guard (`[REDACTED]` / send anyway / cancel), prompt queue during active turns, `@path` autocomplete, dynamic slash commands (`/`) plus custom prompt snippets, favorite presets (`harness + model + reasoning`) and `Ctrl+Shift+P` Command Palette, `session/fork` and Markdown export, advanced sidebar history organization (Pin, Today/Yesterday/Last 7 days/Older, harness/`cwd` filters), recent/pinned `cwd` quick switcher with Git branch/dirty badge, live custom ACP adapter management, guided `terminal-auth` login & reversible OpenCode config fallback, OS notification deep-links, persistent permission rules UI, read-only agentic smoke test for remote providers, compact turn telemetry, and clean handoff to terminal/IDE.
 
 ### Feature screenshots
 
@@ -364,7 +364,7 @@ Assistente AI residente su desktop esposto come **drawer a scomparsa sul bordo s
   - **Harness esterni nativi:** mantengono il proprio loop agentico, autenticazione, tool e selettori (`opencode`, `agy`, `codex`, `claude_code`, `custom`).
   - **Provider Remoti (via OpenCode):** OpenAI-compatibili e Anthropic-compatibili (`/v1` senza `/messages`), persistiti in `config.toml` senza segreti in chiaro. Al salvataggio interrogano automaticamente `/models`, importano i modelli disponibili con filtri/toggle nelle Impostazioni e ri-sincronizzano subito `opencode acp`. È inoltre presente il probe TCP base per server locali. *(La gestione dedicata degli inference engine locali è mantenuta sul branch `test/local-inference-engines`.)*
 - **MCP e Agent Skills integrati:** bridge MCP locali protetti da token effimero (`roomie-screen` per cattura schermo opt-in per singola chat escludendo `roomie` e `roomie-skills` per leggere/creare/aggiornare/eliminare `SKILL.md`), più supporto a server MCP utente `stdio` e `http`.
-- **Chat avanzata e handoff:** mascotte pixel art `Bit` reattiva agli stati e alle emozioni dell'agente, streaming di testo/ragionamento/tool call/diff unificati, Markdown GFM e HTML sanitizzato (tabelle, task list, callout GitHub, colori inline sicuri, blocchi codice con copia), banner interattivo `session/request_permission`, risposta citata dal menu contestuale, allegati (`+`, drag-and-drop, `Ctrl+V` immagini, riferimenti automatici in `cwd`), autocomplete `@path`, comandi slash dinamici (`/`) e handoff pulito verso terminale/IDE.
+- **Chat avanzata e handoff:** mascotte pixel art `Bit` reattiva agli stati e alle emozioni dell'agente, streaming di testo/ragionamento/tool call/diff unificati (con copia e Apri nell'IDE sul primo hunk), Markdown GFM e HTML sanitizzato (tabelle, task list, callout GitHub, colori inline sicuri, blocchi codice con copia), banner interattivo `session/request_permission`, risposta citata dal menu contestuale, allegati (`+`, drag-and-drop, `Ctrl+V` immagini, cattura manuale area schermo, riferimenti automatici in `cwd`), guardiano anti-segreti pre-invio (`[REDACTED]` / invia comunque / annulla), coda prompt durante turno attivo, autocomplete `@path`, comandi slash dinamici (`/`) più snippet personalizzati, preset preferiti (`harness + modello + reasoning`) e Command Palette `Ctrl+Shift+P`, `session/fork` ed export Markdown, cronologia avanzata in sidebar (Pin, Oggi/Ieri/Ultimi 7 giorni/Più vecchie, filtri harness/`cwd`), selettore rapido `cwd` recenti/fissate con badge branch Git/dirty, gestione live adapter ACP custom, login guidato `terminal-auth` e fallback reversibile OpenCode, deep-link dalle notifiche OS, tab Impostazioni *Permessi* per regole persistenti, smoke test agentico read-only per provider remoti, telemetria compatta di turno e handoff pulito verso terminale/IDE.
 
 ### Screenshot delle funzionalità
 
@@ -557,20 +557,20 @@ roomie/
 │   └── screenshots/            # Screenshot italiani usati nella sezione italiana del README
 │       └── en/                 # Screenshot inglesi usati nella sezione inglese del README
 ├── src/                        # Frontend React + TypeScript + Vite
-│   ├── components/             # BitMascot, CollapsedHandle, ContextMenu, CustomSelect,
-│   │   │                       # HandoffModal, MascotDeleteModal, MascotEditModal,
+│   ├── components/             # BitMascot, CollapsedHandle, CommandPaletteModal, ContextMenu,
+│   │   │                       # CustomSelect, HandoffModal, MascotDeleteModal, MascotEditModal,
 │   │   │                       # McpDeleteModal, McpSaveModal, MessageAttachments,
 │   │   │                       # MessageItem, RichMessageContent, SettingsPanel,
 │   │   │                       # SkillDeleteModal, TooltipOverlay, UnsavedSettingsModal,
 │   │   │                       # WorkspaceSidebar
 │   │   └── settings/           # GeneralSettings, HarnessesSettings, ProvidersSettings,
-│   │                           # McpSettings, SkillsSettings, MascotSettings,
-│   │                           # SettingsPrimitives
+│   │                           # McpSettings, SkillsSettings, SnippetsSettings,
+│   │                           # PermissionsSettings, MascotSettings, SettingsPrimitives
 │   ├── hooks/                  # useAcpSessions, useContextMenu, useDrawerLifecycle,
 │   │                           # useModalFocusTrap
-│   ├── lib/                    # attachments, commandArgs, composerList, history, i18n (en/it),
-│   │                           # ipc (unico wrapper Tauri), mascotEmotion, mascotValidation,
-│   │                           # security (+ test unitari Vitest *.test.ts)
+│   ├── lib/                    # attachments, commandArgs, composerList, diff, exportMarkdown,
+│   │                           # history, i18n (en/it), ipc (unico wrapper Tauri),
+│   │                           # mascotEmotion, mascotValidation, security (+ test Vitest *.test.ts)
 │   ├── styles/                 # CSS modulare (tokens, shell, chat, settings, overlays)
 │   ├── types/                  # Tipi TS specchiati con Rust (drawer, acp, providers, context, mascot)
 │   ├── App.tsx                 # Shell drawer + orchestrazione lazy modali/impostazioni

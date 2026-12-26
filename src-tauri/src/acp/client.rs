@@ -27,12 +27,19 @@ use crate::error::{AppError, AppResult};
 pub type EventSink = Arc<dyn Fn(AcpStreamEvent) + Send + Sync>;
 pub type PermissionProfileProvider = Arc<dyn Fn() -> PermissionProfile + Send + Sync>;
 
+pub type PermissionRuleLookupFn =
+    Arc<dyn Fn(&str, &str) -> Option<PermissionDecision> + Send + Sync>;
+pub type PermissionRuleSaveFn =
+    Arc<dyn Fn(&str, &str, PermissionDecision) + Send + Sync>;
+pub type WriteRulesListFn =
+    Arc<dyn Fn(&str) -> Vec<(PathBuf, PermissionDecision)> + Send + Sync>;
+
 /// Hook opzionali per persistere e consultare le regole permessi (`Consenti sempre` / `Nega sempre`).
 #[derive(Clone)]
 pub struct PermissionRuleHooks {
-    pub lookup_rule: Arc<dyn Fn(&str, &str) -> Option<PermissionDecision> + Send + Sync>,
-    pub save_rule: Arc<dyn Fn(&str, &str, PermissionDecision) + Send + Sync>,
-    pub list_write_rules: Arc<dyn Fn(&str) -> Vec<(PathBuf, PermissionDecision)> + Send + Sync>,
+    pub lookup_rule: PermissionRuleLookupFn,
+    pub save_rule: PermissionRuleSaveFn,
+    pub list_write_rules: WriteRulesListFn,
 }
 
 impl Default for PermissionRuleHooks {
