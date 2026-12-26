@@ -8,6 +8,7 @@ interface CollapsedHandleProps {
   pendingApprovals: number;
   permissionProfile: PermissionProfile;
   isFullscreenSuppressed: boolean;
+  isDrawerOpen: boolean;
   onMouseEnter: () => void;
   onMouseMove: () => void;
   onMouseLeave: () => void;
@@ -19,6 +20,7 @@ export function CollapsedHandle({
   pendingApprovals,
   permissionProfile,
   isFullscreenSuppressed,
+  isDrawerOpen,
   onMouseEnter,
   onMouseMove,
   onMouseLeave,
@@ -30,6 +32,7 @@ export function CollapsedHandle({
   const [hintVisible, setHintVisible] = useState(true);
 
   useEffect(() => {
+    if (isDrawerOpen) return;
     if (shouldKeepPillVisible) {
       setHintVisible(true);
       return;
@@ -37,9 +40,9 @@ export function CollapsedHandle({
     setHintVisible(true);
     const timer = window.setTimeout(() => {
       setHintVisible(false);
-    }, 1000);
+    }, 1100);
     return () => window.clearTimeout(timer);
-  }, [shouldKeepPillVisible]);
+  }, [shouldKeepPillVisible, isDrawerOpen]);
 
   const barClass = [
     "collapsed-handle-bar",
@@ -76,31 +79,39 @@ export function CollapsedHandle({
       ? `${statusText} (${pendingApprovals})`
       : statusText;
 
+  const isHidden = isDrawerOpen || isFullscreenSuppressed;
+
   return (
     <div
-      className={`hover-zone${isFullscreenSuppressed ? " is-fullscreen-suppressed" : ""}`}
+      className={`hover-zone${isDrawerOpen ? " is-drawer-open" : ""}${isFullscreenSuppressed ? " is-fullscreen-suppressed" : ""}`}
       role="button"
-      tabIndex={isFullscreenSuppressed ? -1 : 0}
-      aria-hidden={isFullscreenSuppressed || undefined}
+      tabIndex={isHidden ? -1 : 0}
+      aria-hidden={isHidden || undefined}
       aria-label={t.collapsedHandle.openAriaLabel}
       title={
         isFullscreenSuppressed
           ? t.collapsedHandle.fullscreenSuppressedTitle
           : t.collapsedHandle.hoverOrHotkeyTitle
       }
-      onMouseEnter={onMouseEnter}
-      onMouseMove={onMouseMove}
+      onMouseEnter={() => {
+        if (isHidden) return;
+        onMouseEnter();
+      }}
+      onMouseMove={() => {
+        if (isHidden) return;
+        onMouseMove();
+      }}
       onMouseLeave={onMouseLeave}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
       }}
       onClick={() => {
-        if (isFullscreenSuppressed) return;
+        if (isHidden) return;
         onClickOpen();
       }}
       onKeyDown={(e) => {
-        if (isFullscreenSuppressed) return;
+        if (isHidden) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onClickOpen();

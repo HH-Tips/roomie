@@ -23,6 +23,10 @@ pub const MIN_WINDOW_WIDTH_PX: f64 = 640.0;
 pub(crate) const COLLAPSED_HANDLE_WIDTH_PX: i32 = 224;
 pub(crate) const COLLAPSED_HANDLE_HEIGHT_PX: i32 = 14;
 
+/// Durata (ms) dell'animazione di chiusura del drawer prima di applicare
+/// la maschera input ridotta e i cambi di stato OS (coordinata con `--duration-drop-close: 190ms`).
+pub(crate) const DRAWER_CLOSE_ANIMATION_MS: u64 = 205;
+
 /// Calcola il rettangolo `(x, y, width, height)` della striscia interattiva dell'handle collassato.
 pub(crate) fn compute_collapsed_handle_rect(win_width_px: i32, scale: f64) -> (i32, i32, i32, i32) {
     let s = safe_scale_factor(scale);

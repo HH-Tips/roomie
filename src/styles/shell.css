@@ -53,8 +53,9 @@
 .hover-zone {
   position: fixed;
   top: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
+  margin-inline: auto;
   width: 240px;
   height: 14px;
   z-index: 40;
@@ -63,12 +64,25 @@
   align-items: center;
   justify-content: flex-start;
   cursor: pointer;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 150ms var(--ease-state) 100ms,
+    visibility 0s linear 100ms;
+}
+
+.hover-zone.is-drawer-open {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 80ms var(--ease-state),
+    visibility 0s linear 80ms;
 }
 
 .hover-zone.is-fullscreen-suppressed {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
+  transition: none;
 }
 
 .collapsed-handle-bar {
@@ -201,25 +215,43 @@
 .drawer-shell {
   position: fixed;
   top: 0;
-  left: 50%;
-  transform: translateX(-50%) translateY(0);
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+  backface-visibility: hidden;
+  contain: layout style;
   z-index: 50;
   width: 100%;
   padding: 0 12px;
-  transition: transform var(--duration-drop) var(--ease-drop),
-    opacity var(--duration-state) var(--ease-state);
+  transition: transform var(--duration-drop-open) var(--ease-drop-open);
 }
 
 .drawer-shell.is-collapsed {
-  transform: translateX(-50%) translateY(calc(-100% - 12px));
-  opacity: 0;
+  transform: translate3d(0, calc(-100% - 24px), 0);
   pointer-events: none;
+  transition: transform var(--duration-drop-close) var(--ease-drop-close);
+}
+
+body.preview-stage .drawer-shell:not(.is-window-mode) {
+  transition: transform var(--duration-drop-open) var(--ease-drop-open),
+    opacity var(--duration-drop-open) var(--ease-drop-open);
+}
+
+body.preview-stage .drawer-shell.is-collapsed:not(.is-window-mode) {
+  opacity: 0;
+  transition: transform var(--duration-drop-close) var(--ease-drop-close),
+    opacity var(--duration-drop-close) var(--ease-drop-close);
 }
 
 .drawer-shell.is-window-mode {
   inset: 0;
-  left: 0;
+  margin: 0;
   transform: none;
+  will-change: auto;
+  backface-visibility: visible;
+  contain: none;
   width: 100vw;
   height: 100vh;
   padding: 0;

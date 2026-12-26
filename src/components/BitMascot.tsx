@@ -137,6 +137,7 @@ export function BitMascot({
   const [reaction, setReaction] = useState<BitMascotReaction>("none");
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const targetGazeRef = useRef({ x: 0, y: 0 });
   const currentGazeRef = useRef({ x: 0, y: 0 });
   const clickTimestampsRef = useRef<number[]>([]);
@@ -145,6 +146,7 @@ export function BitMascot({
   // Eye-tracking on-demand solo quando interactive è attivo e la pagina è visibile.
   useEffect(() => {
     if (!interactive) {
+      lastPointerRef.current = null;
       targetGazeRef.current = { x: 0, y: 0 };
       currentGazeRef.current = { x: 0, y: 0 };
       setGaze((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
@@ -156,6 +158,19 @@ export function BitMascot({
     const step = () => {
       rafId = null;
       if (document.hidden) return;
+      if (lastPointerRef.current) {
+        const ptr = lastPointerRef.current;
+        lastPointerRef.current = null;
+        const el = containerRef.current;
+        if (el) {
+          const rect = el.getBoundingClientRect();
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          const nx = Math.max(-1, Math.min(1, (ptr.x - cx) / 260));
+          const ny = Math.max(-1, Math.min(1, (ptr.y - cy) / 220));
+          targetGazeRef.current = { x: nx, y: ny };
+        }
+      }
       const dx = targetGazeRef.current.x - currentGazeRef.current.x;
       const dy = targetGazeRef.current.y - currentGazeRef.current.y;
       currentGazeRef.current.x += dx * 0.14;
@@ -183,14 +198,7 @@ export function BitMascot({
 
     const handleMouseMove = (e: MouseEvent) => {
       if (document.hidden) return;
-      const el = containerRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const nx = Math.max(-1, Math.min(1, (e.clientX - cx) / 260));
-      const ny = Math.max(-1, Math.min(1, (e.clientY - cy) / 220));
-      targetGazeRef.current = { x: nx, y: ny };
+      lastPointerRef.current = { x: e.clientX, y: e.clientY };
       scheduleStep();
     };
 

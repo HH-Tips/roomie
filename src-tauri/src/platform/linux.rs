@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
 
 use gtk::glib::object::ObjectType;
@@ -16,7 +16,7 @@ use crate::platform::{
     ActiveWindowBackend, AudioRecorderBackend, AutostartBackend, ClipboardBackend,
     FolderPickerBackend, GlobalHotkeyBackend, KeyringBackend, NotificationBackend, OverlayBackend,
     ParsedHotkey, PlatformOverlay, ScreenshotBackend, TerminalLauncher, COLLAPSED_HANDLE_WIDTH_PX,
-    KEYRING_SERVICE,
+    DRAWER_CLOSE_ANIMATION_MS, KEYRING_SERVICE,
 };
 
 const KWIN_ANCHOR_SCRIPT_NAME: &str = "roomie_top_anchor";
@@ -630,8 +630,59 @@ fn apply_gtk_input_region(
         gtk_win.input_shape_combine_region(Some(&region));
     }
 
-    // Forza un commit della superficie su Wayland anche quando la webview è in idle.
-    gtk_win.queue_draw();
+    // Forza un commit della superficie su Wayland solo quando riduciamo la maschera di input
+    // con la webview in idle; in apertura evita un repaint GTK extra sul frame 0 dello scorrimento.
+    if !is_open {
+        gtk_win.queue_draw();
+    }
+}
+
+fn apply_linux_overlay_interaction(
+    win: &tauri::WebviewWindow,
+    is_open: bool,
+    fullscreen_suppressed: bool,
+    dialog_lowered: bool,
+    layer_shell: bool,
+    set_kb_addr: usize,
+    set_layer_addr: usize,
+) {
+    let should_lower = should_lower_overlay(is_open, fullscreen_suppressed, dialog_lowered);
+    if layer_shell {
+        if let Ok(gtk_win) = win.gtk_window() {
+            if set_kb_addr != 0 {
+                let mode = if is_open {
+                    GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND
+                } else {
+                    GTK_LAYER_SHELL_KEYBOARD_MODE_NONE
+                };
+                // SAFETY: Puntatore funzione risolto da libgtk-layer-shell.so.0 (mai chiusa con dlclose).
+                let set_keyboard_mode: FnSetKeyboardMode =
+                    unsafe { std::mem::transmute(set_kb_addr) };
+                unsafe {
+                    set_keyboard_mode(gtk_win.as_ptr().cast::<c_void>(), mode);
+                }
+            }
+            if set_layer_addr != 0 {
+                let layer = if should_lower {
+                    GTK_LAYER_SHELL_LAYER_BOTTOM
+                } else {
+                    GTK_LAYER_SHELL_LAYER_TOP
+                };
+                // SAFETY: Puntatore funzione risolto da libgtk-layer-shell.so.0 (mai chiusa con dlclose).
+                let set_layer: FnSetLayer = unsafe { std::mem::transmute(set_layer_addr) };
+                unsafe {
+                    set_layer(gtk_win.as_ptr().cast::<c_void>(), layer);
+                }
+            }
+        }
+    } else {
+        let _ = win.set_title(kwin_window_title(is_open, should_lower));
+        let _ = win.set_always_on_top(!should_lower);
+    }
+    if let Ok(gtk_win) = win.gtk_window() {
+        gtk_win.set_accept_focus(is_open);
+    }
+    apply_gtk_input_region(win, is_open, fullscreen_suppressed);
 }
 
 unsafe fn load_sym<T: Copy>(handle: *mut c_void, name: &[u8]) -> Option<T> {
@@ -1024,14 +1075,16 @@ fn probe_non_kwin_fullscreen() -> bool {
 
 /// Implementazione Linux (Wayland / KDE Plasma 6 primario, fallback Hyprland/Sway/X11).
 pub struct LinuxOverlay {
-    layer_shell_active: AtomicBool,
-    normal_window_active: AtomicBool,
+    layer_shell_active: Arc<AtomicBool>,
+    normal_window_active: Arc<AtomicBool>,
     anchored_supported: AtomicBool,
-    layer_set_keyboard_mode: AtomicUsize,
-    layer_set_layer: AtomicUsize,
-    drawer_open: AtomicBool,
-    fullscreen_suppressed: AtomicBool,
-    dialog_lowered: AtomicBool,
+    layer_set_keyboard_mode: Arc<AtomicUsize>,
+    layer_set_layer: Arc<AtomicUsize>,
+    drawer_open: Arc<AtomicBool>,
+    applied_open: Arc<AtomicBool>,
+    input_region_gen: Arc<AtomicU64>,
+    fullscreen_suppressed: Arc<AtomicBool>,
+    dialog_lowered: Arc<AtomicBool>,
     kwin_script_path: Mutex<Option<PathBuf>>,
     kwin_fullscreen_active: Arc<AtomicBool>,
     kwin_fullscreen_probe_active: AtomicBool,
@@ -1042,14 +1095,16 @@ pub struct LinuxOverlay {
 impl Default for LinuxOverlay {
     fn default() -> Self {
         Self {
-            layer_shell_active: AtomicBool::new(false),
-            normal_window_active: AtomicBool::new(false),
+            layer_shell_active: Arc::new(AtomicBool::new(false)),
+            normal_window_active: Arc::new(AtomicBool::new(false)),
             anchored_supported: AtomicBool::new(false),
-            layer_set_keyboard_mode: AtomicUsize::new(0),
-            layer_set_layer: AtomicUsize::new(0),
-            drawer_open: AtomicBool::new(true),
-            fullscreen_suppressed: AtomicBool::new(false),
-            dialog_lowered: AtomicBool::new(false),
+            layer_set_keyboard_mode: Arc::new(AtomicUsize::new(0)),
+            layer_set_layer: Arc::new(AtomicUsize::new(0)),
+            drawer_open: Arc::new(AtomicBool::new(true)),
+            applied_open: Arc::new(AtomicBool::new(true)),
+            input_region_gen: Arc::new(AtomicU64::new(0)),
+            fullscreen_suppressed: Arc::new(AtomicBool::new(false)),
+            dialog_lowered: Arc::new(AtomicBool::new(false)),
             kwin_script_path: Mutex::new(None),
             kwin_fullscreen_active: Arc::new(AtomicBool::new(false)),
             kwin_fullscreen_probe_active: AtomicBool::new(false),
@@ -1162,9 +1217,11 @@ impl LinuxOverlay {
         _initial_height_px: u16,
     ) -> AppResult<()> {
         self.unload_kwin_anchor_script();
+        self.input_region_gen.fetch_add(1, Ordering::AcqRel);
         self.normal_window_active.store(true, Ordering::Release);
         self.layer_shell_active.store(false, Ordering::Relaxed);
         self.drawer_open.store(true, Ordering::Relaxed);
+        self.applied_open.store(true, Ordering::Release);
         if is_kde_session() && !self.kwin_fullscreen_probe_active.load(Ordering::Acquire) {
             let _ = self.install_kwin_fullscreen_probe();
         }
@@ -1221,7 +1278,9 @@ impl LinuxOverlay {
             return Ok(());
         }
         self.anchored_supported.store(true, Ordering::Release);
+        self.input_region_gen.fetch_add(1, Ordering::AcqRel);
         self.drawer_open.store(true, Ordering::Relaxed);
+        self.applied_open.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -1229,51 +1288,25 @@ impl LinuxOverlay {
         if self.normal_window_active.load(Ordering::Acquire) {
             return Ok(());
         }
+        self.input_region_gen.fetch_add(1, Ordering::AcqRel);
         let is_open = self.drawer_open.load(Ordering::Relaxed);
+        self.applied_open.store(is_open, Ordering::Release);
         let fullscreen_suppressed = self.fullscreen_suppressed.load(Ordering::Acquire);
         let dialog_lowered = self.dialog_lowered.load(Ordering::Acquire);
-        let should_lower = should_lower_overlay(is_open, fullscreen_suppressed, dialog_lowered);
         let layer_shell = self.layer_shell_active.load(Ordering::Relaxed);
         let set_kb_addr = self.layer_set_keyboard_mode.load(Ordering::Relaxed);
         let set_layer_addr = self.layer_set_layer.load(Ordering::Relaxed);
         let win = window.clone();
         run_on_gtk_main(window, move || {
-            if layer_shell {
-                if let Ok(gtk_win) = win.gtk_window() {
-                    if set_kb_addr != 0 {
-                        let mode = if is_open {
-                            GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND
-                        } else {
-                            GTK_LAYER_SHELL_KEYBOARD_MODE_NONE
-                        };
-                        // SAFETY: Puntatore funzione risolto da libgtk-layer-shell.so.0 (mai chiusa con dlclose).
-                        let set_keyboard_mode: FnSetKeyboardMode =
-                            unsafe { std::mem::transmute(set_kb_addr) };
-                        unsafe {
-                            set_keyboard_mode(gtk_win.as_ptr().cast::<c_void>(), mode);
-                        }
-                    }
-                    if set_layer_addr != 0 {
-                        let layer = if should_lower {
-                            GTK_LAYER_SHELL_LAYER_BOTTOM
-                        } else {
-                            GTK_LAYER_SHELL_LAYER_TOP
-                        };
-                        // SAFETY: Puntatore funzione risolto da libgtk-layer-shell.so.0 (mai chiusa con dlclose).
-                        let set_layer: FnSetLayer = unsafe { std::mem::transmute(set_layer_addr) };
-                        unsafe {
-                            set_layer(gtk_win.as_ptr().cast::<c_void>(), layer);
-                        }
-                    }
-                }
-            } else {
-                let _ = win.set_title(kwin_window_title(is_open, should_lower));
-                let _ = win.set_always_on_top(!should_lower);
-            }
-            if let Ok(gtk_win) = win.gtk_window() {
-                gtk_win.set_accept_focus(is_open);
-            }
-            apply_gtk_input_region(&win, is_open, fullscreen_suppressed);
+            apply_linux_overlay_interaction(
+                &win,
+                is_open,
+                fullscreen_suppressed,
+                dialog_lowered,
+                layer_shell,
+                set_kb_addr,
+                set_layer_addr,
+            );
         })
     }
 }
@@ -1384,10 +1417,13 @@ impl PlatformOverlay for LinuxOverlay {
 
     fn prepare_window_recreate(&self, prefer_normal_window: bool) {
         self.unload_kwin_anchor_script();
+        self.input_region_gen.fetch_add(1, Ordering::AcqRel);
         self.layer_shell_active.store(false, Ordering::Relaxed);
         self.layer_set_keyboard_mode.store(0, Ordering::Relaxed);
         self.normal_window_active
             .store(prefer_normal_window, Ordering::Release);
+        self.applied_open
+            .store(self.drawer_open.load(Ordering::Acquire), Ordering::Release);
     }
 
     fn configure_top_edge_window(
@@ -1432,9 +1468,12 @@ impl PlatformOverlay for LinuxOverlay {
                     .map_err(|e| AppError::Platform(e.to_string()))?;
                 let _ = window.set_visible_on_all_workspaces(true);
                 window.show().map_err(|e| AppError::Platform(e.to_string()))?;
+                let initial_open = self.drawer_open.load(Ordering::Relaxed);
+                self.input_region_gen.fetch_add(1, Ordering::AcqRel);
+                self.applied_open.store(initial_open, Ordering::Release);
                 apply_gtk_input_region(
                     window,
-                    self.drawer_open.load(Ordering::Relaxed),
+                    initial_open,
                     self.fullscreen_suppressed.load(Ordering::Acquire),
                 );
                 return Ok(());
@@ -1473,8 +1512,61 @@ impl PlatformOverlay for LinuxOverlay {
         if self.normal_window_active.load(Ordering::Acquire) {
             return Ok(());
         }
-        self.drawer_open.store(is_open, Ordering::Relaxed);
-        self.sync_overlay_interaction(window)
+        let was_open = self.drawer_open.swap(is_open, Ordering::AcqRel);
+        let gen = self
+            .input_region_gen
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1);
+
+        if is_open {
+            // Se il drawer viene riaperto prima che scada il timer di collasso,
+            // maschera input, titolo KWin e focus sono già attivi: evitiamo lavoro ridondante.
+            if self.applied_open.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            return self.sync_overlay_interaction(window);
+        }
+
+        if !was_open && !self.applied_open.load(Ordering::Acquire) {
+            return Ok(());
+        }
+
+        // Ritarda l'aggiornamento di titolo KWin, focus e maschera input fino al termine
+        // della transizione CSS così da non interrompere il frame clock durante lo scorrimento.
+        let win = window.clone();
+        let input_region_gen = Arc::clone(&self.input_region_gen);
+        let normal_window_active = Arc::clone(&self.normal_window_active);
+        let drawer_open = Arc::clone(&self.drawer_open);
+        let applied_open = Arc::clone(&self.applied_open);
+        let fullscreen_suppressed = Arc::clone(&self.fullscreen_suppressed);
+        let dialog_lowered = Arc::clone(&self.dialog_lowered);
+        let layer_shell_active = Arc::clone(&self.layer_shell_active);
+        let layer_set_keyboard_mode = Arc::clone(&self.layer_set_keyboard_mode);
+        let layer_set_layer = Arc::clone(&self.layer_set_layer);
+
+        run_on_gtk_main(window, move || {
+            gtk::glib::timeout_add_local_once(
+                std::time::Duration::from_millis(DRAWER_CLOSE_ANIMATION_MS),
+                move || {
+                    if input_region_gen.load(Ordering::Acquire) != gen
+                        || normal_window_active.load(Ordering::Acquire)
+                        || drawer_open.load(Ordering::Acquire)
+                    {
+                        return;
+                    }
+                    applied_open.store(false, Ordering::Release);
+                    apply_linux_overlay_interaction(
+                        &win,
+                        false,
+                        fullscreen_suppressed.load(Ordering::Acquire),
+                        dialog_lowered.load(Ordering::Acquire),
+                        layer_shell_active.load(Ordering::Relaxed),
+                        layer_set_keyboard_mode.load(Ordering::Relaxed),
+                        layer_set_layer.load(Ordering::Relaxed),
+                    );
+                },
+            );
+        })
     }
 
     fn set_dialog_overlay_lowered(

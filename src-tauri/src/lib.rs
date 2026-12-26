@@ -235,7 +235,9 @@ pub fn toggle_drawer_from_system(
     if let Some(window) = get_main_window(app) {
         let _ = overlay.set_drawer_input_region(&window, next_open);
         if next_open {
-            let _ = overlay.show_drawer(&window);
+            if overlay.is_normal_window() || !window.is_visible().unwrap_or(false) {
+                let _ = overlay.show_drawer(&window);
+            }
             let _ = window.set_focus();
             let _ = app.emit(FOCUS_COMPOSER_EVENT, ());
         } else if overlay.is_normal_window() {

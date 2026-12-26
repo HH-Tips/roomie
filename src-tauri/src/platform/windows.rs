@@ -3,7 +3,7 @@ use std::mem::size_of;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -46,7 +46,7 @@ use crate::platform::{
     safe_scale_factor, win32_virtual_key, ActiveWindowBackend, AudioRecorderBackend,
     AutostartBackend, ClipboardBackend, FolderPickerBackend, GlobalHotkeyBackend, KeyringBackend,
     NotificationBackend, OverlayBackend, PlatformOverlay, ScreenshotBackend, TerminalLauncher,
-    KEYRING_SERVICE,
+    DRAWER_CLOSE_ANIMATION_MS, KEYRING_SERVICE,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -252,6 +252,8 @@ fn is_foreground_window_borderless_fullscreen() -> bool {
 /// Nota: da compilare e verificare su target Windows.
 pub struct WindowsOverlay {
     drawer_open: Arc<AtomicBool>,
+    applied_open: Arc<AtomicBool>,
+    input_region_gen: Arc<AtomicU64>,
     normal_window_active: Arc<AtomicBool>,
     fullscreen_suppressed: Arc<AtomicBool>,
     dialog_lowered: Arc<AtomicBool>,
@@ -263,6 +265,8 @@ impl Default for WindowsOverlay {
     fn default() -> Self {
         Self {
             drawer_open: Arc::new(AtomicBool::new(true)),
+            applied_open: Arc::new(AtomicBool::new(true)),
+            input_region_gen: Arc::new(AtomicU64::new(0)),
             normal_window_active: Arc::new(AtomicBool::new(false)),
             fullscreen_suppressed: Arc::new(AtomicBool::new(false)),
             dialog_lowered: Arc::new(AtomicBool::new(false)),
@@ -354,7 +358,9 @@ impl WindowsOverlay {
         window: &tauri::WebviewWindow,
         _initial_height_px: u16,
     ) -> AppResult<()> {
+        self.input_region_gen.fetch_add(1, Ordering::AcqRel);
         self.normal_window_active.store(true, Ordering::Release);
+        self.applied_open.store(true, Ordering::Release);
         let _ = window.set_ignore_cursor_events(false);
         self.hot.ignoring.store(false, Ordering::Relaxed);
         if let Ok(mut guard) = self.hot.hot_rect.lock() {
@@ -366,7 +372,9 @@ impl WindowsOverlay {
         if self.normal_window_active.load(Ordering::Acquire) {
             return Ok(());
         }
+        self.input_region_gen.fetch_add(1, Ordering::AcqRel);
         let is_open = self.drawer_open.load(Ordering::Relaxed);
+        self.applied_open.store(is_open, Ordering::Release);
         let fullscreen_suppressed = self.fullscreen_suppressed.load(Ordering::Acquire);
         let dialog_lowered = self.dialog_lowered.load(Ordering::Acquire);
         let should_lower = dialog_lowered || (!is_open && fullscreen_suppressed);
@@ -394,8 +402,11 @@ impl PlatformOverlay for WindowsOverlay {
     }
 
     fn prepare_window_recreate(&self, prefer_normal_window: bool) {
+        self.input_region_gen.fetch_add(1, Ordering::AcqRel);
         self.normal_window_active
             .store(prefer_normal_window, Ordering::Release);
+        self.applied_open
+            .store(self.drawer_open.load(Ordering::Acquire), Ordering::Release);
         self.hot.ignoring.store(false, Ordering::Relaxed);
         self.poller_started.store(false, Ordering::Relaxed);
         if let Ok(mut guard) = self.hot.hot_rect.lock() {
@@ -448,6 +459,8 @@ impl PlatformOverlay for WindowsOverlay {
             strip_win32_window_chrome(h.0 as HWND);
         }
         let is_open = self.drawer_open.load(Ordering::Relaxed);
+        self.input_region_gen.fetch_add(1, Ordering::AcqRel);
+        self.applied_open.store(is_open, Ordering::Release);
         let fullscreen_suppressed = self.fullscreen_suppressed.load(Ordering::Acquire);
         let dialog_lowered = self.dialog_lowered.load(Ordering::Acquire);
         let keep_topmost = !(dialog_lowered || (!is_open && fullscreen_suppressed));
@@ -487,8 +500,51 @@ impl PlatformOverlay for WindowsOverlay {
         if self.normal_window_active.load(Ordering::Acquire) {
             return Ok(());
         }
-        self.drawer_open.store(is_open, Ordering::Relaxed);
-        self.sync_overlay_interaction(window)
+        let was_open = self.drawer_open.swap(is_open, Ordering::AcqRel);
+        let gen = self
+            .input_region_gen
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1);
+
+        if is_open {
+            // Se riaperto prima che scada il timer di collasso, non riapplicare stili Win32.
+            if self.applied_open.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            return self.sync_overlay_interaction(window);
+        }
+
+        if !was_open && !self.applied_open.load(Ordering::Acquire) {
+            return Ok(());
+        }
+
+        // Ritarda stili Win32 e click-through finché lo scorrimento CSS di chiusura è completato.
+        let win = window.clone();
+        let input_region_gen = Arc::clone(&self.input_region_gen);
+        let normal_window_active = Arc::clone(&self.normal_window_active);
+        let drawer_open = Arc::clone(&self.drawer_open);
+        let applied_open = Arc::clone(&self.applied_open);
+        let fullscreen_suppressed = Arc::clone(&self.fullscreen_suppressed);
+        let dialog_lowered = Arc::clone(&self.dialog_lowered);
+        let hot = Arc::clone(&self.hot);
+
+        let _ = std::thread::Builder::new()
+            .name("roomie-win32-collapse-delay".into())
+            .spawn(move || {
+                std::thread::sleep(Duration::from_millis(DRAWER_CLOSE_ANIMATION_MS));
+                if input_region_gen.load(Ordering::Acquire) != gen
+                    || normal_window_active.load(Ordering::Acquire)
+                    || drawer_open.load(Ordering::Acquire)
+                {
+                    return;
+                }
+                applied_open.store(false, Ordering::Release);
+                let keep_topmost = !(dialog_lowered.load(Ordering::Acquire)
+                    || fullscreen_suppressed.load(Ordering::Acquire));
+                let _ = win.set_always_on_top(keep_topmost);
+                let _ = apply_win32_input_region(&win, false, keep_topmost, &hot);
+            });
+        Ok(())
     }
 
     fn set_dialog_overlay_lowered(

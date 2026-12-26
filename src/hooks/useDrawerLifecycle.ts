@@ -29,6 +29,16 @@ export function mergeBackendDrawerState(
   prev: DrawerState,
   next: DrawerState,
 ): DrawerState {
+  if (
+    prev.isOpen === next.isOpen &&
+    prev.isPinned === next.isPinned &&
+    prev.isFullscreenSuppressed === next.isFullscreenSuppressed &&
+    prev.isNormalWindow === next.isNormalWindow &&
+    prev.supportsAnchoredDrawer === next.supportsAnchoredDrawer &&
+    prev.permissionProfile === next.permissionProfile
+  ) {
+    return prev;
+  }
   return {
     ...next,
     status: prev.status,
@@ -91,6 +101,7 @@ export function useDrawerLifecycle({
   );
   const hoverTimerRef = useRef<number | null>(null);
   const collapseTimerRef = useRef<number | null>(null);
+  const focusTimerRef = useRef<number | null>(null);
   const resizeStartRef = useRef<{
     side: "left" | "right" | "bottom";
     startX: number;
@@ -109,6 +120,10 @@ export function useDrawerLifecycle({
       window.clearTimeout(collapseTimerRef.current);
       collapseTimerRef.current = null;
     }
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    }
   };
 
   useEffect(() => {
@@ -126,13 +141,20 @@ export function useDrawerLifecycle({
 
   const handleOpen = async () => {
     clearTimers();
+    setDrawerState((prev) => (prev.isOpen ? prev : { ...prev, isOpen: true }));
     if (!tauriConnected) {
-      setDrawerState((prev) => ({ ...prev, isOpen: true }));
       return;
     }
-    const next = await ipc.setDrawerOpen(true);
-    setDrawerState((prev) => ({ ...prev, ...next, isOpen: true }));
-    window.setTimeout(() => inputRef.current?.focus(), 60);
+    focusTimerRef.current = window.setTimeout(() => {
+      focusTimerRef.current = null;
+      inputRef.current?.focus({ preventScroll: true });
+    }, 40);
+    try {
+      const next = await ipc.setDrawerOpen(true);
+      setDrawerState((prev) => mergeBackendDrawerState(prev, next));
+    } catch {
+      // Keep optimistic state; backend event stream will reconcile if needed.
+    }
   };
 
   const handleCollapse = async () => {
@@ -140,12 +162,16 @@ export function useDrawerLifecycle({
     clearTimers();
     onBeforeCollapse?.();
     if (isCompactViewport) setSidebarOpen(false);
+    setDrawerState((prev) => (!prev.isOpen ? prev : { ...prev, isOpen: false }));
     if (!tauriConnected) {
-      setDrawerState((prev) => ({ ...prev, isOpen: false }));
       return;
     }
-    const next = await ipc.setDrawerOpen(false);
-    setDrawerState((prev) => ({ ...prev, ...next, isOpen: false }));
+    try {
+      const next = await ipc.setDrawerOpen(false);
+      setDrawerState((prev) => mergeBackendDrawerState(prev, next));
+    } catch {
+      // Keep optimistic state; backend event stream will reconcile if needed.
+    }
   };
 
   const handleTogglePin = async () => {

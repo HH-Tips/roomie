@@ -5,6 +5,12 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Fixed
+- **Animazione di apertura e chiusura del drawer più fluida (`src/styles/tokens.css`, `src/styles/shell.css`, `src/hooks/useDrawerLifecycle.ts`, `src/components/CollapsedHandle.tsx`, `src/components/BitMascot.tsx`, `src/App.tsx`, `src-tauri/src/platform/mod.rs`, `src-tauri/src/platform/linux.rs`, `src-tauri/src/platform/windows.rs`, `src-tauri/src/lib.rs`):**
+  - Promosso `.drawer-shell` su layer GPU dedicato (`translate3d`, `will-change: transform`, `backface-visibility: hidden`, `contain: layout style`), centratura pulita senza `translateX(-50%)`, curve asimmetriche (`240 ms` apertura / `190 ms` chiusura) e transizione pura `transform` in modalità Tauri evitando l'animazione simultanea di `opacity` sulla finestra trasparente.
+  - Resi ottimistici `handleOpen` / `handleCollapse`, aggiunta uguaglianza referenziale in `mergeBackendDrawerState`, rimosso il reflow del composer su cambio stato aperto/chiuso, stabilizzate le callback passate a `React.memo(MessageItem)`, mantenuto montato `CollapsedHandle` con transizione coordinata, spostato `getBoundingClientRect()` di `BitMascot` dentro `requestAnimationFrame` e usato `focus({ preventScroll: true })`.
+  - Ritardata l'applicazione della maschera input ridotta e dei cambi di stato OS (titolo KWin, focus, stili Win32) fino al termine dello scorrimento di chiusura (`205 ms` con contatore di generazione per annullare in caso di riapertura), rimosso `gtk_win.queue_draw()` in apertura ed evitato `show_drawer()` sincrono quando la finestra drawer è già visibile. *Nota: modifiche specifiche Windows non compilate/verificate su host Windows.*
+
 ### Added
 - **Guardiano anti-segreti pre-invio nel composer (`src/lib/security.ts`, `src/lib/security.test.ts`, `src-tauri/src/context/mod.rs`, `src/App.tsx`):** esteso lo scanner locale/backend con blocchi PEM completi, prefissi token comuni, JWT, Bearer, DB URL con credenziali e assegnazioni `.env` (con euristica entropia e skip di `{env:...}`/`[REDACTED]`/placeholder), più banner inline pre-invio *Oscura e invia (`[REDACTED]`)* / *Invia comunque* / *Annulla* su prompt e allegati testuali inline.
 - **Cattura regione schermo manuale dal composer (`src-tauri/src/platform/linux.rs`, `src-tauri/src/commands/context.rs`, `src/lib/ipc.ts`, `src/App.tsx`):** aggiunto supporto `slurp`+`grim` su wlroots, comando `context_capture_region` con guard RAII per ripristinare il drawer dopo lo scatto e pulsante **Cattura area** nella toolbar del composer.

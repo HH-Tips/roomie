@@ -1096,7 +1096,7 @@ export function App() {
       .onFocusComposer(() => {
         if (!mounted) return;
         setActiveTab("chat");
-        window.setTimeout(() => inputRef.current?.focus(), 40);
+        window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 40);
       })
       .then((fn) => {
         if (!mounted) {
@@ -1138,7 +1138,7 @@ export function App() {
           );
         }
         setActiveTab("chat");
-        window.setTimeout(() => inputRef.current?.focus(), 40);
+        window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 40);
       })
       .then((fn) => {
         if (!mounted) {
@@ -1630,7 +1630,7 @@ export function App() {
     const nextHeight = Math.min(el.scrollHeight, maxHeight);
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
-  }, [composerText, activeTab, drawerState.isOpen]);
+  }, [composerText, activeTab]);
 
   const handleSettingsUpdate = async (patch: Partial<DrawerSettings>) => {
     const base = latestSettingsRef.current;
@@ -2709,6 +2709,33 @@ export function App() {
     snippets,
     skillsOverview.skills,
   ]);
+  const resolvePermissionRef = useRef(handleResolvePermission);
+  resolvePermissionRef.current = handleResolvePermission;
+  const resolveUserQuestionRef = useRef(handleResolveUserQuestion);
+  resolveUserQuestionRef.current = handleResolveUserQuestion;
+
+  const stableResolvePermission = useCallback(
+    (
+      msgId: string,
+      reqId: string,
+      decision: Parameters<typeof handleResolvePermission>[2],
+    ) => {
+      void resolvePermissionRef.current(msgId, reqId, decision);
+    },
+    [],
+  );
+
+  const stableResolveUserQuestion = useCallback(
+    (
+      msgId: string,
+      reqId: string,
+      response: Parameters<typeof handleResolveUserQuestion>[2],
+    ) => {
+      void resolveUserQuestionRef.current(msgId, reqId, response);
+    },
+    [],
+  );
+
   const drawerShellWidth = isNormalWindow
     ? "100%"
     : tauriConnected
@@ -2717,12 +2744,13 @@ export function App() {
 
   return (
     <I18nProvider language={language}>
-      {!drawerState.isOpen && !isNormalWindow && (
+      {!isNormalWindow && (
         <CollapsedHandle
           status={drawerState.status}
           pendingApprovals={drawerState.pendingApprovals}
           permissionProfile={drawerState.permissionProfile}
           isFullscreenSuppressed={drawerState.isFullscreenSuppressed}
+          isDrawerOpen={drawerState.isOpen}
           onMouseEnter={handleHandleMouseEnter}
           onMouseMove={handleHandleMouseMove}
           onMouseLeave={handleHandleMouseLeave}
@@ -2735,6 +2763,8 @@ export function App() {
         className={`drawer-shell${isNormalWindow ? " is-window-mode" : ""}${
           !isNormalWindow && !drawerState.isOpen ? " is-collapsed" : ""
         }`}
+        aria-hidden={!isNormalWindow && !drawerState.isOpen ? true : undefined}
+        inert={!isNormalWindow && !drawerState.isOpen ? true : undefined}
         style={{ width: drawerShellWidth }}
         onMouseEnter={handleDrawerMouseEnter}
         onMouseLeave={handleDrawerMouseLeave}
@@ -3186,14 +3216,10 @@ export function App() {
                                 ""
                               }
                               onNotice={flashNotice}
-                              onResolvePermission={(msgId, reqId, decision) =>
-                                void handleResolvePermission(msgId, reqId, decision)
-                              }
-                              onResolveUserQuestion={(msgId, reqId, response) =>
-                                void handleResolveUserQuestion(msgId, reqId, response)
-                              }
+                              onResolvePermission={stableResolvePermission}
+                              onResolveUserQuestion={stableResolveUserQuestion}
                               onJumpToMessage={handleJumpToMessage}
-                              onReply={(m) => startReplyToMessage(m)}
+                              onReply={startReplyToMessage}
                             />
                           );
                         })}

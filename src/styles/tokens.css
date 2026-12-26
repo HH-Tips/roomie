@@ -29,9 +29,13 @@
   --duration-fast: 100ms;
   --duration-state: 140ms;
   --duration-drawer: 220ms;
-  --duration-drop: 280ms;
+  --duration-drop: 240ms;
+  --duration-drop-open: 240ms;
+  --duration-drop-close: 190ms;
   --ease-state: cubic-bezier(0.2, 0, 0, 1);
-  --ease-drop: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-drop: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-drop-open: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-drop-close: cubic-bezier(0.4, 0, 0.2, 1);
 
   /* Semantic Accents (shared) */
   --dot-blue: #3b82f6;
