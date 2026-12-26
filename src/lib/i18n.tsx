@@ -1004,7 +1004,7 @@ const en: Translations = {
     titleUser: "Delete mascot",
     subtitle: "This custom mascot file will be permanently removed.",
     subtitleActiveFallback:
-      "This mascot is currently active. Removing it will restore the default Bit mascot.",
+      "This mascot is currently active. Removing it will restore the default Roomie 3D mascot.",
     cancelAriaLabel: "Cancel mascot deletion",
     nameLabel: "Mascot",
     descriptionLabel: "Description",
@@ -1108,7 +1108,7 @@ const en: Translations = {
       scanning: "Scanning…",
       hintTitle: "Create mascots with the agent",
       hintDesc:
-        "Ask the agent in chat (using the built-in mascot-designer skill) to list mascots, create a variant of Bit, or design a brand-new pixel-art mascot from scratch.",
+        "Ask the agent in chat (using the built-in mascot-designer skill) to list mascots, create a custom variant, or design a brand-new pixel-art mascot from scratch.",
       dirLabel: "Custom mascots folder",
       activeBadge: "Active",
       customBadge: "Custom",
@@ -1712,7 +1712,7 @@ const it: Translations = {
     titleUser: "Elimina mascotte",
     subtitle: "Il file di questa mascotte personalizzata verrà rimosso definitivamente.",
     subtitleActiveFallback:
-      "Questa mascotte è attualmente attiva. Eliminandola verrà ripristinata la mascotte predefinita Bit.",
+      "Questa mascotte è attualmente attiva. Eliminandola verrà ripristinata la mascotte 3D predefinita Roomie.",
     cancelAriaLabel: "Annulla eliminazione mascotte",
     nameLabel: "Mascotte",
     descriptionLabel: "Descrizione",
@@ -1816,7 +1816,7 @@ const it: Translations = {
       scanning: "Scansione…",
       hintTitle: "Crea mascotte con l'agente",
       hintDesc:
-        "Chiedi all'agente in chat (usando la skill built-in mascot-designer) di elencare le mascotte, creare una variante di Bit o disegnarne una nuova da zero.",
+        "Chiedi all'agente in chat (usando la skill built-in mascot-designer) di elencare le mascotte, creare una variante o disegnarne una nuova pixel-art da zero.",
       dirLabel: "Cartella mascotte custom",
       activeBadge: "Attiva",
       customBadge: "Custom",

@@ -1654,7 +1654,7 @@ impl BridgeState {
                 }
                 if raw_id.eq_ignore_ascii_case(DEFAULT_MASCOT_ID) {
                     return Err(
-                        "La mascotte predefinita 'default' (Bit) non può essere eliminata."
+                        "La mascotte predefinita 'default' (Roomie) non può essere eliminata."
                             .into(),
                     );
                 }

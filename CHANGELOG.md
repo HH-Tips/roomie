@@ -5,6 +5,15 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Added
+- **Mascotte 3D interattiva Roomie e nuova icona dell'app (`public/models/roomie.glb`, `public/roomie-icon.png`, `src-tauri/icons/*`, `src/components/RoomieMascot3D.tsx`, `src/components/BitMascot.tsx`, `src/components/WorkspaceSidebar.tsx`, `src/components/settings/MascotSettings.tsx`, `src/App.tsx`, `src/styles/`, `index.html`, `src-tauri/tauri.conf.json`, `vite.config.ts`):**
+  - Esportato il modello 3D `Roomie.blend` in `public/models/roomie.glb` (807 KB, collezione `Roomie_Mascot`, materiali glTF PBR e `Subsurf` rimosso per prestazioni desktop ottimali) e introdotto il renderer Three.js lazy-loaded `RoomieMascot3D` con chunk dedicato `three-vendor`.
+  - Supporto completo a illuminazione studio 5 punti + `RoomEnvironment`, eye/head tracking sul cursore, blink naturale, scintille 4 punte sopra il tetto, espressioni animate per tutti gli stati/emozioni (`happy`, `poke`, `thinking`, `tool_call`, `listening`, `permission`, `love`, `sad`, `cry`, `confused`, `error`), striscia emissiva ad alta visibilità sulla visiera in **`Full-Auto`**, inquadratura `portrait` (sidebar/impostazioni) e `full` (empty state chat), stop del loop RAF quando non visibile/collassato e fallback automatico all'icona PNG se WebGL non è disponibile. Le mascotte custom pixel-art restano pienamente supportate.
+  - Generate tutte le icone dell'app con angoli arrotondati anti-aliased da `roomie.jpeg`: `src-tauri/icons/icon.png` (`512×512`), `32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.ico` multi-size (`16–256 px`) e `public/roomie-icon.png` per favicon, top bar `.brand-icon` e fallback.
+
+### Changed
+- **Metadati e copy mascotte predefinita (`src-tauri/src/mascot/mod.rs`, `src-tauri/src/acp/skills_mcp.rs`, `src/lib/i18n.tsx`):** rinominata la mascotte predefinita `default` da `Bit` a `Roomie` (mantenendo la geometria pixel-art JSON per la compatibilità con la clonazione `baseId: "default"` nella skill `mascot-designer`).
+
 ### Fixed
 - **Animazione di apertura e chiusura del drawer più fluida (`src/styles/tokens.css`, `src/styles/shell.css`, `src/hooks/useDrawerLifecycle.ts`, `src/components/CollapsedHandle.tsx`, `src/components/BitMascot.tsx`, `src/App.tsx`, `src-tauri/src/platform/mod.rs`, `src-tauri/src/platform/linux.rs`, `src-tauri/src/platform/windows.rs`, `src-tauri/src/lib.rs`):**
   - Promosso `.drawer-shell` su layer GPU dedicato (`translate3d`, `will-change: transform`, `backface-visibility: hidden`, `contain: layout style`), centratura pulita senza `translateX(-50%)`, curve asimmetriche (`240 ms` apertura / `190 ms` chiusura) e transizione pura `transform` in modalità Tauri evitando l'animazione simultanea di `opacity` sulla finestra trasparente.

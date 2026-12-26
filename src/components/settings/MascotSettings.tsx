@@ -207,6 +207,8 @@ export function MascotSettings({
                             harnessId={activeHarnessId}
                             emotion={previewEmotion}
                             mascot={m}
+                            framing="portrait"
+                            animatePreview
                           />
                         </div>
                         <div className="mascot-card-meta">

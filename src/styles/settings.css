@@ -828,10 +828,10 @@ textarea.text-input {
 }
 
 .mascot-card-preview {
-  width: 48px;
-  height: 48px;
+  width: 58px;
+  height: 58px;
   border-radius: var(--radius-sm);
-  background: var(--bg-surface);
+  background: radial-gradient(circle at 50% 35%, #23264f 0%, #141528 70%, var(--bg-surface) 100%);
   border: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;

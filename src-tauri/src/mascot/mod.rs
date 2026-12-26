@@ -233,8 +233,8 @@ pub fn default_mascot_definition() -> MascotDefinition {
 
     MascotDefinition {
         id: DEFAULT_MASCOT_ID.to_string(),
-        name: "Bit".to_string(),
-        description: "Mascotte pixel-art predefinita di Roomie.".to_string(),
+        name: "Roomie".to_string(),
+        description: "Mascotte 3D predefinita di Roomie.".to_string(),
         source: MASCOT_SOURCE_BUILTIN.to_string(),
         grid_size: DEFAULT_GRID_SIZE,
         body,

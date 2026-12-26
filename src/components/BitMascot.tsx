@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { formatMessage, useI18n } from "@/lib/i18n";
 import type {
   DrawerActivityStatus,
@@ -7,6 +7,10 @@ import type {
   PixelRect,
 } from "@/types";
 import type { BitMascotEmotion } from "@/lib/mascotEmotion";
+
+const RoomieMascot3D = lazy(() =>
+  import("./RoomieMascot3D").then((m) => ({ default: m.RoomieMascot3D })),
+);
 
 export type { BitMascotEmotion };
 
@@ -111,10 +115,14 @@ function renderPixelRects(
 interface BitMascotProps {
   state: BitMascotState;
   harnessId: string;
-  /** Definizione mascotte attiva (se assente o "default" usa Bit integrato). */
+  /** Definizione mascotte attiva (se assente o "default" usa Roomie 3D integrato). */
   mascot?: MascotDefinition | null;
   /** Emozione temporanea espressa dall'agente attivo tramite `:emotion:`. */
   emotion?: BitMascotEmotion | null;
+  /** Inquadratura per la mascotte 3D predefinita (`portrait` o `full`). */
+  framing?: "portrait" | "full";
+  /** Mantiene attiva l'animazione anche in anteprime non interattive (es. Impostazioni). */
+  animatePreview?: boolean;
   /** Versione compatta (senza micro-icone fluttuanti né interazione). */
   compact?: boolean;
   /** Abilita eye-tracking, blink e reazioni al click (solo per il corpo principale). */
@@ -127,6 +135,8 @@ export function BitMascot({
   harnessId,
   mascot = null,
   emotion = null,
+  framing = "portrait",
+  animatePreview = false,
   compact = false,
   interactive = false,
   className = "",
@@ -338,10 +348,97 @@ export function BitMascot({
   const visorX = Math.max(2, Math.round(gridSize * 0.2));
   const visorW = Math.max(4, gridSize - visorX * 2);
 
-  const labelName = isCustomMascot && mascot ? mascot.name : "Bit";
+  const labelName = isCustomMascot && mascot ? mascot.name : "Roomie";
   const statusLabel = effectiveEmotion
     ? t.mascot.emotion[effectiveEmotion]
     : t.mascot.status[state];
+
+  const default3dFallback = (
+    <div
+      className={`roomie-3d-stage${isFullAuto ? " is-full-auto" : ""} ${className}`.trim()}
+      aria-hidden={interactive ? true : undefined}
+      aria-label={
+        interactive
+          ? undefined
+          : formatMessage(t.mascot.ariaLabel, {
+              name: labelName,
+              status: statusLabel,
+            })
+      }
+      role={interactive ? undefined : "img"}
+    >
+      <img
+        src="/roomie-icon.png"
+        alt=""
+        className="roomie-mascot-fallback"
+        draggable={false}
+      />
+    </div>
+  );
+
+  // Default Roomie mascot: crisp icon in compact mode, interactive 3D WebGL otherwise.
+  if (!isCustomMascot) {
+    if (compact) {
+      return (
+        <img
+          src="/roomie-icon.png"
+          alt={formatMessage(t.mascot.ariaLabel, {
+            name: labelName,
+            status: statusLabel,
+          })}
+          className={`roomie-brand-img ${className}`.trim()}
+          draggable={false}
+        />
+      );
+    }
+
+    const mascot3d = (
+      <Suspense fallback={default3dFallback}>
+        <RoomieMascot3D
+          state={state}
+          harnessId={harnessId}
+          emotion={emotion}
+          reaction={reaction}
+          framing={framing}
+          interactive={interactive}
+          animatePreview={animatePreview}
+          className={className}
+        />
+      </Suspense>
+    );
+
+    if (!interactive) {
+      return (
+        <div
+          className="bit-mascot-stage"
+          aria-label={formatMessage(t.mascot.ariaLabel, {
+            name: labelName,
+            status: statusLabel,
+          })}
+          role="img"
+        >
+          {mascot3d}
+        </div>
+      );
+    }
+
+    return (
+      <div ref={containerRef} className="bit-mascot-stage">
+        <button
+          type="button"
+          className="bit-mascot-btn"
+          onClick={handleInteract}
+          title={formatMessage(t.mascot.interactTitle, { name: labelName })}
+          aria-label={formatMessage(t.mascot.interactAriaLabel, {
+            name: labelName,
+            status: statusLabel,
+          })}
+        >
+          {mascot3d}
+        </button>
+      </div>
+    );
+  }
 
   const svg = (
     <svg

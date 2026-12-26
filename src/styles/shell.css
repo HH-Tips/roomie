@@ -431,14 +431,22 @@ body.preview-stage .drawer-shell:not(.is-window-mode) .drawer-chassis {
 .brand-icon {
   width: 24px;
   height: 24px;
+  padding: 0;
   border-radius: 6px;
-  background: var(--bg-surface);
+  background: transparent;
   border: 1px solid var(--border-subtle);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   overflow: hidden;
+}
+
+.roomie-brand-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .brand-name {
@@ -814,10 +822,10 @@ html.dark .perm-badge.full_auto {
 
 .companion-avatar-box {
   position: relative;
-  width: 54px;
-  height: 54px;
+  width: 60px;
+  height: 60px;
   border-radius: var(--radius-md);
-  background: var(--bg-panel-low);
+  background: radial-gradient(circle at 50% 35%, #23264f 0%, #141528 70%, var(--bg-panel-low) 100%);
   border: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -1753,4 +1761,54 @@ html.dark .perm-badge.full_auto {
   height: 20px;
   pointer-events: none;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.28));
+}
+
+/* ==========================================================================
+   3D Roomie Mascot Stage & Fallback
+   ========================================================================== */
+
+.roomie-3d-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 35%, rgba(82, 86, 178, 0.22) 0%, rgba(18, 19, 36, 0.1) 70%, transparent 100%);
+}
+
+.roomie-3d-stage.is-full-auto {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--dot-coral) 82%, transparent),
+    0 0 10px color-mix(in srgb, var(--dot-coral) 28%, transparent);
+}
+
+.roomie-mascot-fallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 1;
+  transition: opacity 220ms var(--ease-state);
+  pointer-events: none;
+}
+
+.roomie-mascot-fallback.is-hidden {
+  opacity: 0;
+}
+
+.roomie-3d-canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0;
+  transition: opacity 220ms var(--ease-state);
+  pointer-events: none;
+}
+
+.roomie-3d-canvas.is-ready {
+  opacity: 1;
 }
