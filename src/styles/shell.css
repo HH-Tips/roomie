@@ -825,7 +825,7 @@ html.dark .perm-badge.full_auto {
   width: 60px;
   height: 60px;
   border-radius: var(--radius-md);
-  background: radial-gradient(circle at 50% 35%, #23264f 0%, #141528 70%, var(--bg-panel-low) 100%);
+  background: linear-gradient(180deg, #090c22 0%, #111538 54%, #1e1948 100%);
   border: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -1776,7 +1776,7 @@ html.dark .perm-badge.full_auto {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 50% 35%, rgba(82, 86, 178, 0.22) 0%, rgba(18, 19, 36, 0.1) 70%, transparent 100%);
+  background: linear-gradient(180deg, #090c22 0%, #111538 54%, #1e1948 100%);
 }
 
 .roomie-3d-stage.is-full-auto {

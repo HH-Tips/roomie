@@ -12,6 +12,9 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
   - Generate tutte le icone dell'app con angoli arrotondati anti-aliased da `roomie.jpeg`: `src-tauri/icons/icon.png` (`512×512`), `32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.ico` multi-size (`16–256 px`) e `public/roomie-icon.png` per favicon, top bar `.brand-icon` e fallback.
 
 ### Changed
+- **Resa 3D fedele ai render Blender v4 (`public/models/roomie.glb`, `src/components/RoomieMascot3D.tsx`, `src/styles/shell.css`, `src/styles/chat.css`, `src/styles/settings.css`):**
+  - Ri-esportato `public/models/roomie.glb` da `Roomie.blend` v4 con `Subsurf` a livello 1 (`export_apply=True`, `3.16 MB`) e `TEXCOORD_0` preservate su occhi, sorriso e padiglioni auricolari mantenendo lo scheletro a 15 ossa e i 7 materiali.
+  - Sostituito `RoomEnvironment` con un ambiente PMREM dark-studio custom a 5 softbox HDR (`AgXToneMapping`, esposizione `1.08`), materiali fisici a doppia finitura (titanio satinato e nero opaco), shader GLSL per gradiente ambra miele con scanline OLED e aloni additive bloom, visiera lucida con riflesso superiore, inquadrature `portrait` (`fov 25`) e `full` (`fov 33` con shadow/glow sul pavimento), sfondo studio indaco verticale, rimozione delle stelle viola fisse e mantenimento di `Full-Auto` e badge di stato attivi.
 - **Metadati e copy mascotte predefinita (`src-tauri/src/mascot/mod.rs`, `src-tauri/src/acp/skills_mcp.rs`, `src/lib/i18n.tsx`):** rinominata la mascotte predefinita `default` da `Bit` a `Roomie` (mantenendo la geometria pixel-art JSON per la compatibilità con la clonazione `baseId: "default"` nella skill `mascot-designer`).
 
 ### Fixed
