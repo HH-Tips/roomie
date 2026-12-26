@@ -1449,33 +1449,33 @@ export function RoomieMascot3D({
         const cloned = gltf.scene.clone(true);
         modelRoot = cloned;
 
-        // Exact 2-finish Blender v4 materials lifted to match Cycles AgX midtones.
+        // Exact 2-finish Blender v4 materials: deeper matte black & more polished titanium.
         const titaniumMat = trackMat(
           new THREE.MeshPhysicalMaterial({
-            color: new THREE.Color().setRGB(0.32, 0.34, 0.39, THREE.LinearSRGBColorSpace),
-            metalness: 0.8,
-            roughness: 0.27,
-            clearcoat: 0.16,
-            clearcoatRoughness: 0.22,
-            envMapIntensity: 1.45,
+            color: new THREE.Color().setRGB(0.36, 0.38, 0.44, THREE.LinearSRGBColorSpace),
+            metalness: 0.88,
+            roughness: 0.17,
+            clearcoat: 0.38,
+            clearcoatRoughness: 0.12,
+            envMapIntensity: 1.65,
           }),
         );
         const matteBlackMat = trackMat(
           new THREE.MeshPhysicalMaterial({
-            color: new THREE.Color().setRGB(0.042, 0.046, 0.058, THREE.LinearSRGBColorSpace),
+            color: new THREE.Color().setRGB(0.019, 0.021, 0.027, THREE.LinearSRGBColorSpace),
             metalness: 0.0,
-            roughness: 0.68,
-            specularIntensity: 0.25,
-            envMapIntensity: 0.85,
+            roughness: 0.72,
+            specularIntensity: 0.18,
+            envMapIntensity: 0.62,
           }),
         );
         const darkBezelMat = trackMat(
           new THREE.MeshPhysicalMaterial({
-            color: new THREE.Color().setRGB(0.022, 0.025, 0.034, THREE.LinearSRGBColorSpace),
+            color: new THREE.Color().setRGB(0.01, 0.012, 0.016, THREE.LinearSRGBColorSpace),
             metalness: 0.0,
-            roughness: 0.72,
-            specularIntensity: 0.16,
-            envMapIntensity: 0.65,
+            roughness: 0.76,
+            specularIntensity: 0.12,
+            envMapIntensity: 0.48,
           }),
         );
         const screenBackingMat = trackMat(
