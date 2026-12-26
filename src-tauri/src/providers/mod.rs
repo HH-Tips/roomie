@@ -1107,10 +1107,7 @@ mod tests {
                 let mut req = Vec::new();
                 let mut buf = [0u8; 4096];
                 let mut expected_total: Option<usize> = None;
-                loop {
-                    let Ok(n) = stream.read(&mut buf) else {
-                        break;
-                    };
+                while let Ok(n) = stream.read(&mut buf) {
                     if n == 0 {
                         break;
                     }
