@@ -2002,6 +2002,25 @@ impl LinuxScreenshot {
 
 impl ScreenshotBackend for LinuxScreenshot {
     fn capture_region_png_base64(&self) -> AppResult<String> {
+        use base64::Engine;
+
+        // Su compositor wlroots (Sway, Hyprland, ecc.) `slurp` + `grim` catturano la regione in stdout.
+        if let Ok(slurp_out) = Command::new("slurp").output() {
+            if slurp_out.status.success() {
+                let geometry = String::from_utf8_lossy(&slurp_out.stdout).trim().to_string();
+                if !geometry.is_empty() {
+                    if let Ok(grim_out) = Command::new("grim").args(["-g", &geometry, "-"]).output()
+                    {
+                        if grim_out.status.success() && !grim_out.stdout.is_empty() {
+                            return Ok(
+                                base64::engine::general_purpose::STANDARD.encode(grim_out.stdout)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
         self.capture_via_temp_file(&[
             (
                 "spectacle",

@@ -140,6 +140,29 @@ export interface Translations {
     opencodeRefreshFailedNotice: string;
     handoffTerminalStartedNotice: string;
     handoffIdeOpenedNotice: string;
+    secretGuardTitle: string;
+    secretGuardSubtitle: string;
+    secretGuardRedactAndSend: string;
+    secretGuardSendAnyway: string;
+    secretGuardMoreCount: string;
+    captureRegionAriaLabel: string;
+    captureRegionTitle: string;
+    captureRegionAttachedNotice: string;
+    cwdPopoverAriaLabel: string;
+    cwdPinnedGroup: string;
+    cwdRecentGroup: string;
+    cwdBrowseFolder: string;
+    cwdPinAriaLabel: string;
+    cwdUnpinAriaLabel: string;
+    cwdRemoveRecentAriaLabel: string;
+    cwdNoRecents: string;
+    authRequiredBannerText: string;
+    opencodeFallbackBannerTitle: string;
+    opencodeFallbackBannerDesc: string;
+    opencodeFallbackEnableBtn: string;
+    opencodeFallbackRevertBtn: string;
+    opencodeFallbackEnabledNotice: string;
+    opencodeFallbackRevertedNotice: string;
     contextMenu: {
       replyQuote: string;
       copyLink: string;
@@ -207,6 +230,10 @@ export interface Translations {
     copyCodeAriaLabel: string;
     copyMessageAriaLabel: string;
     replyMessageAriaLabel: string;
+    copyDiffAriaLabel: string;
+    copyDiffTitle: string;
+    openDiffInIdeAriaLabel: string;
+    openDiffInIdeTitle: string;
     attachmentsAriaLabel: string;
     openImagePreviewAriaLabel: string;
     closeImagePreviewAriaLabel: string;
@@ -425,6 +452,34 @@ export interface Translations {
       testing: string;
       testConnection: string;
       handshakeCompleted: string;
+      signInInTerminal: string;
+      waitingForTerminalAuth: string;
+      terminalAuthLaunched: string;
+      opencodeFallbackTitle: string;
+      opencodeFallbackDesc: string;
+      opencodeFallbackActiveDesc: string;
+      opencodeFallbackEnable: string;
+      opencodeFallbackRevert: string;
+      customBadge: string;
+      editCustomAdapter: string;
+      deleteCustomAdapter: string;
+      customAdaptersGroupTitle: string;
+      customAdaptersIntro: string;
+      customAdapterIdPlaceholder: string;
+      customAdapterNamePlaceholder: string;
+      customAdapterCommandPlaceholder: string;
+      customAdapterArgsPlaceholder: string;
+      customAdapterEnvLabel: string;
+      customAdapterResumePlaceholder: string;
+      customAdapterAddButton: string;
+      customAdapterUpdateButton: string;
+      customAdapterSavedNotice: string;
+      customAdapterDeletedNotice: string;
+      customAdapterInvalidIdError: string;
+      customAdapterReservedIdError: string;
+      customAdapterCommandRequiredError: string;
+      customAdapterNameRequiredError: string;
+      customAdapterInvalidEnvLineError: string;
     };
     providers: {
       intro: string;
@@ -676,6 +731,29 @@ const en: Translations = {
     opencodeRefreshFailedNotice: "Failed to refresh OpenCode: {error}",
     handoffTerminalStartedNotice: "ACP session closed and external terminal launched.",
     handoffIdeOpenedNotice: "External IDE opened on the session cwd.",
+    secretGuardTitle: "Potential secret detected ({count})",
+    secretGuardSubtitle: "Review before sending to the agent. Detected tokens can be redacted locally.",
+    secretGuardRedactAndSend: "Redact & send ([REDACTED])",
+    secretGuardSendAnyway: "Send anyway",
+    secretGuardMoreCount: "+{count} more",
+    captureRegionAriaLabel: "Capture screen region",
+    captureRegionTitle: "Capture a screen area and attach it",
+    captureRegionAttachedNotice: "Screen region attached.",
+    cwdPopoverAriaLabel: "Working directory selector",
+    cwdPinnedGroup: "Pinned",
+    cwdRecentGroup: "Recent",
+    cwdBrowseFolder: "Browse folder…",
+    cwdPinAriaLabel: "Pin directory {path}",
+    cwdUnpinAriaLabel: "Unpin directory {path}",
+    cwdRemoveRecentAriaLabel: "Remove {path} from recent directories",
+    cwdNoRecents: "No recent directories yet.",
+    authRequiredBannerText: "{name} requires authentication before sending prompts.",
+    opencodeFallbackBannerTitle: "OpenCode ignored OPENCODE_CONFIG_CONTENT",
+    opencodeFallbackBannerDesc: "Missing providers: {ids}. You can enable a reversible block in opencode.json using only {env:...} placeholders (no plaintext keys).",
+    opencodeFallbackEnableBtn: "Enable reversible fallback",
+    opencodeFallbackRevertBtn: "Revert fallback",
+    opencodeFallbackEnabledNotice: "Reversible OpenCode fallback enabled in {path}.",
+    opencodeFallbackRevertedNotice: "Managed OpenCode fallback removed from opencode.json.",
     contextMenu: {
       replyQuote: "Reply quoting",
       copyLink: "Copy link",
@@ -764,6 +842,10 @@ const en: Translations = {
     copyCodeAriaLabel: "Copy code",
     copyMessageAriaLabel: "Copy message",
     replyMessageAriaLabel: "Reply to message",
+    copyDiffAriaLabel: "Copy unified diff for {path}",
+    copyDiffTitle: "Copy diff",
+    openDiffInIdeAriaLabel: "Open {path} in IDE",
+    openDiffInIdeTitle: "Open in IDE",
     attachmentsAriaLabel: "Message attachments",
     openImagePreviewAriaLabel: "Preview image {name}",
     closeImagePreviewAriaLabel: "Close image preview",
@@ -999,6 +1081,34 @@ const en: Translations = {
       testing: "Testing…",
       testConnection: "Test connection",
       handshakeCompleted: "Initialize handshake completed.",
+      signInInTerminal: "Sign in in terminal",
+      waitingForTerminalAuth: "Waiting for sign-in in terminal… rechecking automatically.",
+      terminalAuthLaunched: "Terminal opened with: {command}",
+      opencodeFallbackTitle: "OPENCODE_CONFIG_CONTENT fallback",
+      opencodeFallbackDesc: "Writes only {env:...} placeholders (never plaintext API keys) to your global opencode.json and can be reverted anytime.",
+      opencodeFallbackActiveDesc: "Active fallback in {path} (managed: {ids}).",
+      opencodeFallbackEnable: "Enable reversible fallback",
+      opencodeFallbackRevert: "Revert fallback",
+      customBadge: "Custom",
+      editCustomAdapter: "Edit adapter",
+      deleteCustomAdapter: "Delete adapter",
+      customAdaptersGroupTitle: "Custom ACP v1 Adapters",
+      customAdaptersIntro: "Add or edit generic ACP v1 stdio adapters without restarting roomie or editing config.toml manually.",
+      customAdapterIdPlaceholder: "id (e.g. my-agent)",
+      customAdapterNamePlaceholder: "Display name",
+      customAdapterCommandPlaceholder: "Command (e.g. my-agent-acp)",
+      customAdapterArgsPlaceholder: "Arguments (e.g. --stdio)",
+      customAdapterEnvLabel: "Optional environment variables (KEY=VALUE, use {env:VAR_NAME} for secrets)",
+      customAdapterResumePlaceholder: "Optional resume template (e.g. my-agent --session {sessionId})",
+      customAdapterAddButton: "Add custom adapter",
+      customAdapterUpdateButton: "Update adapter",
+      customAdapterSavedNotice: "Custom adapter '{id}' saved and reloaded.",
+      customAdapterDeletedNotice: "Custom adapter '{id}' deleted.",
+      customAdapterInvalidIdError: "Adapter ID: use only letters, numbers, '-' or '_'.",
+      customAdapterReservedIdError: "That ID is reserved for a built-in harness.",
+      customAdapterCommandRequiredError: "Enter a command for the custom adapter.",
+      customAdapterNameRequiredError: "Enter a display name for the custom adapter.",
+      customAdapterInvalidEnvLineError: "Invalid env line: '{line}'. Use KEY=VALUE format.",
     },
     providers: {
       intro: "Remote providers injected automatically into OpenCode. API keys stay in the OS keyring and are never written to disk.",
@@ -1250,6 +1360,29 @@ const it: Translations = {
     opencodeRefreshFailedNotice: "Impossibile aggiornare OpenCode: {error}",
     handoffTerminalStartedNotice: "Sessione ACP chiusa e terminale esterno avviato.",
     handoffIdeOpenedNotice: "IDE esterno aperto sulla cwd della sessione.",
+    secretGuardTitle: "Possibile segreto rilevato ({count})",
+    secretGuardSubtitle: "Controlla prima di inviare all'agente. I token rilevati possono essere oscurati localmente.",
+    secretGuardRedactAndSend: "Oscura e invia ([REDACTED])",
+    secretGuardSendAnyway: "Invia comunque",
+    secretGuardMoreCount: "+{count} altri",
+    captureRegionAriaLabel: "Cattura area schermo",
+    captureRegionTitle: "Cattura una regione dello schermo e allegala",
+    captureRegionAttachedNotice: "Area dello schermo allegata.",
+    cwdPopoverAriaLabel: "Selettore directory di lavoro",
+    cwdPinnedGroup: "Fissate",
+    cwdRecentGroup: "Recenti",
+    cwdBrowseFolder: "Sfoglia cartella…",
+    cwdPinAriaLabel: "Fissa directory {path}",
+    cwdUnpinAriaLabel: "Rimuovi pin da {path}",
+    cwdRemoveRecentAriaLabel: "Rimuovi {path} dalle recenti",
+    cwdNoRecents: "Nessuna directory recente.",
+    authRequiredBannerText: "{name} richiede l'autenticazione prima di inviare prompt.",
+    opencodeFallbackBannerTitle: "OpenCode ha ignorato OPENCODE_CONFIG_CONTENT",
+    opencodeFallbackBannerDesc: "Provider mancanti: {ids}. Puoi abilitare un blocco reversibile in opencode.json con soli placeholder {env:...} (nessuna API key in chiaro).",
+    opencodeFallbackEnableBtn: "Abilita fallback reversibile",
+    opencodeFallbackRevertBtn: "Ripristina fallback",
+    opencodeFallbackEnabledNotice: "Fallback reversibile OpenCode attivato in {path}.",
+    opencodeFallbackRevertedNotice: "Fallback gestito OpenCode rimosso da opencode.json.",
     contextMenu: {
       replyQuote: "Rispondi citando",
       copyLink: "Copia link",
@@ -1338,6 +1471,10 @@ const it: Translations = {
     copyCodeAriaLabel: "Copia codice",
     copyMessageAriaLabel: "Copia messaggio",
     replyMessageAriaLabel: "Rispondi al messaggio",
+    copyDiffAriaLabel: "Copia diff unificato per {path}",
+    copyDiffTitle: "Copia diff",
+    openDiffInIdeAriaLabel: "Apri {path} nell'IDE",
+    openDiffInIdeTitle: "Apri nell'IDE",
     attachmentsAriaLabel: "Allegati del messaggio",
     openImagePreviewAriaLabel: "Anteprima immagine {name}",
     closeImagePreviewAriaLabel: "Chiudi anteprima immagine",
@@ -1573,6 +1710,34 @@ const it: Translations = {
       testing: "Verifica…",
       testConnection: "Verifica connessione",
       handshakeCompleted: "Handshake initialize completato.",
+      signInInTerminal: "Accedi nel terminale",
+      waitingForTerminalAuth: "In attesa di login nel terminale… verifica automatica in corso.",
+      terminalAuthLaunched: "Terminale aperto con: {command}",
+      opencodeFallbackTitle: "Fallback OPENCODE_CONFIG_CONTENT",
+      opencodeFallbackDesc: "Scrive solo placeholder {env:...} (mai API key in chiaro) in opencode.json globale; sempre reversibile.",
+      opencodeFallbackActiveDesc: "Fallback attivo in {path} (gestiti: {ids}).",
+      opencodeFallbackEnable: "Abilita fallback reversibile",
+      opencodeFallbackRevert: "Ripristina fallback",
+      customBadge: "Custom",
+      editCustomAdapter: "Modifica adapter",
+      deleteCustomAdapter: "Elimina adapter",
+      customAdaptersGroupTitle: "Adapter ACP v1 custom",
+      customAdaptersIntro: "Aggiungi o modifica adapter ACP v1 stdio generici a caldo senza riavviare roomie né modificare config.toml a mano.",
+      customAdapterIdPlaceholder: "id (es. my-agent)",
+      customAdapterNamePlaceholder: "Nome visualizzato",
+      customAdapterCommandPlaceholder: "Comando (es. my-agent-acp)",
+      customAdapterArgsPlaceholder: "Argomenti (es. --stdio)",
+      customAdapterEnvLabel: "Variabili ambiente opzionali (KEY=VALUE, usa {env:VAR_NAME} per segreti)",
+      customAdapterResumePlaceholder: "Template resume opzionale (es. my-agent --session {sessionId})",
+      customAdapterAddButton: "Aggiungi adapter custom",
+      customAdapterUpdateButton: "Aggiorna adapter",
+      customAdapterSavedNotice: "Adapter custom '{id}' salvato e ricaricato.",
+      customAdapterDeletedNotice: "Adapter custom '{id}' eliminato.",
+      customAdapterInvalidIdError: "ID adapter: usa solo lettere, numeri, '-' o '_'.",
+      customAdapterReservedIdError: "Questo ID è riservato a un harness integrato.",
+      customAdapterCommandRequiredError: "Inserisci un comando per l'adapter custom.",
+      customAdapterNameRequiredError: "Inserisci un nome visualizzato per l'adapter custom.",
+      customAdapterInvalidEnvLineError: "Riga env non valida: '{line}'. Usa il formato KEY=VALUE.",
     },
     providers: {
       intro: "Provider remoti iniettati automaticamente in OpenCode. Le API key restano nel keyring di sistema e non vengono mai scritte su disco.",

@@ -5,6 +5,7 @@ import type {
   AcpStreamEvent,
   ContentBlock,
   CreateSessionResponse,
+  CustomAdapterConfig,
   CustomProviderConfig,
   DrawerSettings,
   DrawerState,
@@ -20,9 +21,11 @@ import type {
   McpDeleteRequest,
   McpSaveRequest,
   McpServerConfig,
+  OpencodeFallbackStatus,
   PathMatch,
   PermissionDecision,
   PermissionProfile,
+  RecentCwdEntry,
   RuntimeInfo,
   SaveProviderResponse,
   SecretFinding,
@@ -349,6 +352,31 @@ export const ipc = {
     });
   },
 
+  async launchTerminalAuth(harnessId: string, cwd?: string): Promise<string> {
+    requireTauri();
+    return invoke<string>("acp_launch_terminal_auth", {
+      harnessId,
+      cwd: cwd && cwd.trim() ? cwd.trim() : null,
+    });
+  },
+
+  async listCustomAdapters(): Promise<CustomAdapterConfig[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<CustomAdapterConfig[]>("custom_adapters_list");
+  },
+
+  async saveCustomAdapter(
+    adapter: CustomAdapterConfig,
+  ): Promise<CustomAdapterConfig[]> {
+    requireTauri();
+    return invoke<CustomAdapterConfig[]>("custom_adapters_save", { adapter });
+  },
+
+  async deleteCustomAdapter(id: string): Promise<CustomAdapterConfig[]> {
+    requireTauri();
+    return invoke<CustomAdapterConfig[]>("custom_adapters_delete", { id });
+  },
+
   async listProviders(): Promise<CustomProviderConfig[]> {
     requireTauri();
     return invoke<CustomProviderConfig[]>("providers_list");
@@ -405,6 +433,23 @@ export const ipc = {
     return invoke<LocalDiscoveryCandidate[]>("providers_discover_local");
   },
 
+  async getOpencodeFallbackStatus(): Promise<OpencodeFallbackStatus> {
+    if (!isTauriRuntime()) {
+      return { active: false, configPath: "", managedProviderIds: [] };
+    }
+    return invoke<OpencodeFallbackStatus>("providers_opencode_fallback_status");
+  },
+
+  async applyOpencodeFallback(): Promise<OpencodeFallbackStatus> {
+    requireTauri();
+    return invoke<OpencodeFallbackStatus>("providers_apply_opencode_fallback");
+  },
+
+  async removeOpencodeFallback(): Promise<OpencodeFallbackStatus> {
+    requireTauri();
+    return invoke<OpencodeFallbackStatus>("providers_remove_opencode_fallback");
+  },
+
   async getDefaultCwd(): Promise<string> {
     requireTauri();
     return invoke<string>("context_default_cwd");
@@ -419,6 +464,31 @@ export const ipc = {
       initialDir: initialDir ?? null,
       title: title ?? null,
     });
+  },
+
+  async captureRegion(): Promise<ImageFileData> {
+    requireTauri();
+    return invoke<ImageFileData>("context_capture_region");
+  },
+
+  async listRecentCwds(): Promise<RecentCwdEntry[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<RecentCwdEntry[]>("context_list_recent_cwds");
+  },
+
+  async recordRecentCwd(path: string): Promise<RecentCwdEntry[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<RecentCwdEntry[]>("context_record_recent_cwd", { path });
+  },
+
+  async setCwdPinned(path: string, pinned: boolean): Promise<RecentCwdEntry[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<RecentCwdEntry[]>("context_set_cwd_pinned", { path, pinned });
+  },
+
+  async removeRecentCwd(path: string): Promise<RecentCwdEntry[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<RecentCwdEntry[]>("context_remove_recent_cwd", { path });
   },
 
   async searchPaths(cwd: string, query: string): Promise<PathMatch[]> {

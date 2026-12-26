@@ -34,6 +34,7 @@ export type {
   AttachedFileItem,
   ImageFileData,
   PathMatch,
+  RecentCwdEntry,
   SecretFinding,
   SttBackendKind,
   SttConfig,
@@ -62,6 +63,7 @@ export type {
   CustomModelConfig,
   CustomProviderConfig,
   LocalDiscoveryCandidate,
+  OpencodeFallbackStatus,
   ProviderProtocol,
   SaveProviderResponse,
 } from "./providers";

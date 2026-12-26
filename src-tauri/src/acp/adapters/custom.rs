@@ -18,6 +18,29 @@ impl CustomAcpAdapter {
     }
 }
 
+fn resolve_env_placeholders(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("{env:") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 5..];
+        if let Some(end) = after.find('}') {
+            let var_name = after[..end].trim();
+            if !var_name.is_empty() {
+                if let Ok(val) = std::env::var(var_name) {
+                    out.push_str(&val);
+                }
+            }
+            rest = &after[end + 1..];
+        } else {
+            out.push_str(&rest[start..]);
+            rest = "";
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 impl HarnessAdapter for CustomAcpAdapter {
     fn id(&self) -> &str {
         &self.config.id
@@ -70,10 +93,17 @@ impl HarnessAdapter for CustomAcpAdapter {
             ));
         }
 
+        let resolved_env = self
+            .config
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), resolve_env_placeholders(v)))
+            .collect();
+
         Ok(SpawnSpec {
             command: self.config.command.clone(),
             args: self.config.args.clone(),
-            env: self.config.env.clone(),
+            env: resolved_env,
             cwd: Some(cwd.to_string_lossy().into_owned()),
         })
     }
@@ -88,5 +118,44 @@ impl HarnessAdapter for CustomAcpAdapter {
             crate::platform::quote_shell_arg(&self.config.command),
             quoted_id
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn custom_adapter_validation_and_env_placeholder_resolution() {
+        let mut env = BTreeMap::new();
+        env.insert("SAFE_VAR".into(), "{env:ROOMIE_TEST_CUSTOM_ENV}".into());
+        let valid = CustomAdapterConfig {
+            id: "my-agent".into(),
+            display_name: "My Agent".into(),
+            command: "my-agent-acp".into(),
+            args: vec!["--stdio".into()],
+            env,
+            resume_template: Some("my-agent --resume {sessionId}".into()),
+        };
+        assert!(valid.validate().is_ok());
+
+        let mut reserved = valid.clone();
+        reserved.id = "opencode".into();
+        assert!(reserved.validate().is_err());
+
+        let mut secret_env = valid.clone();
+        secret_env
+            .env
+            .insert("TOKEN".into(), "sk-1234567890abcdef".into());
+        assert!(secret_env.validate().is_err());
+
+        assert!(
+            resolve_env_placeholders("prefix-{env:PATH}-suffix").contains("prefix-")
+        );
+        assert_eq!(
+            resolve_env_placeholders("literal-value"),
+            "literal-value"
+        );
     }
 }

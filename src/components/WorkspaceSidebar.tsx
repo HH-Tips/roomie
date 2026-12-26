@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   Check,
+  ChevronDown,
   Copy,
   FolderOpen,
   FolderSearch,
   History,
   Pencil,
+  Pin,
   Search,
   SquarePen,
   Trash2,
@@ -23,6 +25,7 @@ import type {
   HistoryItem,
   HistorySearchHit,
   MascotDefinition,
+  RecentCwdEntry,
 } from "@/types";
 
 const HISTORY_PAGE_SIZE = 40;
@@ -46,8 +49,12 @@ interface WorkspaceSidebarProps {
   cwd: string;
   cwdCopied: boolean;
   cwdChangeDisabled?: boolean;
+  recentCwds?: RecentCwdEntry[];
   onCopyCwd: () => void;
   onChangeCwd: () => void;
+  onSelectCwd?: (path: string) => void;
+  onTogglePinCwd?: (path: string, pinned: boolean) => void;
+  onRemoveRecentCwd?: (path: string) => void;
   onSelectHarness: (harnessId: string) => void;
   onNewChat: () => void;
   items: HistoryItem[];
@@ -81,8 +88,12 @@ export function WorkspaceSidebar({
   cwd,
   cwdCopied,
   cwdChangeDisabled = false,
+  recentCwds = [],
   onCopyCwd,
   onChangeCwd,
+  onSelectCwd,
+  onTogglePinCwd,
+  onRemoveRecentCwd,
   onSelectHarness,
   onNewChat,
   items,
@@ -104,10 +115,57 @@ export function WorkspaceSidebar({
   const [draftTitle, setDraftTitle] = useState("");
   const [visibleLimit, setVisibleLimit] = useState(HISTORY_PAGE_SIZE);
   const [isResizing, setIsResizing] = useState(false);
+  const [cwdPopoverOpen, setCwdPopoverOpen] = useState(false);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const cwdPopoverRef = useRef<HTMLDivElement | null>(null);
   const skipBlurCommitRef = useRef(false);
   const resizeStartRef = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  useEffect(() => {
+    if (!cwdPopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        cwdPopoverRef.current &&
+        !cwdPopoverRef.current.contains(e.target as Node)
+      ) {
+        setCwdPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setCwdPopoverOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [cwdPopoverOpen]);
+
+  const pinnedCwds = useMemo(
+    () => recentCwds.filter((e) => e.pinned),
+    [recentCwds],
+  );
+  const unpinnedCwds = useMemo(
+    () => recentCwds.filter((e) => !e.pinned),
+    [recentCwds],
+  );
+  const currentCwdPinned = useMemo(
+    () => recentCwds.some((e) => e.path === cwd && e.pinned),
+    [recentCwds, cwd],
+  );
+
+  const getCwdBasename = (p: string): string => {
+    const cleaned = p.replace(/[\\/]+$/, "");
+    if (!cleaned) return p;
+    const parts = cleaned.split(/[\\/]/);
+    return parts[parts.length - 1] || p;
+  };
 
   const clampWidth = (raw: number) => {
     const viewportCap =
@@ -359,30 +417,175 @@ export function WorkspaceSidebar({
             )}
 
             {cwd && (
-              <div className={`cwd-pill${cwdCopied ? " is-copied" : ""}`}>
-                <button
-                  type="button"
-                  className="cwd-pill-copy-btn"
-                  title={t.app.copyCwdTitle}
-                  aria-label={t.app.copyCwdTitle}
-                  onClick={onCopyCwd}
-                >
-                  <FolderOpen size={12} className="cwd-pill-icon" aria-hidden="true" />
-                  <span className="cwd-pill-path">{cwd}</span>
-                  <span className="cwd-pill-copy" aria-hidden="true">
-                    {cwdCopied ? <Check size={11} /> : <Copy size={11} />}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="cwd-pill-change-btn"
-                  title={t.app.changeCwdTitle}
-                  aria-label={t.app.changeCwdTitle}
-                  disabled={cwdChangeDisabled}
-                  onClick={onChangeCwd}
-                >
-                  <FolderSearch size={12} aria-hidden="true" />
-                </button>
+              <div
+                ref={cwdPopoverRef}
+                className="cwd-popover-anchor"
+                data-roomie-select-open={cwdPopoverOpen ? "true" : undefined}
+              >
+                <div className={`cwd-pill${cwdCopied ? " is-copied" : ""}${cwdPopoverOpen ? " is-open" : ""}`}>
+                  <button
+                    type="button"
+                    className="cwd-pill-copy-btn"
+                    title={cwd}
+                    aria-label={t.app.cwdPopoverAriaLabel}
+                    aria-expanded={cwdPopoverOpen}
+                    onClick={() => setCwdPopoverOpen((prev) => !prev)}
+                  >
+                    <FolderOpen size={12} className="cwd-pill-icon" aria-hidden="true" />
+                    <span className="cwd-pill-path">{cwd}</span>
+                    <ChevronDown size={11} className="cwd-pill-chevron" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="cwd-pill-change-btn"
+                    title={t.app.copyCwdTitle}
+                    aria-label={t.app.copyCwdTitle}
+                    onClick={onCopyCwd}
+                  >
+                    {cwdCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                  </button>
+                </div>
+
+                {cwdPopoverOpen && (
+                  <div
+                    className="cwd-popover"
+                    role="dialog"
+                    aria-label={t.app.cwdPopoverAriaLabel}
+                  >
+                    <div className="cwd-popover-current">
+                      <span className="cwd-popover-current-path" title={cwd}>
+                        {cwd}
+                      </span>
+                      {onTogglePinCwd && (
+                        <button
+                          type="button"
+                          className={`cwd-popover-icon-btn${currentCwdPinned ? " is-pinned" : ""}`}
+                          title={currentCwdPinned ? t.app.cwdUnpinAriaLabel.replace("{path}", cwd) : t.app.cwdPinAriaLabel.replace("{path}", cwd)}
+                          aria-label={formatMessage(
+                            currentCwdPinned ? t.app.cwdUnpinAriaLabel : t.app.cwdPinAriaLabel,
+                            { path: cwd },
+                          )}
+                          onClick={() => onTogglePinCwd(cwd, !currentCwdPinned)}
+                        >
+                          <Pin size={12} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+
+                    {pinnedCwds.length > 0 && (
+                      <div className="cwd-popover-group">
+                        <span className="cwd-popover-group-label">{t.app.cwdPinnedGroup}</span>
+                        {pinnedCwds.map((entry) => (
+                          <div
+                            key={entry.path}
+                            className={`cwd-popover-item${entry.path === cwd ? " is-active" : ""}`}
+                          >
+                            <button
+                              type="button"
+                              className="cwd-popover-item-main"
+                              title={entry.path}
+                              disabled={cwdChangeDisabled}
+                              onClick={() => {
+                                setCwdPopoverOpen(false);
+                                if (entry.path !== cwd) {
+                                  onSelectCwd?.(entry.path);
+                                }
+                              }}
+                            >
+                              <span className="cwd-popover-item-name">
+                                {getCwdBasename(entry.path)}
+                              </span>
+                              <span className="cwd-popover-item-path">
+                                {entry.path}
+                              </span>
+                            </button>
+                            {onTogglePinCwd && (
+                              <button
+                                type="button"
+                                className="cwd-popover-icon-btn is-pinned"
+                                aria-label={formatMessage(t.app.cwdUnpinAriaLabel, { path: entry.path })}
+                                onClick={() => onTogglePinCwd(entry.path, false)}
+                              >
+                                <Pin size={11} aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {unpinnedCwds.length > 0 && (
+                      <div className="cwd-popover-group">
+                        <span className="cwd-popover-group-label">{t.app.cwdRecentGroup}</span>
+                        {unpinnedCwds.map((entry) => (
+                          <div
+                            key={entry.path}
+                            className={`cwd-popover-item${entry.path === cwd ? " is-active" : ""}`}
+                          >
+                            <button
+                              type="button"
+                              className="cwd-popover-item-main"
+                              title={entry.path}
+                              disabled={cwdChangeDisabled}
+                              onClick={() => {
+                                setCwdPopoverOpen(false);
+                                if (entry.path !== cwd) {
+                                  onSelectCwd?.(entry.path);
+                                }
+                              }}
+                            >
+                              <span className="cwd-popover-item-name">
+                                {getCwdBasename(entry.path)}
+                              </span>
+                              <span className="cwd-popover-item-path">
+                                {entry.path}
+                              </span>
+                            </button>
+                            {onTogglePinCwd && (
+                              <button
+                                type="button"
+                                className="cwd-popover-icon-btn"
+                                aria-label={formatMessage(t.app.cwdPinAriaLabel, { path: entry.path })}
+                                onClick={() => onTogglePinCwd(entry.path, true)}
+                              >
+                                <Pin size={11} aria-hidden="true" />
+                              </button>
+                            )}
+                            {onRemoveRecentCwd && (
+                              <button
+                                type="button"
+                                className="cwd-popover-icon-btn"
+                                aria-label={formatMessage(t.app.cwdRemoveRecentAriaLabel, { path: entry.path })}
+                                onClick={() => onRemoveRecentCwd(entry.path)}
+                              >
+                                <X size={11} aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {pinnedCwds.length === 0 && unpinnedCwds.length === 0 && (
+                      <div className="cwd-popover-empty">{t.app.cwdNoRecents}</div>
+                    )}
+
+                    <div className="cwd-popover-footer">
+                      <button
+                        type="button"
+                        className="cwd-popover-browse-btn"
+                        disabled={cwdChangeDisabled}
+                        onClick={() => {
+                          setCwdPopoverOpen(false);
+                          onChangeCwd();
+                        }}
+                      >
+                        <FolderSearch size={12} aria-hidden="true" />
+                        <span>{t.app.cwdBrowseFolder}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

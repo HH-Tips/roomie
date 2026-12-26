@@ -19,6 +19,15 @@ pub struct HistorySearchHit {
     pub snippet: String,
 }
 
+/// Voce di working directory (`cwd`) recente o fissata in `roomie.db`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentCwdEntry {
+    pub path: String,
+    pub last_used_at: i64,
+    pub pinned: bool,
+}
+
 /// Schema DDL canonico per `roomie.db`.
 pub const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS sessions (
@@ -646,6 +655,115 @@ pub fn search_history_sqlite(
     Ok(Vec::new())
 }
 
+#[cfg(feature = "sqlite")]
+pub fn list_recent_cwds_sqlite(db_path: &Path, limit: usize) -> AppResult<Vec<RecentCwdEntry>> {
+    let conn = initialize_db(db_path)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT path, last_used_at, pinned FROM recent_cwds \
+             ORDER BY pinned DESC, last_used_at DESC LIMIT ?1",
+        )
+        .map_err(|e| crate::error::AppError::Storage(format!("query recent_cwds fallita: {e}")))?;
+    let iter = stmt
+        .query_map([limit as i64], |row| {
+            Ok(RecentCwdEntry {
+                path: row.get(0)?,
+                last_used_at: row.get(1)?,
+                pinned: row.get::<_, i64>(2)? != 0,
+            })
+        })
+        .map_err(|e| crate::error::AppError::Storage(format!("lettura recent_cwds fallita: {e}")))?;
+    let mut out = Vec::new();
+    for row in iter {
+        out.push(row.map_err(|e| {
+            crate::error::AppError::Storage(format!("decodifica recent_cwds fallita: {e}"))
+        })?);
+    }
+    Ok(out)
+}
+
+#[cfg(feature = "sqlite")]
+pub fn record_recent_cwd_sqlite(
+    db_path: &Path,
+    path: &str,
+    now_ts: i64,
+    max_unpinned: usize,
+) -> AppResult<Vec<RecentCwdEntry>> {
+    let conn = initialize_db(db_path)?;
+    conn.execute(
+        "INSERT INTO recent_cwds (path, last_used_at, pinned) VALUES (?1, ?2, 0) \
+         ON CONFLICT(path) DO UPDATE SET last_used_at = excluded.last_used_at",
+        rusqlite::params![path, now_ts],
+    )
+    .map_err(|e| crate::error::AppError::Storage(format!("salvataggio recent_cwds fallito: {e}")))?;
+    conn.execute(
+        "DELETE FROM recent_cwds WHERE pinned = 0 AND path NOT IN (\
+             SELECT path FROM recent_cwds WHERE pinned = 0 ORDER BY last_used_at DESC LIMIT ?1\
+         )",
+        rusqlite::params![max_unpinned as i64],
+    )
+    .map_err(|e| crate::error::AppError::Storage(format!("pulizia recent_cwds fallita: {e}")))?;
+    list_recent_cwds_sqlite(db_path, 40)
+}
+
+#[cfg(feature = "sqlite")]
+pub fn set_recent_cwd_pinned_sqlite(
+    db_path: &Path,
+    path: &str,
+    pinned: bool,
+    now_ts: i64,
+) -> AppResult<Vec<RecentCwdEntry>> {
+    let conn = initialize_db(db_path)?;
+    conn.execute(
+        "INSERT INTO recent_cwds (path, last_used_at, pinned) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(path) DO UPDATE SET pinned = excluded.pinned, last_used_at = excluded.last_used_at",
+        rusqlite::params![path, now_ts, i64::from(pinned)],
+    )
+    .map_err(|e| crate::error::AppError::Storage(format!("aggiornamento pin recent_cwds fallito: {e}")))?;
+    list_recent_cwds_sqlite(db_path, 40)
+}
+
+#[cfg(feature = "sqlite")]
+pub fn remove_recent_cwd_sqlite(db_path: &Path, path: &str) -> AppResult<Vec<RecentCwdEntry>> {
+    let conn = initialize_db(db_path)?;
+    conn.execute(
+        "DELETE FROM recent_cwds WHERE path = ?1",
+        rusqlite::params![path],
+    )
+    .map_err(|e| crate::error::AppError::Storage(format!("rimozione recent_cwds fallita: {e}")))?;
+    list_recent_cwds_sqlite(db_path, 40)
+}
+
+#[cfg(not(feature = "sqlite"))]
+pub fn list_recent_cwds_sqlite(_db_path: &Path, _limit: usize) -> AppResult<Vec<RecentCwdEntry>> {
+    Ok(Vec::new())
+}
+
+#[cfg(not(feature = "sqlite"))]
+pub fn record_recent_cwd_sqlite(
+    _db_path: &Path,
+    _path: &str,
+    _now_ts: i64,
+    _max_unpinned: usize,
+) -> AppResult<Vec<RecentCwdEntry>> {
+    Ok(Vec::new())
+}
+
+#[cfg(not(feature = "sqlite"))]
+pub fn set_recent_cwd_pinned_sqlite(
+    _db_path: &Path,
+    _path: &str,
+    _pinned: bool,
+    _now_ts: i64,
+) -> AppResult<Vec<RecentCwdEntry>> {
+    Ok(Vec::new())
+}
+
+#[cfg(not(feature = "sqlite"))]
+pub fn remove_recent_cwd_sqlite(_db_path: &Path, _path: &str) -> AppResult<Vec<RecentCwdEntry>> {
+    Ok(Vec::new())
+}
+
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use super::*;
@@ -775,6 +893,34 @@ mod tests {
         let hits = search_history_sqlite(&db_path, "Migrated", 10).expect("search migrated");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].session_id, "legacy-1");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_cwds_supports_ordering_pinning_and_pruning() {
+        let dir = std::env::temp_dir().join(format!(
+            "roomie-sqlite-cwds-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let db_path = dir.join("roomie.db");
+
+        record_recent_cwd_sqlite(&db_path, "/tmp/a", 100, 3).expect("record a");
+        record_recent_cwd_sqlite(&db_path, "/tmp/b", 200, 3).expect("record b");
+        record_recent_cwd_sqlite(&db_path, "/tmp/c", 300, 3).expect("record c");
+        set_recent_cwd_pinned_sqlite(&db_path, "/tmp/a", true, 150).expect("pin a");
+        record_recent_cwd_sqlite(&db_path, "/tmp/d", 400, 2).expect("record d");
+
+        let rows = list_recent_cwds_sqlite(&db_path, 20).expect("list");
+        // /tmp/a is pinned so it stays first; unpinned rows are pruned to 2 newest (/tmp/d, /tmp/c).
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].path, "/tmp/a");
+        assert!(rows[0].pinned);
+        assert_eq!(rows[1].path, "/tmp/d");
+        assert_eq!(rows[2].path, "/tmp/c");
+
+        let after_rm = remove_recent_cwd_sqlite(&db_path, "/tmp/c").expect("remove c");
+        assert_eq!(after_rm.len(), 2);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

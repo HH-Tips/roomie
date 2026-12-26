@@ -594,6 +594,24 @@ textarea.text-input {
   flex-wrap: wrap;
 }
 
+.harness-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.harness-callout-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+
 .harness-card-footer {
   display: flex;
   align-items: center;

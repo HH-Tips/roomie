@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  ExternalLink,
   FileDiff,
   HelpCircle,
   Reply,
@@ -17,6 +18,8 @@ import {
 } from "lucide-react";
 import { MessageAttachments } from "@/components/MessageAttachments";
 import { resolveMessageDisplay } from "@/lib/attachments";
+import { extractFirstHunkLine } from "@/lib/diff";
+import { formatIpcError, ipc, isTauriRuntime } from "@/lib/ipc";
 import { stripMascotEmotionTokens } from "@/lib/mascotEmotion";
 
 const RichMessageContent = lazy(() =>
@@ -43,6 +46,7 @@ interface MessageItemProps {
   message: ChatMessage;
   showMeta?: boolean;
   cwd?: string;
+  onNotice?: (msg: string) => void;
   onResolvePermission?: (
     messageId: string,
     requestId: string,
@@ -59,12 +63,26 @@ interface MessageItemProps {
 
 const UnifiedDiffView = memo(function UnifiedDiffView({
   diff,
+  cwd,
+  onNotice,
 }: {
   diff: DiffBlock;
+  cwd?: string;
+  onNotice?: (msg: string) => void;
 }) {
   const { t } = useI18n();
   const lines = useMemo(() => diff.unified.split("\n"), [diff.unified]);
   const [visibleCount, setVisibleCount] = useState(MAX_INITIAL_DIFF_LINES);
+  const [copiedDiff, setCopiedDiff] = useState(false);
+  const copyDiffTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyDiffTimerRef.current !== null) {
+        window.clearTimeout(copyDiffTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setVisibleCount((prev) =>
@@ -74,6 +92,32 @@ const UnifiedDiffView = memo(function UnifiedDiffView({
     );
   }, [diff.path, lines.length]);
 
+  const handleCopyDiff = () => {
+    if (!diff.unified || !navigator.clipboard?.writeText) return;
+    void navigator.clipboard
+      .writeText(diff.unified)
+      .then(() => {
+        setCopiedDiff(true);
+        if (copyDiffTimerRef.current !== null) {
+          window.clearTimeout(copyDiffTimerRef.current);
+        }
+        copyDiffTimerRef.current = window.setTimeout(() => {
+          setCopiedDiff(false);
+          copyDiffTimerRef.current = null;
+        }, 1600);
+      })
+      .catch(() => undefined);
+  };
+
+  const canOpenInIde = isTauriRuntime() && Boolean(cwd?.trim()) && Boolean(diff.path.trim());
+  const handleOpenInIde = () => {
+    if (!canOpenInIde || !cwd) return;
+    const line = extractFirstHunkLine(diff.unified);
+    void ipc.openInIde(cwd, diff.path, line).catch((err) => {
+      onNotice?.(formatIpcError(err));
+    });
+  };
+
   const renderedLines =
     lines.length > visibleCount ? lines.slice(0, visibleCount) : lines;
   const remaining = Math.max(0, lines.length - renderedLines.length);
@@ -81,8 +125,36 @@ const UnifiedDiffView = memo(function UnifiedDiffView({
   return (
     <div className="diff-card">
       <div className="diff-header">
-        <FileDiff size={13} aria-hidden="true" />
-        <span className="diff-path">{diff.path}</span>
+        <span className="diff-header-left">
+          <FileDiff size={13} aria-hidden="true" />
+          <span className="diff-path">{diff.path}</span>
+        </span>
+        <span className="diff-header-actions">
+          <button
+            type="button"
+            className={`diff-action-btn${copiedDiff ? " is-copied" : ""}`}
+            aria-label={formatMessage(t.message.copyDiffAriaLabel, { path: diff.path })}
+            title={copiedDiff ? t.common.copied : t.message.copyDiffTitle}
+            onClick={handleCopyDiff}
+          >
+            {copiedDiff ? (
+              <Check size={12} aria-hidden="true" />
+            ) : (
+              <Copy size={12} aria-hidden="true" />
+            )}
+          </button>
+          {canOpenInIde && (
+            <button
+              type="button"
+              className="diff-action-btn"
+              aria-label={formatMessage(t.message.openDiffInIdeAriaLabel, { path: diff.path })}
+              title={t.message.openDiffInIdeTitle}
+              onClick={handleOpenInIde}
+            >
+              <ExternalLink size={12} aria-hidden="true" />
+            </button>
+          )}
+        </span>
       </div>
       <div
         className="diff-lines"
@@ -134,7 +206,15 @@ const UnifiedDiffView = memo(function UnifiedDiffView({
   );
 });
 
-function ToolCallCard({ tool }: { tool: ToolCallRecord }) {
+function ToolCallCard({
+  tool,
+  cwd,
+  onNotice,
+}: {
+  tool: ToolCallRecord;
+  cwd?: string;
+  onNotice?: (msg: string) => void;
+}) {
   const { t } = useI18n();
   const shouldAutoExpand = Boolean(tool.diff) || tool.status === "failed";
   const [expanded, setExpanded] = useState(shouldAutoExpand);
@@ -214,7 +294,7 @@ function ToolCallCard({ tool }: { tool: ToolCallRecord }) {
               )}
             </>
           )}
-          {tool.diff && <UnifiedDiffView diff={tool.diff} />}
+          {tool.diff && <UnifiedDiffView diff={tool.diff} cwd={cwd} onNotice={onNotice} />}
         </div>
       )}
     </div>
@@ -471,6 +551,7 @@ export const MessageItem = memo(function MessageItem({
   message,
   showMeta = true,
   cwd,
+  onNotice,
   onResolvePermission,
   onResolveUserQuestion,
   onJumpToMessage,
@@ -561,7 +642,12 @@ export const MessageItem = memo(function MessageItem({
           <div className="tool-group-body">
             <div className="tool-list">
               {toolCalls.map((tool) => (
-                <ToolCallCard key={tool.toolCallId} tool={tool} />
+                <ToolCallCard
+                  key={tool.toolCallId}
+                  tool={tool}
+                  cwd={cwd}
+                  onNotice={onNotice}
+                />
               ))}
             </div>
           </div>

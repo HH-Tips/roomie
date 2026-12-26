@@ -89,6 +89,14 @@ pub struct BootstrapCheckResult {
     pub fallback_available: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpencodeFallbackStatus {
+    pub active: bool,
+    pub config_path: String,
+    pub managed_provider_ids: Vec<String>,
+}
+
 /// Valida un `CustomProviderConfig` secondo le regole ACP / OpenCode.
 pub fn validate_provider(provider: &CustomProviderConfig) -> AppResult<()> {
     let id = provider.id.trim();
@@ -438,6 +446,218 @@ pub fn verify_opencode_bootstrap(
     verify_opencode_bootstrap_ids(&ids, config_options)
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct OpencodeFallbackStateFile {
+    #[serde(default)]
+    managed_provider_ids: Vec<String>,
+}
+
+fn write_file_atomic(path: &std::path::Path, content: &str) -> AppResult<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("opencode.json");
+    let tmp_path = path.with_file_name(format!(".{file_name}.tmp.{}", uuid::Uuid::new_v4()));
+    if let Err(err) = std::fs::write(&tmp_path, content) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+/// Restituisce il percorso globale `opencode.json` condiviso con la CLI di OpenCode.
+pub fn default_opencode_global_config_path() -> AppResult<std::path::PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let home = std::env::var_os("USERPROFILE")
+            .ok_or_else(|| AppError::State("variabile ambiente USERPROFILE mancante".into()))?;
+        Ok(std::path::PathBuf::from(home)
+            .join(".config")
+            .join("opencode")
+            .join("opencode.json"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+            if !xdg.is_empty() {
+                return Ok(std::path::PathBuf::from(xdg)
+                    .join("opencode")
+                    .join("opencode.json"));
+            }
+        }
+        let home = std::env::var_os("HOME")
+            .ok_or_else(|| AppError::State("variabile ambiente HOME mancante".into()))?;
+        Ok(std::path::PathBuf::from(home)
+            .join(".config")
+            .join("opencode")
+            .join("opencode.json"))
+    }
+}
+
+fn load_fallback_state(state_file: &std::path::Path) -> Vec<String> {
+    let Ok(raw) = std::fs::read_to_string(state_file) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<OpencodeFallbackStateFile>(&raw)
+        .map(|s| s.managed_provider_ids)
+        .unwrap_or_default()
+}
+
+/// Legge lo stato del fallback esplicito reversibile per `opencode.json`.
+pub fn opencode_fallback_status_at(
+    config_path: &std::path::Path,
+    state_file: &std::path::Path,
+) -> OpencodeFallbackStatus {
+    let managed = load_fallback_state(state_file);
+    OpencodeFallbackStatus {
+        active: !managed.is_empty() && config_path.exists(),
+        config_path: config_path.to_string_lossy().into_owned(),
+        managed_provider_ids: managed,
+    }
+}
+
+/// Applica in modo esplicito e reversibile un blocco `provider` gestito da `roomie`
+/// in `opencode.json` usando **solo** placeholder `{env:ROOMIE_PROVIDER_KEY_...}`
+/// (mai API key in chiaro). Non sovrascrive provider utente non gestiti da `roomie`.
+pub fn apply_opencode_managed_fallback_at(
+    config_path: &std::path::Path,
+    state_file: &std::path::Path,
+    providers: &[CustomProviderConfig],
+) -> AppResult<OpencodeFallbackStatus> {
+    let mut root: Value = if config_path.exists() {
+        let raw = std::fs::read_to_string(config_path)?;
+        let parsed: Value = serde_json::from_str(&raw).map_err(|e| {
+            AppError::Provider(format!(
+                "opencode.json esistente non è JSON valido (nessuna modifica applicata): {e}"
+            ))
+        })?;
+        if !parsed.is_object() {
+            return Err(AppError::Provider(
+                "opencode.json esistente non contiene un oggetto JSON valido".into(),
+            ));
+        }
+        parsed
+    } else {
+        json!({
+            "$schema": "https://opencode.ai/config.json"
+        })
+    };
+
+    let prev_managed: HashSet<String> = load_fallback_state(state_file).into_iter().collect();
+    let mut next_managed: Vec<String> = Vec::new();
+
+    let obj = root
+        .as_object_mut()
+        .ok_or_else(|| AppError::Provider("radice opencode.json non è un oggetto".into()))?;
+    let provider_map = obj
+        .entry("provider")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| AppError::Provider("campo 'provider' in opencode.json non è un oggetto".into()))?;
+
+    for p in providers {
+        validate_provider(p)?;
+        if !p.models.iter().any(|m| m.enabled) {
+            continue;
+        }
+        // Non sovrascrivere un provider utente già presente che non era gestito da roomie.
+        if provider_map.contains_key(&p.id) && !prev_managed.contains(&p.id) {
+            continue;
+        }
+        let env_var = provider_env_var_name(&p.id);
+        let npm_pkg = match p.protocol {
+            ProviderProtocol::OpenaiCompatible => "@ai-sdk/openai-compatible",
+            ProviderProtocol::AnthropicCompatible => "@ai-sdk/anthropic",
+        };
+        let mut models_obj = serde_json::Map::new();
+        for m in p.models.iter().filter(|m| m.enabled) {
+            models_obj.insert(
+                m.id.clone(),
+                build_model_meta_json(&m.label, m.context_limit, m.supports_images),
+            );
+        }
+        provider_map.insert(
+            p.id.clone(),
+            json!({
+                "npm": npm_pkg,
+                "name": p.display_name,
+                "options": {
+                    "baseURL": p.base_url.trim().trim_end_matches('/'),
+                    "apiKey": format!("{{env:{env_var}}}")
+                },
+                "models": models_obj
+            }),
+        );
+        next_managed.push(p.id.clone());
+    }
+
+    // Rimuove eventuali provider precedentemente gestiti da roomie non più abilitati.
+    for old_id in &prev_managed {
+        if !next_managed.iter().any(|id| id == old_id) {
+            provider_map.remove(old_id);
+        }
+    }
+
+    let serialized_cfg = serde_json::to_string_pretty(&root)
+        .map_err(|e| AppError::Provider(format!("serializzazione opencode.json fallita: {e}")))?;
+    write_file_atomic(config_path, &serialized_cfg)?;
+
+    if next_managed.is_empty() {
+        let _ = std::fs::remove_file(state_file);
+    } else {
+        let state_json = serde_json::to_string_pretty(&OpencodeFallbackStateFile {
+            managed_provider_ids: next_managed.clone(),
+        })
+        .map_err(|e| AppError::Provider(format!("serializzazione stato fallback fallita: {e}")))?;
+        write_file_atomic(state_file, &state_json)?;
+    }
+
+    Ok(OpencodeFallbackStatus {
+        active: !next_managed.is_empty(),
+        config_path: config_path.to_string_lossy().into_owned(),
+        managed_provider_ids: next_managed,
+    })
+}
+
+/// Rimuove da `opencode.json` solo i provider tracciati dal fallback gestito di `roomie`,
+/// lasciando intatto il resto della configurazione utente.
+pub fn remove_opencode_managed_fallback_at(
+    config_path: &std::path::Path,
+    state_file: &std::path::Path,
+) -> AppResult<OpencodeFallbackStatus> {
+    let managed = load_fallback_state(state_file);
+    if !managed.is_empty() && config_path.exists() {
+        let raw = std::fs::read_to_string(config_path)?;
+        let mut root: Value = serde_json::from_str(&raw).map_err(|e| {
+            AppError::Provider(format!(
+                "opencode.json esistente non è JSON valido (rimozione annullata): {e}"
+            ))
+        })?;
+        if let Some(provider_map) = root.get_mut("provider").and_then(Value::as_object_mut) {
+            for id in &managed {
+                provider_map.remove(id);
+            }
+        }
+        let serialized_cfg = serde_json::to_string_pretty(&root).map_err(|e| {
+            AppError::Provider(format!("serializzazione opencode.json fallita: {e}"))
+        })?;
+        write_file_atomic(config_path, &serialized_cfg)?;
+    }
+    let _ = std::fs::remove_file(state_file);
+    Ok(OpencodeFallbackStatus {
+        active: false,
+        config_path: config_path.to_string_lossy().into_owned(),
+        managed_provider_ids: Vec::new(),
+    })
+}
+
 /// Endpoint locali noti per auto-discovery opzionale non bloccante.
 pub fn known_local_candidates() -> Vec<LocalDiscoveryCandidate> {
     vec![
@@ -631,5 +851,78 @@ mod tests {
         assert!(headers[0].to_ascii_lowercase().contains("authorization: bearer test-openai-tok"));
         assert!(headers[1].to_ascii_lowercase().contains("x-api-key: test-anth-tok"));
         assert!(headers[1].to_ascii_lowercase().contains("anthropic-version: 2023-06-01"));
+    }
+
+    #[test]
+    fn opencode_managed_fallback_is_reversible_and_preserves_user_providers() {
+        let dir = std::env::temp_dir().join(format!(
+            "roomie-oc-fallback-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let cfg_path = dir.join("opencode.json");
+        let state_path = dir.join("opencode-fallback.json");
+
+        std::fs::write(
+            &cfg_path,
+            r#"{"provider":{"user-own":{"name":"User Own","options":{"apiKey":"{env:USER_KEY}"}}}}"#,
+        )
+        .expect("write initial");
+
+        let providers = vec![
+            CustomProviderConfig {
+                id: "acme".into(),
+                display_name: "Acme".into(),
+                protocol: ProviderProtocol::OpenaiCompatible,
+                base_url: "https://api.acme.test/v1".into(),
+                models: vec![CustomModelConfig {
+                    id: "acme-1".into(),
+                    label: "Acme 1".into(),
+                    context_limit: Some(64000),
+                    supports_images: false,
+                    pinned: false,
+                    enabled: true,
+                }],
+                secret_ref: "provider:acme".into(),
+            },
+            CustomProviderConfig {
+                id: "user-own".into(),
+                display_name: "Should Not Clobber".into(),
+                protocol: ProviderProtocol::OpenaiCompatible,
+                base_url: "https://api.example.test/v1".into(),
+                models: vec![CustomModelConfig {
+                    id: "m1".into(),
+                    label: "M1".into(),
+                    context_limit: None,
+                    supports_images: false,
+                    pinned: false,
+                    enabled: true,
+                }],
+                secret_ref: "provider:user-own".into(),
+            },
+        ];
+
+        let applied = apply_opencode_managed_fallback_at(&cfg_path, &state_path, &providers)
+            .expect("apply fallback");
+        assert!(applied.active);
+        assert_eq!(applied.managed_provider_ids, vec!["acme".to_string()]);
+
+        let raw_after = std::fs::read_to_string(&cfg_path).expect("read after apply");
+        assert!(raw_after.contains("{env:ROOMIE_PROVIDER_KEY_ACME}"));
+        assert!(raw_after.contains("User Own"));
+        assert!(!raw_after.contains("Should Not Clobber"));
+
+        let reverted = remove_opencode_managed_fallback_at(&cfg_path, &state_path)
+            .expect("revert fallback");
+        assert!(!reverted.active);
+        assert!(reverted.managed_provider_ids.is_empty());
+
+        let parsed: Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).expect("read after revert"))
+                .expect("valid json");
+        assert!(parsed["provider"].get("acme").is_none());
+        assert!(parsed["provider"].get("user-own").is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -15,9 +15,10 @@ use crate::acp::{
     AcpManager, ContentBlock, CreateSessionResponse, HarnessDescriptor, PermissionDecision,
     SessionInfo,
 };
+use crate::context::{default_cwd, validate_absolute_cwd};
 use crate::drawer::AppState;
 use crate::error::{AppError, AppResult};
-use crate::platform::current_keyring;
+use crate::platform::{current_keyring, current_launcher};
 use crate::providers::build_opencode_injection;
 
 #[derive(Debug, Serialize)]
@@ -295,4 +296,59 @@ pub fn acp_resolve_user_question(
 ) -> AppResult<()> {
     let _ = skills_bridge.resolve_user_question(&request_id, response);
     Ok(())
+}
+
+#[tauri::command]
+pub fn acp_launch_terminal_auth(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    harness_id: String,
+    cwd: Option<String>,
+) -> AppResult<String> {
+    let harnesses = acp.list_harnesses()?;
+    let desc = harnesses
+        .into_iter()
+        .find(|h| h.id == harness_id)
+        .ok_or_else(|| AppError::NotFound(format!("harness ACP sconosciuto: {harness_id}")))?;
+    let method = desc
+        .capabilities
+        .auth_methods
+        .iter()
+        .find(|m| {
+            m.kind.eq_ignore_ascii_case("terminal-auth")
+                && m.command.as_deref().is_some_and(|c| !c.trim().is_empty())
+        })
+        .or_else(|| {
+            desc.capabilities
+                .auth_methods
+                .iter()
+                .find(|m| m.command.as_deref().is_some_and(|c| !c.trim().is_empty()))
+        })
+        .ok_or_else(|| {
+            AppError::Validation(format!(
+                "L'harness '{}' non espone un comando di login da terminale.",
+                desc.display_name
+            ))
+        })?;
+    let auth_cmd = method
+        .command
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let settings = state.get_settings()?;
+    let target_cwd = if let Some(raw) = cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        validate_absolute_cwd(Path::new(raw))?
+    } else if !settings.default_cwd.trim().is_empty() {
+        validate_absolute_cwd(Path::new(&settings.default_cwd))?
+    } else {
+        default_cwd()?
+    };
+    let terminal_cmd = if settings.terminal_command.trim().is_empty() {
+        None
+    } else {
+        Some(settings.terminal_command.as_str())
+    };
+    current_launcher().open_terminal_with_command(terminal_cmd, &target_cwd, &auth_cmd)?;
+    Ok(auth_cmd)
 }

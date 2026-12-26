@@ -142,6 +142,29 @@ impl AcpManager {
         }
     }
 
+    /// Aggiorna a caldo la lista degli adapter ACP v1 custom, invalidando quelli
+    /// rimossi o modificati quando sono idle.
+    pub fn set_custom_adapters(&self, next: Vec<CustomAdapterConfig>) {
+        let to_invalidate: Vec<String> = {
+            let Ok(mut guard) = self.custom_adapters.lock() else {
+                return;
+            };
+            let mut ids = Vec::new();
+            for prev in guard.iter() {
+                match next.iter().find(|n| n.id == prev.id) {
+                    None => ids.push(prev.id.clone()),
+                    Some(curr) if curr != prev => ids.push(prev.id.clone()),
+                    Some(_) => {}
+                }
+            }
+            *guard = next;
+            ids
+        };
+        for id in to_invalidate {
+            self.invalidate_adapter_when_idle(&id);
+        }
+    }
+
     pub fn opencode_mcp_config(&self) -> Option<(String, String)> {
         let guard = self.screen_bridge.lock().ok()?;
         let bridge = guard.as_ref()?;

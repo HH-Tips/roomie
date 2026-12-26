@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::acp::skills_mcp::{SkillsMcpBridge, SkillsOverview};
-use crate::acp::types::McpServerConfig;
+use crate::acp::types::{CustomAdapterConfig, McpServerConfig};
 use crate::acp::{AcpManager, RuntimeInfo};
 use crate::context::default_cwd;
 use crate::drawer::{AppState, DrawerSettings};
@@ -256,4 +256,33 @@ pub fn mascots_resolve_delete_request(
     confirmed: bool,
 ) -> AppResult<bool> {
     Ok(bridge.resolve_delete_request(&request_id, confirmed))
+}
+
+#[tauri::command]
+pub fn custom_adapters_list(
+    state: State<'_, Arc<AppState>>,
+) -> AppResult<Vec<CustomAdapterConfig>> {
+    state.list_custom_adapters()
+}
+
+#[tauri::command]
+pub fn custom_adapters_save(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    adapter: CustomAdapterConfig,
+) -> AppResult<Vec<CustomAdapterConfig>> {
+    let updated = state.upsert_custom_adapter(adapter)?;
+    acp.set_custom_adapters(updated.clone());
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn custom_adapters_delete(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    id: String,
+) -> AppResult<Vec<CustomAdapterConfig>> {
+    let updated = state.delete_custom_adapter(&id)?;
+    acp.set_custom_adapters(updated.clone());
+    Ok(updated)
 }

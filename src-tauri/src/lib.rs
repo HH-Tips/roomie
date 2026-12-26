@@ -24,7 +24,6 @@ use crate::platform::{
     current_audio_recorder, current_global_hotkey, current_notifications, current_screenshot,
     GlobalHotkeyBackend, PlatformOverlay,
 };
-use crate::storage::{RoomieConfig, StoragePaths};
 use crate::stt::SttManager;
 
 pub const FOCUS_COMPOSER_EVENT: &str = "roomie://focus-composer";
@@ -249,13 +248,8 @@ pub fn run() {
     let overlay: Arc<dyn PlatformOverlay> = Arc::from(platform::current_overlay());
     let hotkey_backend: Arc<dyn GlobalHotkeyBackend> = Arc::from(current_global_hotkey());
     let stt_manager = Arc::new(SttManager::new(current_audio_recorder()));
-    let custom_adapters = StoragePaths::resolve()
-        .ok()
-        .and_then(|paths| RoomieConfig::load(&paths.config_file).ok())
-        .map(|cfg| cfg.custom_adapters)
-        .unwrap_or_default();
-
     let app_state = Arc::new(AppState::from_storage());
+    let custom_adapters = app_state.list_custom_adapters().unwrap_or_default();
     let acp_manager = Arc::new(AcpManager::with_custom_adapters(custom_adapters));
     if let Ok(initial_mcps) = app_state.list_mcp_servers() {
         acp_manager.set_user_mcp_servers(initial_mcps);
@@ -948,6 +942,9 @@ pub fn run() {
             commands::settings::mascots_set_active,
             commands::settings::mascots_delete,
             commands::settings::mascots_resolve_delete_request,
+            commands::settings::custom_adapters_list,
+            commands::settings::custom_adapters_save,
+            commands::settings::custom_adapters_delete,
             commands::acp::acp_list_harnesses,
             commands::acp::acp_list_sessions,
             commands::acp::acp_close_session,
@@ -960,6 +957,7 @@ pub fn run() {
             commands::acp::acp_cancel_prompt,
             commands::acp::acp_resolve_permission,
             commands::acp::acp_resolve_user_question,
+            commands::acp::acp_launch_terminal_auth,
             commands::providers::providers_list,
             commands::providers::providers_save,
             commands::providers::providers_refresh_models,
@@ -970,8 +968,16 @@ pub fn run() {
             commands::providers::providers_has_secret,
             commands::providers::providers_delete_secret,
             commands::providers::providers_discover_local,
+            commands::providers::providers_opencode_fallback_status,
+            commands::providers::providers_apply_opencode_fallback,
+            commands::providers::providers_remove_opencode_fallback,
             commands::context::context_default_cwd,
             commands::context::context_pick_directory,
+            commands::context::context_capture_region,
+            commands::context::context_list_recent_cwds,
+            commands::context::context_record_recent_cwd,
+            commands::context::context_set_cwd_pinned,
+            commands::context::context_remove_recent_cwd,
             commands::context::context_search_paths,
             commands::context::context_resolve_file_in_cwd,
             commands::context::context_read_image_file,

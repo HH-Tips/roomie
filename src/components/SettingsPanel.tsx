@@ -32,12 +32,15 @@ import { SkillsSettings } from "@/components/settings/SkillsSettings";
 import { useI18n } from "@/lib/i18n";
 import { formatIpcError } from "@/lib/ipc";
 import type {
+  BootstrapCheckResult,
+  CustomAdapterConfig,
   CustomProviderConfig,
   DrawerSettings,
   HarnessDescriptor,
   MascotDefinition,
   MascotsOverview,
   McpServerConfig,
+  OpencodeFallbackStatus,
   SaveProviderResponse,
   SkillsOverview,
   SttConfig,
@@ -60,7 +63,10 @@ interface SettingsPanelProps {
   sttHasApiKey: boolean;
   activeHarnessId: string;
   opencodeDbPath: string;
+  opencodeBootstrapCheck: BootstrapCheckResult | null;
+  opencodeFallbackStatus: OpencodeFallbackStatus;
   harnesses: HarnessDescriptor[];
+  customAdapters: CustomAdapterConfig[];
   providers: CustomProviderConfig[];
   mcpServers: McpServerConfig[];
   skillsOverview: SkillsOverview;
@@ -72,6 +78,10 @@ interface SettingsPanelProps {
   onSetSttApiKey: (secret: string) => Promise<void>;
   onDeleteSttApiKey: () => Promise<void>;
   onInitializeHarness: (harnessId: string) => Promise<void>;
+  onSaveCustomAdapter: (adapter: CustomAdapterConfig) => Promise<void>;
+  onDeleteCustomAdapter: (id: string) => Promise<void>;
+  onApplyOpencodeFallback: () => Promise<void>;
+  onRevertOpencodeFallback: () => Promise<void>;
   onAddProvider: (
     provider: CustomProviderConfig,
     apiKey: string,
@@ -106,7 +116,10 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       sttHasApiKey,
       activeHarnessId,
       opencodeDbPath,
+      opencodeBootstrapCheck,
+      opencodeFallbackStatus,
       harnesses,
+      customAdapters,
       providers,
       mcpServers,
       skillsOverview,
@@ -118,6 +131,10 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       onSetSttApiKey,
       onDeleteSttApiKey,
       onInitializeHarness,
+      onSaveCustomAdapter,
+      onDeleteCustomAdapter,
+      onApplyOpencodeFallback,
+      onRevertOpencodeFallback,
       onAddProvider,
       onRefreshProviderModels,
       onSetProviderModelsEnabled,
@@ -386,9 +403,16 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
               <HarnessesSettings
                 settings={settings}
                 harnesses={harnesses}
+                customAdapters={customAdapters}
                 opencodeDbPath={opencodeDbPath}
+                opencodeBootstrapCheck={opencodeBootstrapCheck}
+                opencodeFallbackStatus={opencodeFallbackStatus}
                 onUpdate={onUpdate}
                 onInitializeHarness={onInitializeHarness}
+                onSaveCustomAdapter={onSaveCustomAdapter}
+                onDeleteCustomAdapter={onDeleteCustomAdapter}
+                onApplyOpencodeFallback={onApplyOpencodeFallback}
+                onRevertOpencodeFallback={onRevertOpencodeFallback}
               />
             )}
 

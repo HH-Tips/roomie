@@ -8,9 +8,12 @@ use crate::drawer::AppState;
 use crate::error::{AppError, AppResult};
 use crate::platform::current_keyring;
 use crate::providers::{
-    discover_local_candidates, fetch_remote_models, merge_remote_models, validate_provider,
-    CustomProviderConfig, CustomProviderView, LocalDiscoveryCandidate,
+    apply_opencode_managed_fallback_at, default_opencode_global_config_path,
+    discover_local_candidates, fetch_remote_models, merge_remote_models,
+    opencode_fallback_status_at, remove_opencode_managed_fallback_at, validate_provider,
+    CustomProviderConfig, CustomProviderView, LocalDiscoveryCandidate, OpencodeFallbackStatus,
 };
+use crate::storage::StoragePaths;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -206,5 +209,39 @@ pub async fn providers_discover_local() -> AppResult<Vec<LocalDiscoveryCandidate
     tauri::async_runtime::spawn_blocking(discover_local_candidates)
         .await
         .map_err(|e| AppError::Provider(format!("errore task discovery: {e}")))
+}
+
+fn fallback_paths() -> AppResult<(std::path::PathBuf, std::path::PathBuf)> {
+    let config_path = default_opencode_global_config_path()?;
+    let state_file = StoragePaths::resolve()?.data_dir.join("opencode-fallback.json");
+    Ok((config_path, state_file))
+}
+
+#[tauri::command]
+pub fn providers_opencode_fallback_status() -> AppResult<OpencodeFallbackStatus> {
+    let (config_path, state_file) = fallback_paths()?;
+    Ok(opencode_fallback_status_at(&config_path, &state_file))
+}
+
+#[tauri::command]
+pub fn providers_apply_opencode_fallback(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+) -> AppResult<OpencodeFallbackStatus> {
+    let (config_path, state_file) = fallback_paths()?;
+    let providers = state.list_custom_providers()?;
+    let status = apply_opencode_managed_fallback_at(&config_path, &state_file, &providers)?;
+    acp.invalidate_adapter("opencode");
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn providers_remove_opencode_fallback(
+    acp: State<'_, Arc<AcpManager>>,
+) -> AppResult<OpencodeFallbackStatus> {
+    let (config_path, state_file) = fallback_paths()?;
+    let status = remove_opencode_managed_fallback_at(&config_path, &state_file)?;
+    acp.invalidate_adapter("opencode");
+    Ok(status)
 }
 

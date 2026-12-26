@@ -17,6 +17,30 @@ describe("security helpers", () => {
     expect(redacted).toContain("[REDACTED]");
   });
 
+  it("detects .env assignments, Bearer tokens, DB URLs, JWTs, and PEM blocks", () => {
+    const input = [
+      "API_KEY=a9F3kLm2Np8Qr5Tv1Wx7",
+      "SAFE_KEY={env:MY_REAL_KEY}",
+      "EXAMPLE_TOKEN=your_example_token_value",
+      "Authorization: Bearer abcdef1234567890XYZ",
+      "DATABASE_URL=postgres://admin:S3cr3tP4ss!@db.internal:5432/app",
+      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+      "-----BEGIN PRIVATE KEY-----",
+      "MIIEvQIBADANBgkqhkiG9w0B",
+      "-----END PRIVATE KEY-----",
+    ].join("\n");
+
+    const findings = scanSecretsLocal(input);
+    expect(findings.length).toBeGreaterThanOrEqual(5);
+    const redacted = redactSecrets(input, findings);
+    expect(redacted).toContain("API_KEY=[REDACTED]");
+    expect(redacted).toContain("SAFE_KEY={env:MY_REAL_KEY}");
+    expect(redacted).toContain("EXAMPLE_TOKEN=your_example_token_value");
+    expect(redacted).not.toContain("abcdef1234567890XYZ");
+    expect(redacted).not.toContain("S3cr3tP4ss!");
+    expect(redacted).not.toContain("MIIEvQIBADANBgkqhkiG9w0B");
+  });
+
   it("validates Anthropic and OpenAI-compatible base URLs", () => {
     expect(
       validateProviderBaseUrl("openai-compatible", "https://api.openai.com/v1"),

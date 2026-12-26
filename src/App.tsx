@@ -10,6 +10,7 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
+  type FormEvent,
 } from "react";
 import {
   ArrowDown,
@@ -18,6 +19,7 @@ import {
   Bug,
   ChevronUp,
   Compass,
+  Crop,
   ExternalLink,
   FolderOpen,
   GitCompare,
@@ -32,10 +34,12 @@ import {
   Plug,
   Plus,
   Reply,
+  RotateCcw,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Square,
+  Terminal,
   X,
 } from "lucide-react";
 import {
@@ -99,9 +103,11 @@ import {
   ipc,
   isTauriRuntime,
 } from "@/lib/ipc";
+import { redactSecrets, scanSecretsLocal } from "@/lib/security";
 import type {
   AttachedFileItem,
   ChatMessage,
+  CustomAdapterConfig,
   CustomProviderConfig,
   MascotDefinition,
   MascotDeleteRequest,
@@ -118,10 +124,13 @@ import type {
   HistorySearchHit,
   Language,
   McpServerConfig,
+  OpencodeFallbackStatus,
   PathMatch,
   PermissionProfile,
+  RecentCwdEntry,
   ReplyQuote,
   SaveProviderResponse,
+  SecretFinding,
   SkillDeleteRequest,
   SttConfig,
   SkillsOverview,
@@ -175,7 +184,21 @@ export function App() {
   const languageRef = useRef<Language>(language);
   const [opencodeDbPath, setOpencodeDbPath] = useState("");
   const [harnesses, setHarnesses] = useState<HarnessDescriptor[]>([]);
+  const [customAdapters, setCustomAdapters] = useState<CustomAdapterConfig[]>([]);
   const [providers, setProviders] = useState<CustomProviderConfig[]>([]);
+  const [opencodeFallbackStatus, setOpencodeFallbackStatus] =
+    useState<OpencodeFallbackStatus>({
+      active: false,
+      configPath: "",
+      managedProviderIds: [],
+    });
+  const [fallbackBannerDismissed, setFallbackBannerDismissed] = useState(false);
+  const [recentCwds, setRecentCwds] = useState<RecentCwdEntry[]>([]);
+  const [isCapturingRegion, setIsCapturingRegion] = useState(false);
+  const [pendingSecretGuard, setPendingSecretGuard] = useState<{
+    textFindings: SecretFinding[];
+    attachmentFindings: Array<{ id: string; name: string; findings: SecretFinding[] }>;
+  } | null>(null);
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
   const [skillsOverview, setSkillsOverview] = useState<SkillsOverview>({
     skillsDir: "",
@@ -408,6 +431,8 @@ export function App() {
 
   const {
     isPreconnecting,
+    opencodeBootstrapCheck,
+    setOpencodeBootstrapCheck,
     recentCompletedByThread,
     recentErrorByThread,
     activeEmotionByThread,
@@ -427,7 +452,7 @@ export function App() {
     handleInitializeHarness,
     syncOpencodeAfterProviderChange,
     handleCancelActivePrompt,
-    handleSubmit,
+    submitPrompt,
   } = useAcpSessions({
     tauriConnected,
     historyHydratedRef,
@@ -471,10 +496,101 @@ export function App() {
   useEffect(() => {
     setAutocompleteIndex(0);
     setAutocompleteDismissed(false);
+    setPendingSecretGuard(null);
     if (autocompleteListRef.current) {
       autocompleteListRef.current.scrollTop = 0;
     }
   }, [composerText]);
+
+  useEffect(() => {
+    setPendingSecretGuard(null);
+  }, [attachments]);
+
+  const handleComposerSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (activeThread.isRunning) return;
+
+    const textFindings = scanSecretsLocal(composerText);
+    const attachmentFindings: Array<{
+      id: string;
+      name: string;
+      findings: SecretFinding[];
+    }> = [];
+    for (const file of attachments) {
+      if (file.kind === "file" && file.textContent) {
+        const found = scanSecretsLocal(file.textContent);
+        if (found.length > 0) {
+          attachmentFindings.push({
+            id: file.id,
+            name: file.name,
+            findings: found,
+          });
+        }
+      }
+    }
+
+    if (textFindings.length > 0 || attachmentFindings.length > 0) {
+      setPendingSecretGuard({ textFindings, attachmentFindings });
+      return;
+    }
+
+    setPendingSecretGuard(null);
+    submitPrompt();
+  };
+
+  const handleRedactAndSend = () => {
+    if (!pendingSecretGuard) return;
+    const redactedText =
+      pendingSecretGuard.textFindings.length > 0
+        ? redactSecrets(composerText, pendingSecretGuard.textFindings)
+        : composerText;
+    const mapById = new Map(
+      pendingSecretGuard.attachmentFindings.map((a) => [a.id, a.findings]),
+    );
+    const redactedAttachments =
+      mapById.size > 0
+        ? attachments.map((file) => {
+            const found = mapById.get(file.id);
+            if (!found || !file.textContent) return file;
+            return {
+              ...file,
+              textContent: redactSecrets(file.textContent, found),
+            };
+          })
+        : attachments;
+    setPendingSecretGuard(null);
+    submitPrompt({ text: redactedText, attachments: redactedAttachments });
+  };
+
+  const handleCaptureRegion = async () => {
+    if (!tauriConnected || isCapturingRegion) return;
+    isPickingCwdRef.current = true;
+    setIsCapturingRegion(true);
+    try {
+      const img = await ipc.captureRegion();
+      const thumbnailDataUrl = await createImageThumbnailDataUrl(img.dataUrl);
+      const id = `region-${Date.now()}`;
+      setAttachments((prev) => [
+        ...prev,
+        {
+          id,
+          name: img.name,
+          kind: "image",
+          mimeType: img.mimeType,
+          sizeBytes: img.sizeBytes,
+          dataUrl: img.dataUrl,
+          thumbnailDataUrl,
+        },
+      ]);
+      flashNotice(t.app.captureRegionAttachedNotice);
+      window.setTimeout(() => inputRef.current?.focus(), 40);
+    } catch (err) {
+      flashNotice(formatIpcError(err));
+    } finally {
+      isPickingCwdRef.current = false;
+      setIsCapturingRegion(false);
+    }
+  };
 
   useEffect(() => {
     if (!activeAutocompleteKind || !autocompleteScrollNeededRef.current) return;
@@ -577,7 +693,14 @@ export function App() {
       ipc.getSettings(),
       ipc.getRuntimeInfo(),
       ipc.listHarnesses(),
+      ipc.listCustomAdapters().catch(() => []),
       ipc.listProviders(),
+      ipc.getOpencodeFallbackStatus().catch(() => ({
+        active: false,
+        configPath: "",
+        managedProviderIds: [],
+      })),
+      ipc.listRecentCwds().catch(() => []),
       ipc.listMcpServers(),
       ipc.listSkills(),
       ipc.listMascots(),
@@ -591,7 +714,10 @@ export function App() {
           loadedSettings,
           runtimeInfo,
           loadedHarnesses,
+          loadedCustomAdapters,
           loadedProviders,
+          loadedFallbackStatus,
+          loadedRecentCwds,
           loadedMcpServers,
           loadedSkills,
           loadedMascots,
@@ -615,13 +741,24 @@ export function App() {
           latestSettingsRef.current = clampedSettings;
           setOpencodeDbPath(runtimeInfo.opencodeDbPath);
           setHarnesses(loadedHarnesses);
+          setCustomAdapters(loadedCustomAdapters);
           setProviders(loadedProviders);
+          setOpencodeFallbackStatus(loadedFallbackStatus);
+          setRecentCwds(loadedRecentCwds);
           setMcpServers(loadedMcpServers);
           setSkillsOverview(loadedSkills);
           setMascotsOverview(loadedMascots);
 
           const defaultCwd = loadedSettings.defaultCwd || runtimeInfo.defaultCwd;
           defaultCwdRef.current = defaultCwd;
+          if (defaultCwd) {
+            void ipc
+              .recordRecentCwd(defaultCwd)
+              .then((rows) => {
+                if (mounted && rows.length > 0) setRecentCwds(rows);
+              })
+              .catch(() => undefined);
+          }
           const disabledSet = new Set(loadedSettings.disabledHarnesses ?? []);
           const orderedLoadedHarnesses = sortHarnessesByOrder(
             loadedHarnesses,
@@ -1338,6 +1475,11 @@ export function App() {
         void handleCancelPtt();
         return;
       }
+      if (pendingSecretGuard) {
+        setPendingSecretGuard(null);
+        inputRef.current?.focus();
+        return;
+      }
       if (replyTarget) {
         setReplyTarget(null);
         return;
@@ -1359,6 +1501,7 @@ export function App() {
     isCompactViewport,
     pttState,
     replyTarget,
+    pendingSecretGuard,
   ]);
 
   useEffect(() => {
@@ -1458,6 +1601,84 @@ export function App() {
     }
   };
 
+  const applyCwdToActiveThread = (picked: string) => {
+    const tr = getTranslations(languageRef.current);
+    const thread = activeThread;
+    const currentCwd = thread.cwd || latestSettingsRef.current.defaultCwd || "";
+    if (!picked || picked === currentCwd) return;
+
+    const targetThreadId = thread.id;
+    const targetHarnessId = thread.harnessId;
+    const hasHistory = thread.messages.length > 0;
+    const prevLiveId = acpSessionIdsRef.current[targetThreadId];
+    if (prevLiveId) {
+      delete liveToThreadRef.current[prevLiveId];
+      delete acpSessionIdsRef.current[targetThreadId];
+      void ipc.closeSession(prevLiveId).catch(() => undefined);
+    }
+    preconnectAttemptedRef.current.delete(
+      `${targetThreadId}:${targetHarnessId}`,
+    );
+
+    if (activeIdRef.current === targetThreadId) {
+      activeCwdRef.current = picked;
+    }
+
+    setHistory((prev) =>
+      prev.map((s) => {
+        if (s.id !== targetThreadId) return s;
+        const dirtySet = new Set(s.contextDirtyHarnesses ?? []);
+        if (hasHistory && s.harnessId) {
+          dirtySet.add(s.harnessId);
+        }
+        const nextAcpSessionIds = { ...(s.acpSessionIds ?? {}) };
+        delete nextAcpSessionIds[s.harnessId];
+        return {
+          ...s,
+          cwd: picked,
+          acpSessionIds: nextAcpSessionIds,
+          contextDirtyHarnesses: Array.from(dirtySet),
+        };
+      }),
+    );
+    if (tauriConnected) {
+      void ipc
+        .recordRecentCwd(picked)
+        .then((rows) => setRecentCwds(rows))
+        .catch(() => undefined);
+    }
+    flashNotice(formatMessage(tr.app.cwdChangedNotice, { cwd: picked }));
+  };
+
+  const handleSelectRecentCwd = (nextCwd: string) => {
+    const tr = getTranslations(languageRef.current);
+    if (activeThread.isRunning) {
+      flashNotice(tr.app.waitResponseBeforeSwitchCwd);
+      return;
+    }
+    applyCwdToActiveThread(nextCwd);
+  };
+
+  const handleTogglePinCwd = async (path: string, pinned: boolean) => {
+    if (!tauriConnected) return;
+    try {
+      const updated = await ipc.setCwdPinned(path, pinned);
+      setRecentCwds(updated);
+    } catch (err) {
+      flashNotice(formatIpcError(err));
+    }
+  };
+
+  const handleRemoveRecentCwd = async (path: string) => {
+    if (!tauriConnected) return;
+    try {
+      const updated = await ipc.removeRecentCwd(path);
+      setRecentCwds(updated);
+    } catch (err) {
+      flashNotice(formatIpcError(err));
+    }
+  };
+
   const handleChangeCwd = async () => {
     const tr = getTranslations(languageRef.current);
     if (!tauriConnected) {
@@ -1479,42 +1700,7 @@ export function App() {
         tr.app.cwdPickerTitle,
       );
       if (!picked || picked === currentCwd) return;
-
-      const targetThreadId = thread.id;
-      const targetHarnessId = thread.harnessId;
-      const hasHistory = thread.messages.length > 0;
-      const prevLiveId = acpSessionIdsRef.current[targetThreadId];
-      if (prevLiveId) {
-        delete liveToThreadRef.current[prevLiveId];
-        delete acpSessionIdsRef.current[targetThreadId];
-        void ipc.closeSession(prevLiveId).catch(() => undefined);
-      }
-      preconnectAttemptedRef.current.delete(
-        `${targetThreadId}:${targetHarnessId}`,
-      );
-
-      if (activeIdRef.current === targetThreadId) {
-        activeCwdRef.current = picked;
-      }
-
-      setHistory((prev) =>
-        prev.map((s) => {
-          if (s.id !== targetThreadId) return s;
-          const dirtySet = new Set(s.contextDirtyHarnesses ?? []);
-          if (hasHistory && s.harnessId) {
-            dirtySet.add(s.harnessId);
-          }
-          const nextAcpSessionIds = { ...(s.acpSessionIds ?? {}) };
-          delete nextAcpSessionIds[s.harnessId];
-          return {
-            ...s,
-            cwd: picked,
-            acpSessionIds: nextAcpSessionIds,
-            contextDirtyHarnesses: Array.from(dirtySet),
-          };
-        }),
-      );
-      flashNotice(formatMessage(tr.app.cwdChangedNotice, { cwd: picked }));
+      applyCwdToActiveThread(picked);
     } catch (err) {
       setStatusNotice(formatIpcError(err));
     } finally {
@@ -1861,6 +2047,48 @@ export function App() {
     const updated = await ipc.deleteProvider(providerId, secretRef);
     setProviders(updated);
     void syncOpencodeAfterProviderChange();
+  };
+
+  const handleSaveCustomAdapter = async (adapter: CustomAdapterConfig) => {
+    const updated = await ipc.saveCustomAdapter(adapter);
+    setCustomAdapters(updated);
+    const nextHarnesses = await ipc.listHarnesses();
+    setHarnesses(nextHarnesses);
+  };
+
+  const handleDeleteCustomAdapter = async (id: string) => {
+    const updated = await ipc.deleteCustomAdapter(id);
+    setCustomAdapters(updated);
+    const nextHarnesses = await ipc.listHarnesses();
+    setHarnesses(nextHarnesses);
+  };
+
+  const handleApplyOpencodeFallback = async () => {
+    try {
+      const next = await ipc.applyOpencodeFallback();
+      setOpencodeFallbackStatus(next);
+      setOpencodeBootstrapCheck(null);
+      setFallbackBannerDismissed(false);
+      flashNotice(
+        formatMessage(t.app.opencodeFallbackEnabledNotice, {
+          path: next.configPath,
+        }),
+      );
+      void syncOpencodeAfterProviderChange();
+    } catch (err) {
+      flashNotice(formatIpcError(err));
+    }
+  };
+
+  const handleRevertOpencodeFallback = async () => {
+    try {
+      const next = await ipc.removeOpencodeFallback();
+      setOpencodeFallbackStatus(next);
+      flashNotice(t.app.opencodeFallbackRevertedNotice);
+      void syncOpencodeAfterProviderChange();
+    } catch (err) {
+      flashNotice(formatIpcError(err));
+    }
   };
 
   const handleSaveMcpServer = async (
@@ -2287,6 +2515,10 @@ export function App() {
                 cwd={activeThread.cwd || settings.defaultCwd || ""}
                 cwdCopied={cwdCopied}
                 cwdChangeDisabled={activeThread.isRunning || isPickingCwd}
+                recentCwds={recentCwds}
+                onSelectCwd={handleSelectRecentCwd}
+                onTogglePinCwd={(path, pinned) => void handleTogglePinCwd(path, pinned)}
+                onRemoveRecentCwd={(path) => void handleRemoveRecentCwd(path)}
                 onCopyCwd={() => {
                   const targetCwd = activeThread.cwd || settings.defaultCwd;
                   if (!targetCwd || !navigator.clipboard?.writeText) return;
@@ -2484,6 +2716,7 @@ export function App() {
                                 defaultCwdRef.current ||
                                 ""
                               }
+                              onNotice={flashNotice}
                               onResolvePermission={(msgId, reqId, decision) =>
                                 void handleResolvePermission(msgId, reqId, decision)
                               }
@@ -2580,6 +2813,171 @@ export function App() {
                     </div>
                   )}
 
+                  {activeHarness?.state === "auth_required" &&
+                    activeHarness.capabilities.authMethods.some(
+                      (m) =>
+                        (m.kind === "terminal-auth" || Boolean(m.command)) &&
+                        Boolean(m.command?.trim()),
+                    ) &&
+                    tauriConnected && (
+                      <div className="composer-inline-banner" role="status">
+                        <span className="composer-inline-banner-text">
+                          <Terminal size={13} aria-hidden="true" />
+                          <span>
+                            {formatMessage(t.app.authRequiredBannerText, {
+                              name: activeHarness.displayName,
+                            })}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-primary is-compact"
+                          onClick={() => {
+                            void ipc
+                              .launchTerminalAuth(
+                                activeHarness.id,
+                                activeThread.cwd || settings.defaultCwd || undefined,
+                              )
+                              .then((cmd) =>
+                                flashNotice(
+                                  formatMessage(t.settings.harnesses.terminalAuthLaunched, {
+                                    command: cmd,
+                                  }),
+                                ),
+                              )
+                              .catch((err) => flashNotice(formatIpcError(err)));
+                          }}
+                        >
+                          <Terminal size={12} aria-hidden="true" />
+                          <span>{t.settings.harnesses.signInInTerminal}</span>
+                        </button>
+                      </div>
+                    )}
+
+                  {opencodeBootstrapCheck &&
+                    !opencodeBootstrapCheck.ok &&
+                    opencodeBootstrapCheck.fallbackAvailable &&
+                    !fallbackBannerDismissed &&
+                    activeThread.harnessId === "opencode" &&
+                    tauriConnected && (
+                      <div className="composer-inline-banner is-warning" role="status">
+                        <div className="composer-inline-banner-body">
+                          <div className="composer-inline-banner-title">
+                            <ShieldAlert size={13} aria-hidden="true" />
+                            <span>{t.app.opencodeFallbackBannerTitle}</span>
+                          </div>
+                          <p className="composer-inline-banner-desc">
+                            {formatMessage(t.app.opencodeFallbackBannerDesc, {
+                              ids: opencodeBootstrapCheck.missingProviderIds.join(", "),
+                            })}
+                          </p>
+                        </div>
+                        <div className="composer-inline-banner-actions">
+                          {opencodeFallbackStatus.active ? (
+                            <button
+                              type="button"
+                              className="btn-secondary is-compact"
+                              onClick={() => void handleRevertOpencodeFallback()}
+                            >
+                              <RotateCcw size={12} aria-hidden="true" />
+                              <span>{t.app.opencodeFallbackRevertBtn}</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn-primary is-compact"
+                              onClick={() => void handleApplyOpencodeFallback()}
+                            >
+                              <span>{t.app.opencodeFallbackEnableBtn}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="attachment-remove"
+                            aria-label={t.common.close}
+                            onClick={() => setFallbackBannerDismissed(true)}
+                          >
+                            <X size={13} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                  {pendingSecretGuard && (() => {
+                    const allFindings: Array<{ label: string; preview: string }> = [
+                      ...pendingSecretGuard.textFindings.map((f) => ({
+                        label: f.rule,
+                        preview: f.preview,
+                      })),
+                      ...pendingSecretGuard.attachmentFindings.flatMap((a) =>
+                        a.findings.map((f) => ({
+                          label: `${a.name} · ${f.rule}`,
+                          preview: f.preview,
+                        })),
+                      ),
+                    ];
+                    const visibleChips = allFindings.slice(0, 4);
+                    const extraCount = Math.max(0, allFindings.length - visibleChips.length);
+                    return (
+                      <div className="secret-guard-banner" role="alert">
+                        <div className="secret-guard-head">
+                          <ShieldAlert size={14} aria-hidden="true" />
+                          <strong>
+                            {formatMessage(t.app.secretGuardTitle, {
+                              count: allFindings.length,
+                            })}
+                          </strong>
+                          <span className="secret-guard-subtitle">
+                            {t.app.secretGuardSubtitle}
+                          </span>
+                        </div>
+                        <div className="secret-guard-chips">
+                          {visibleChips.map((chip, idx) => (
+                            <span key={`${chip.label}-${idx}`} className="secret-guard-chip">
+                              <span>{chip.label}:</span> <code>{chip.preview}</code>
+                            </span>
+                          ))}
+                          {extraCount > 0 && (
+                            <span className="secret-guard-chip is-more">
+                              {formatMessage(t.app.secretGuardMoreCount, {
+                                count: extraCount,
+                              })}
+                            </span>
+                          )}
+                        </div>
+                        <div className="secret-guard-actions">
+                          <button
+                            type="button"
+                            className="btn-primary is-compact"
+                            onClick={handleRedactAndSend}
+                          >
+                            {t.app.secretGuardRedactAndSend}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary is-compact"
+                            onClick={() => {
+                              setPendingSecretGuard(null);
+                              submitPrompt();
+                            }}
+                          >
+                            {t.app.secretGuardSendAnyway}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary is-compact"
+                            onClick={() => {
+                              setPendingSecretGuard(null);
+                              inputRef.current?.focus();
+                            }}
+                          >
+                            {t.common.cancel}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {attachments.length > 0 && (
                     <div className="attachments-bar" aria-label={t.app.attachmentsAriaLabel}>
                       {attachments.map((file) => (
@@ -2628,7 +3026,7 @@ export function App() {
                     </div>
                   )}
 
-                  <form className="composer-card" onSubmit={handleSubmit}>
+                  <form className="composer-card" onSubmit={handleComposerSubmit}>
                     {replyTarget && (
                       <div
                         className="composer-reply-bar"
@@ -2836,6 +3234,25 @@ export function App() {
                           )}
                         </button>
 
+                        <button
+                          type="button"
+                          className="composer-icon-btn"
+                          disabled={!tauriConnected || isCapturingRegion}
+                          aria-label={t.app.captureRegionAriaLabel}
+                          title={t.app.captureRegionTitle}
+                          onClick={() => void handleCaptureRegion()}
+                        >
+                          {isCapturingRegion ? (
+                            <Loader2
+                              size={15}
+                              className="composer-ptt-spin"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Crop size={15} aria-hidden="true" />
+                          )}
+                        </button>
+
                         {sttConfig.backend !== "disabled" && (
                           <>
                             <button
@@ -2982,7 +3399,10 @@ export function App() {
               sttHasApiKey={sttHasApiKey}
               activeHarnessId={activeThread.harnessId}
               opencodeDbPath={opencodeDbPath}
+              opencodeBootstrapCheck={opencodeBootstrapCheck}
+              opencodeFallbackStatus={opencodeFallbackStatus}
               harnesses={orderedHarnesses}
+              customAdapters={customAdapters}
               providers={providers}
               mcpServers={mcpServers}
               skillsOverview={skillsOverview}
@@ -2994,6 +3414,10 @@ export function App() {
               onSetSttApiKey={handleSetSttApiKey}
               onDeleteSttApiKey={handleDeleteSttApiKey}
               onInitializeHarness={handleInitializeHarness}
+              onSaveCustomAdapter={handleSaveCustomAdapter}
+              onDeleteCustomAdapter={handleDeleteCustomAdapter}
+              onApplyOpencodeFallback={handleApplyOpencodeFallback}
+              onRevertOpencodeFallback={handleRevertOpencodeFallback}
               onAddProvider={handleAddProvider}
               onRefreshProviderModels={handleRefreshProviderModels}
               onSetProviderModelsEnabled={handleSetProviderModelsEnabled}

@@ -43,3 +43,9 @@ export interface BootstrapCheckResult {
   warning?: string;
   fallbackAvailable: boolean;
 }
+
+export interface OpencodeFallbackStatus {
+  active: boolean;
+  configPath: string;
+  managedProviderIds: string[];
+}

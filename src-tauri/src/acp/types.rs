@@ -240,7 +240,7 @@ pub struct SessionInfo {
 }
 
 /// Configurazione di un adapter ACP v1 generico definito dall'utente.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomAdapterConfig {
     pub id: String,
@@ -252,6 +252,57 @@ pub struct CustomAdapterConfig {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub resume_template: Option<String>,
+}
+
+impl CustomAdapterConfig {
+    /// Valida ID, comando e variabili d'ambiente (no segreti in chiaro).
+    pub fn validate(&self) -> crate::error::AppResult<()> {
+        use crate::error::AppError;
+
+        let id = self.id.trim();
+        if id.is_empty()
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(AppError::Validation(
+                "ID adapter custom non valido: usa solo lettere, numeri, '-' o '_'.".into(),
+            ));
+        }
+        if matches!(
+            id.to_ascii_lowercase().as_str(),
+            "opencode" | "agy" | "codex" | "claude_code"
+        ) {
+            return Err(AppError::Validation(format!(
+                "L'ID '{id}' è riservato agli harness integrati."
+            )));
+        }
+        if self.display_name.trim().is_empty() {
+            return Err(AppError::Validation(
+                "Inserisci un nome visualizzato per l'adapter custom.".into(),
+            ));
+        }
+        if self.command.trim().is_empty() {
+            return Err(AppError::Validation(
+                "Inserisci un comando per l'adapter custom.".into(),
+            ));
+        }
+        for (key, value) in &self.env {
+            if key.trim().is_empty() {
+                return Err(AppError::Validation(
+                    "Le chiavi delle variabili d'ambiente dell'adapter non possono essere vuote."
+                        .into(),
+                ));
+            }
+            if !value.contains("{env:") && !crate::context::scan_secrets(value).is_empty() {
+                return Err(AppError::Validation(format!(
+                    "La variabile '{}' sembra contenere un segreto in chiaro: usa un riferimento {{env:VAR_NAME}}.",
+                    key.trim()
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Identificativo riservato del server MCP built-in `roomie-screen`.

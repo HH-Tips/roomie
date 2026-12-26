@@ -32,6 +32,7 @@ import { extractLastMascotEmotion } from "@/lib/mascotEmotion";
 import type {
   AttachedFileItem,
   AvailableCommand,
+  BootstrapCheckResult,
   ChatMessage,
   ConfigOption,
   ContentBlock,
@@ -133,6 +134,8 @@ export function useAcpSessions({
   flashNotice,
 }: UseAcpSessionsParams) {
   const [isPreconnecting, setIsPreconnecting] = useState(false);
+  const [opencodeBootstrapCheck, setOpencodeBootstrapCheck] =
+    useState<BootstrapCheckResult | null>(null);
   const [recentCompletedByThread, setRecentCompletedByThread] = useState<
     Record<string, boolean>
   >({});
@@ -840,12 +843,13 @@ export function useAcpSessions({
       );
       const updatedHarnesses = await ipc.listHarnesses();
       setHarnesses(updatedHarnesses);
-      if (
-        created.bootstrapCheck &&
-        !created.bootstrapCheck.ok &&
-        created.bootstrapCheck.warning
-      ) {
-        flashNotice(created.bootstrapCheck.warning);
+      if (created.bootstrapCheck) {
+        setOpencodeBootstrapCheck(
+          created.bootstrapCheck.ok ? null : created.bootstrapCheck,
+        );
+        if (!created.bootstrapCheck.ok && created.bootstrapCheck.warning) {
+          flashNotice(created.bootstrapCheck.warning);
+        }
       }
     } catch (err) {
       flashNotice(formatIpcError(err));
@@ -1191,12 +1195,13 @@ export function useAcpSessions({
         }),
       );
 
-      if (
-        created.bootstrapCheck &&
-        !created.bootstrapCheck.ok &&
-        created.bootstrapCheck.warning
-      ) {
-        flashNotice(created.bootstrapCheck.warning);
+      if (created.bootstrapCheck) {
+        setOpencodeBootstrapCheck(
+          created.bootstrapCheck.ok ? null : created.bootstrapCheck,
+        );
+        if (!created.bootstrapCheck.ok && created.bootstrapCheck.warning) {
+          flashNotice(created.bootstrapCheck.warning);
+        }
       }
     } catch (err) {
       flashNotice(
@@ -1218,19 +1223,24 @@ export function useAcpSessions({
     }
   };
 
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
+  const submitPrompt = (override?: {
+    text?: string;
+    attachments?: AttachedFileItem[];
+  }) => {
     if (activeThread.isRunning) return;
 
-    const text = normalizeBulletsForMarkdown(composerText.trim());
-    if (!text && attachments.length === 0) return;
+    const rawText = override?.text !== undefined ? override.text : composerText;
+    const activeAttachments =
+      override?.attachments !== undefined ? override.attachments : attachments;
+    const text = normalizeBulletsForMarkdown(rawText.trim());
+    if (!text && activeAttachments.length === 0) return;
 
     isPinnedToBottomRef.current = true;
     setShowScrollToBottom(false);
 
     const tr = getTranslations(languageRef.current);
     const time = nowTime(languageRef.current);
-    const messageAttachments: MessageAttachment[] = attachments.map((file) => ({
+    const messageAttachments: MessageAttachment[] = activeAttachments.map((file) => ({
       id: file.id,
       name: file.name,
       kind: file.kind,
@@ -1272,7 +1282,7 @@ export function useAcpSessions({
       streaming: true,
     };
 
-    const snapshotAttachments = [...attachments];
+    const snapshotAttachments = [...activeAttachments];
 
     setHistory((prev) =>
       prev.map((item) =>
@@ -1592,11 +1602,18 @@ export function useAcpSessions({
     })();
   };
 
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    submitPrompt();
+  };
+
   // Keeps `history` in dependency check clean while exposing status helpers.
   void history;
 
   return {
     isPreconnecting,
+    opencodeBootstrapCheck,
+    setOpencodeBootstrapCheck,
     recentCompletedByThread,
     recentErrorByThread,
     activeEmotionByThread,
@@ -1617,6 +1634,7 @@ export function useAcpSessions({
     handleInitializeHarness,
     syncOpencodeAfterProviderChange,
     handleCancelActivePrompt,
+    submitPrompt,
     handleSubmit,
   };
 }

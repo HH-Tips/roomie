@@ -322,15 +322,131 @@ pub fn read_image_file(path: &Path) -> AppResult<ImageFileData> {
     })
 }
 
+fn is_placeholder_secret(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    if value.contains("{env:") || value.contains("[REDACTED]") {
+        return true;
+    }
+    if lower.starts_with("your_")
+        || lower.starts_with("your-")
+        || lower.starts_with("<")
+        || lower.contains("example")
+        || lower.contains("changeme")
+        || lower.contains("placeholder")
+        || lower.contains("replace_me")
+        || lower.contains("dummy")
+        || lower.contains("test-key")
+    {
+        return true;
+    }
+    false
+}
+
+fn shannon_entropy(s: &str) -> f64 {
+    if s.is_empty() {
+        return 0.0;
+    }
+    let mut counts = std::collections::HashMap::<char, usize>::new();
+    let mut total = 0usize;
+    for ch in s.chars() {
+        *counts.entry(ch).or_insert(0) += 1;
+        total += 1;
+    }
+    let len = total as f64;
+    counts.values().fold(0.0, |acc, &c| {
+        let p = c as f64 / len;
+        acc - p * p.log2()
+    })
+}
+
+fn make_secret_preview(token: &str) -> String {
+    let chars: Vec<char> = token.chars().collect();
+    if chars.len() > 8 {
+        let head: String = chars[..4].iter().collect();
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("{head}…{tail}")
+    } else {
+        "***".into()
+    }
+}
+
+fn is_token_delim(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | ')' | ']' | '}')
+}
+
+fn is_secret_env_key(key: &str) -> bool {
+    let upper = key.trim().to_ascii_uppercase();
+    if upper.is_empty() || upper.len() > 64 {
+        return false;
+    }
+    if !upper
+        .chars()
+        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    {
+        return false;
+    }
+    const MARKERS: [&str; 10] = [
+        "API_KEY",
+        "SECRET",
+        "TOKEN",
+        "PASSWORD",
+        "PASSWD",
+        "PRIVATE_KEY",
+        "ACCESS_KEY",
+        "CLIENT_SECRET",
+        "AUTH_KEY",
+        "WEBHOOK_SECRET",
+    ];
+    MARKERS.iter().any(|m| upper.contains(m))
+}
+
+fn is_jwt_segment_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')
+}
+
+fn merge_overlapping_findings(mut findings: Vec<SecretFinding>) -> Vec<SecretFinding> {
+    if findings.len() <= 1 {
+        return findings;
+    }
+    findings.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| b.end.cmp(&a.end)));
+    let mut merged: Vec<SecretFinding> = Vec::with_capacity(findings.len());
+    for item in findings {
+        if let Some(last) = merged.last_mut() {
+            if item.start <= last.end {
+                if item.end > last.end {
+                    last.end = item.end;
+                }
+                continue;
+            }
+        }
+        merged.push(item);
+    }
+    merged
+}
+
 /// Scansione euristica pre-invio per avvisare l'utente di potenziali segreti nel contesto opt-in.
 pub fn scan_secrets(text: &str) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
     let prefixes = [
         ("OpenAI / API key", "sk-"),
+        ("Stripe live key", "sk_live_"),
+        ("Stripe restricted key", "rk_live_"),
         ("GitHub token", "ghp_"),
+        ("GitHub fine-grained token", "github_pat_"),
+        ("GitHub OAuth token", "gho_"),
+        ("GitHub user token", "ghu_"),
+        ("GitHub server token", "ghs_"),
+        ("Slack bot token", "xoxb-"),
+        ("Slack user token", "xoxp-"),
+        ("Slack app token", "xoxa-"),
+        ("Slack refresh token", "xoxr-"),
+        ("GitLab token", "glpat-"),
+        ("Hugging Face token", "hf_"),
+        ("npm token", "npm_"),
+        ("PyPI token", "pypi-"),
+        ("SendGrid API key", "SG."),
         ("Google API key", "AIza"),
         ("AWS Access Key", "AKIA"),
-        ("Private key PEM", "-----BEGIN "),
     ];
 
     for (rule, prefix) in prefixes {
@@ -338,22 +454,14 @@ pub fn scan_secrets(text: &str) -> Vec<SecretFinding> {
         while let Some(rel_idx) = text[search_from..].find(prefix) {
             let start = search_from + rel_idx;
             let end = text[start..]
-                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';'))
+                .find(is_token_delim)
                 .map(|off| start + off)
                 .unwrap_or(text.len());
             let token = &text[start..end];
-            let chars: Vec<char> = token.chars().collect();
-            if chars.len() >= 12 || prefix == "-----BEGIN " {
-                let preview = if chars.len() > 8 {
-                    let head: String = chars[..4].iter().collect();
-                    let tail: String = chars[chars.len() - 4..].iter().collect();
-                    format!("{head}…{tail}")
-                } else {
-                    "***".into()
-                };
+            if !is_placeholder_secret(token) && token.chars().count() >= 12 {
                 findings.push(SecretFinding {
                     rule: rule.into(),
-                    preview,
+                    preview: make_secret_preview(token),
                     start,
                     end,
                 });
@@ -362,7 +470,211 @@ pub fn scan_secrets(text: &str) -> Vec<SecretFinding> {
         }
     }
 
-    findings
+    // PEM private key blocks (estende fino a -----END ...----- se presente).
+    let mut pem_from = 0;
+    while let Some(rel_idx) = text[pem_from..].find("-----BEGIN ") {
+        let start = pem_from + rel_idx;
+        let end = if let Some(end_rel) = text[start..].find("-----END ") {
+            let end_marker = start + end_rel;
+            let tail = &text[end_marker..];
+            if let Some(dashes_rel) = tail[9..].find("-----") {
+                end_marker + 9 + dashes_rel + 5
+            } else {
+                tail.find('\n')
+                    .map(|off| end_marker + off)
+                    .unwrap_or(text.len())
+            }
+        } else {
+            text[start..]
+                .find(is_token_delim)
+                .map(|off| start + off)
+                .unwrap_or(text.len())
+        };
+        let token = &text[start..end];
+        findings.push(SecretFinding {
+            rule: "Private key PEM".into(),
+            preview: make_secret_preview(token),
+            start,
+            end,
+        });
+        pem_from = end.max(start + "-----BEGIN ".len());
+    }
+
+    // JWT (`eyJ... . ... . ...`)
+    let mut jwt_from = 0;
+    while let Some(rel_idx) = text[jwt_from..].find("eyJ") {
+        let start = jwt_from + rel_idx;
+        let bytes = text.as_bytes();
+        let mut cursor = start;
+        let mut dots = 0usize;
+        let mut seg_lens = [0usize; 3];
+        while cursor < bytes.len() {
+            let b = bytes[cursor];
+            if b == b'.' && dots < 2 {
+                dots += 1;
+                cursor += 1;
+                continue;
+            }
+            if is_jwt_segment_char(b) {
+                if dots < 3 {
+                    seg_lens[dots] += 1;
+                }
+                cursor += 1;
+            } else {
+                break;
+            }
+        }
+        if dots == 2 && seg_lens[0] >= 11 && seg_lens[1] >= 8 && seg_lens[2] >= 8 {
+            let token = &text[start..cursor];
+            findings.push(SecretFinding {
+                rule: "JWT token".into(),
+                preview: make_secret_preview(token),
+                start,
+                end: cursor,
+            });
+            jwt_from = cursor;
+        } else {
+            jwt_from = start + 3;
+        }
+    }
+
+    // Bearer <token> (case-insensitive)
+    let lower_text = text.to_ascii_lowercase();
+    let mut bearer_from = 0;
+    while bearer_from < lower_text.len() {
+        let Some(rel_idx) = lower_text[bearer_from..].find("bearer") else {
+            break;
+        };
+        let idx = bearer_from + rel_idx;
+        let valid_before = idx == 0
+            || !text[..idx]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        let after_bearer = idx + 6;
+        if valid_before && after_bearer < text.len() {
+            let ws_len = text[after_bearer..]
+                .bytes()
+                .take_while(|b| *b == b' ' || *b == b'\t')
+                .count();
+            if ws_len > 0 {
+                let tok_start = after_bearer + ws_len;
+                let tok_end = text[tok_start..]
+                    .find(is_token_delim)
+                    .map(|off| tok_start + off)
+                    .unwrap_or(text.len());
+                let token = &text[tok_start..tok_end];
+                if token.len() >= 16 && !is_placeholder_secret(token) {
+                    findings.push(SecretFinding {
+                        rule: "Bearer token".into(),
+                        preview: make_secret_preview(token),
+                        start: tok_start,
+                        end: tok_end,
+                    });
+                }
+                bearer_from = tok_end.max(after_bearer);
+                continue;
+            }
+        }
+        bearer_from = after_bearer;
+    }
+
+    // Database URLs with embedded credentials
+    const DB_SCHEMES: [&str; 10] = [
+        "postgresql://",
+        "postgres://",
+        "mysql://",
+        "mariadb://",
+        "mongodb+srv://",
+        "mongodb://",
+        "rediss://",
+        "redis://",
+        "amqps://",
+        "amqp://",
+    ];
+    for scheme in DB_SCHEMES {
+        let mut db_from = 0;
+        while db_from < lower_text.len() {
+            let Some(rel_idx) = lower_text[db_from..].find(scheme) else {
+                break;
+            };
+            let start = db_from + rel_idx;
+            let end = text[start..]
+                .find(is_token_delim)
+                .map(|off| start + off)
+                .unwrap_or(text.len());
+            let url_str = &text[start..end];
+            let after_scheme = &url_str[scheme.len()..];
+            if let Some(at_idx) = after_scheme.find('@') {
+                let authority = &after_scheme[..at_idx];
+                if !authority.contains('/') {
+                    if let Some(colon_idx) = authority.find(':') {
+                        let user = &authority[..colon_idx];
+                        let pass = &authority[colon_idx + 1..];
+                        if !user.is_empty() && !pass.is_empty() && !is_placeholder_secret(url_str) {
+                            findings.push(SecretFinding {
+                                rule: "Database URL credentials".into(),
+                                preview: make_secret_preview(url_str),
+                                start,
+                                end,
+                            });
+                        }
+                    }
+                }
+            }
+            db_from = end.max(start + scheme.len());
+        }
+    }
+
+    // `.env` / key-value secret assignments (`KEY=VALUE` / `KEY: VALUE`)
+    let mut line_offset = 0usize;
+    for raw_line in text.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        let trimmed_start = line.len() - line.trim_start().len();
+        let content = &line[trimmed_start..];
+        let content_offset = line_offset + trimmed_start;
+        if !content.is_empty() && !content.starts_with('#') {
+            let sep_pos = content.find('=').or_else(|| content.find(':'));
+            if let Some(sep_idx) = sep_pos {
+                let key_part = content[..sep_idx].trim();
+                let clean_key = key_part
+                    .strip_prefix("export ")
+                    .map(str::trim)
+                    .unwrap_or(key_part);
+                if is_secret_env_key(clean_key) {
+                    let after_sep = &content[sep_idx + 1..];
+                    let val_leading_ws = after_sep.len() - after_sep.trim_start().len();
+                    let val_raw = after_sep[val_leading_ws..].trim_end();
+                    let (val_start, val_end, value) = if val_raw.len() >= 2
+                        && ((val_raw.starts_with('"') && val_raw.ends_with('"'))
+                            || (val_raw.starts_with('\'') && val_raw.ends_with('\'')))
+                    {
+                        let s = content_offset + sep_idx + 1 + val_leading_ws + 1;
+                        let e = s + val_raw.len() - 2;
+                        (s, e, &val_raw[1..val_raw.len() - 1])
+                    } else {
+                        let s = content_offset + sep_idx + 1 + val_leading_ws;
+                        let tok_end_rel = val_raw.find(is_token_delim).unwrap_or(val_raw.len());
+                        (s, s + tok_end_rel, &val_raw[..tok_end_rel])
+                    };
+                    if value.chars().count() >= 12
+                        && !is_placeholder_secret(value)
+                        && (shannon_entropy(value) >= 3.0 || value.chars().count() >= 20)
+                    {
+                        findings.push(SecretFinding {
+                            rule: ".env secret value".into(),
+                            preview: make_secret_preview(value),
+                            start: val_start,
+                            end: val_end,
+                        });
+                    }
+                }
+            }
+        }
+        line_offset += raw_line.len();
+    }
+
+    merge_overlapping_findings(findings)
 }
 
 #[cfg(test)]
@@ -425,6 +737,35 @@ mod tests {
         let findings = scan_secrets(input);
         assert_eq!(findings.len(), 1);
         assert!(findings[0].preview.contains('…'));
+    }
+
+    #[test]
+    fn scan_secrets_detects_env_bearer_db_url_jwt_and_skips_placeholders() {
+        let sample = concat!(
+            "API_KEY=a9F3kLm2Np8Qr5Tv1Wx7\n",
+            "SAFE_KEY={env:MY_REAL_KEY}\n",
+            "EXAMPLE_TOKEN=your_example_token_value\n",
+            "Authorization: Bearer abcdef1234567890XYZ\n",
+            "DATABASE_URL=postgres://admin:S3cr3tP4ss!@db.internal:5432/app\n",
+            "token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c\n",
+        );
+        let findings = scan_secrets(sample);
+        assert!(findings.len() >= 4, "expected >=4 findings, got {findings:?}");
+        assert!(findings.iter().all(|f| !sample[f.start..f.end].contains("{env:")));
+        assert!(findings.iter().all(|f| !sample[f.start..f.end].contains("your_example")));
+        assert!(findings.iter().any(|f| f.rule == ".env secret value"));
+        assert!(findings.iter().any(|f| f.rule == "Bearer token"));
+        assert!(findings.iter().any(|f| f.rule == "Database URL credentials"));
+        assert!(findings.iter().any(|f| f.rule == "JWT token"));
+    }
+
+    #[test]
+    fn scan_secrets_redacts_full_pem_block() {
+        let pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0B\n-----END PRIVATE KEY-----";
+        let findings = scan_secrets(pem);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].start, 0);
+        assert_eq!(findings[0].end, pem.len());
     }
 
     #[cfg(unix)]

@@ -5,6 +5,12 @@ export interface PathMatch {
   isDir: boolean;
 }
 
+export interface RecentCwdEntry {
+  path: string;
+  lastUsedAt: number;
+  pinned: boolean;
+}
+
 export interface SecretFinding {
   rule: string;
   preview: string;

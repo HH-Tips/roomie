@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::acp::skills_mcp::{delete_user_skill, discover_skills, SkillsOverview};
-use crate::acp::types::McpServerConfig;
+use crate::acp::types::{CustomAdapterConfig, McpServerConfig};
 use crate::context::default_cwd;
 use crate::error::{AppError, AppResult};
 use crate::mascot::{
@@ -213,6 +213,7 @@ pub struct AppState {
     pub drawer: Mutex<DrawerState>,
     pub settings: Mutex<DrawerSettings>,
     pub custom_providers: Mutex<Vec<CustomProviderConfig>>,
+    pub custom_adapters: Mutex<Vec<CustomAdapterConfig>>,
     pub mcp_servers: Mutex<Vec<McpServerConfig>>,
     pub disabled_skills: Mutex<Vec<String>>,
     pub extra_skill_dirs: Mutex<Vec<String>>,
@@ -251,6 +252,7 @@ impl AppState {
             drawer: Mutex::new(drawer),
             settings: Mutex::new(loaded.drawer),
             custom_providers: Mutex::new(loaded.custom_providers),
+            custom_adapters: Mutex::new(loaded.custom_adapters),
             mcp_servers: Mutex::new(loaded.mcp_servers),
             disabled_skills: Mutex::new(loaded.disabled_skills),
             extra_skill_dirs: Mutex::new(loaded.extra_skill_dirs),
@@ -321,6 +323,122 @@ impl AppState {
             return Ok(Vec::new());
         };
         crate::storage::db::search_history_sqlite(db_path, query, 50)
+    }
+
+    pub fn list_recent_cwds(&self) -> AppResult<Vec<crate::storage::db::RecentCwdEntry>> {
+        let _io_guard = self
+            .history_io_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        let Some(ref db_path) = self.roomie_db else {
+            return Ok(Vec::new());
+        };
+        crate::storage::db::list_recent_cwds_sqlite(db_path, 40)
+    }
+
+    pub fn record_recent_cwd(
+        &self,
+        path: &str,
+    ) -> AppResult<Vec<crate::storage::db::RecentCwdEntry>> {
+        let _io_guard = self
+            .history_io_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        let Some(ref db_path) = self.roomie_db else {
+            return Ok(Vec::new());
+        };
+        let now_ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        crate::storage::db::record_recent_cwd_sqlite(db_path, path, now_ts, 20)
+    }
+
+    pub fn set_recent_cwd_pinned(
+        &self,
+        path: &str,
+        pinned: bool,
+    ) -> AppResult<Vec<crate::storage::db::RecentCwdEntry>> {
+        let _io_guard = self
+            .history_io_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        let Some(ref db_path) = self.roomie_db else {
+            return Ok(Vec::new());
+        };
+        let now_ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        crate::storage::db::set_recent_cwd_pinned_sqlite(db_path, path, pinned, now_ts)
+    }
+
+    pub fn remove_recent_cwd(
+        &self,
+        path: &str,
+    ) -> AppResult<Vec<crate::storage::db::RecentCwdEntry>> {
+        let _io_guard = self
+            .history_io_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        let Some(ref db_path) = self.roomie_db else {
+            return Ok(Vec::new());
+        };
+        crate::storage::db::remove_recent_cwd_sqlite(db_path, path)
+    }
+
+    pub fn list_custom_adapters(&self) -> AppResult<Vec<CustomAdapterConfig>> {
+        self.custom_adapters
+            .lock()
+            .map(|guard| guard.clone())
+            .map_err(|_| AppError::State("mutex custom_adapters corrotto".into()))
+    }
+
+    pub fn upsert_custom_adapter(
+        &self,
+        mut adapter: CustomAdapterConfig,
+    ) -> AppResult<Vec<CustomAdapterConfig>> {
+        adapter.id = adapter.id.trim().to_string();
+        adapter.display_name = adapter.display_name.trim().to_string();
+        adapter.command = adapter.command.trim().to_string();
+        adapter.resume_template = adapter
+            .resume_template
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        adapter.validate()?;
+
+        let updated = {
+            let mut guard = self
+                .custom_adapters
+                .lock()
+                .map_err(|_| AppError::State("mutex custom_adapters corrotto".into()))?;
+            if let Some(existing) = guard.iter_mut().find(|a| a.id == adapter.id) {
+                *existing = adapter;
+            } else {
+                guard.push(adapter);
+            }
+            guard.clone()
+        };
+        self.update_config_file(|cfg| {
+            cfg.custom_adapters = updated.clone();
+        })?;
+        Ok(updated)
+    }
+
+    pub fn delete_custom_adapter(&self, id: &str) -> AppResult<Vec<CustomAdapterConfig>> {
+        let trimmed = id.trim();
+        let updated = {
+            let mut guard = self
+                .custom_adapters
+                .lock()
+                .map_err(|_| AppError::State("mutex custom_adapters corrotto".into()))?;
+            guard.retain(|a| a.id != trimmed);
+            guard.clone()
+        };
+        self.update_config_file(|cfg| {
+            cfg.custom_adapters = updated.clone();
+        })?;
+        Ok(updated)
     }
 
     pub fn list_custom_providers(&self) -> AppResult<Vec<CustomProviderConfig>> {
