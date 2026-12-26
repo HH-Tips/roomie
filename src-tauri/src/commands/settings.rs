@@ -224,9 +224,18 @@ pub fn mascots_save(
     state: State<'_, Arc<AppState>>,
     mascot: MascotDefinition,
 ) -> AppResult<MascotsOverview> {
-    let updated = state.save_mascot(mascot, false)?;
+    let updated = state.save_mascot(mascot, false, false)?;
     let _ = app.emit(MASCOTS_UPDATED_EVENT, &updated);
     Ok(updated)
+}
+
+#[tauri::command]
+pub fn mascots_read_model_glb(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> AppResult<tauri::ipc::Response> {
+    let bytes = state.read_mascot_model_glb(&id)?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]

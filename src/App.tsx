@@ -3055,6 +3055,7 @@ export function App() {
                             harnessId={activeThread.harnessId}
                             mascot={activeMascotDef}
                             emotion={activeMascotEmotion}
+                            framing="full"
                             interactive={drawerState.isOpen}
                           />
                         </div>

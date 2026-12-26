@@ -202,6 +202,13 @@ export interface Translations {
     ariaLabel: string;
     interactAriaLabel: string;
     interactTitle: string;
+    enlargeTitle: string;
+    closePreviewAriaLabel: string;
+    previewHint: string;
+    previewFramingFull: string;
+    previewFramingPortrait: string;
+    previewLive: string;
+    resetViewTitle: string;
     status: Record<BitMascotState, string>;
     emotion: Record<BitMascotEmotion, string>;
   };
@@ -409,6 +416,10 @@ export interface Translations {
     mascot: {
       groupTitle: string;
       groupDesc: string;
+      section3dTitle: string;
+      section2dTitle: string;
+      badge3d: string;
+      badge2d: string;
       rescan: string;
       scanning: string;
       hintTitle: string;
@@ -425,6 +436,7 @@ export interface Translations {
       descriptionLabel: string;
       useDefaultOverlaysLabel: string;
       jsonLabel: string;
+      json3dLabel: string;
       save: string;
       saving: string;
       nameRequired: string;
@@ -433,10 +445,18 @@ export interface Translations {
       previewStates: {
         idle: string;
         happy: string;
+        sad: string;
+        cry: string;
+        surprised: string;
+        confused: string;
+        love: string;
         thinking: string;
+        tool_call: string;
+        listening: string;
         permission: string;
         full_auto: string;
-        love: string;
+        done: string;
+        error: string;
       };
     };
     general: {
@@ -877,6 +897,13 @@ const en: Translations = {
     ariaLabel: "Mascot {name} ({status})",
     interactAriaLabel: "Click to greet {name} ({status})",
     interactTitle: "Interact with {name}",
+    enlargeTitle: "Open enlarged preview of {name}",
+    closePreviewAriaLabel: "Close mascot preview",
+    previewHint: "Drag to rotate 360° · Scroll to zoom · Double-click to reset",
+    previewFramingFull: "Full body",
+    previewFramingPortrait: "Portrait",
+    previewLive: "Live",
+    resetViewTitle: "Reset camera view",
     status: {
       idle: "Ready",
       listening: "Listening",
@@ -1004,7 +1031,7 @@ const en: Translations = {
     titleUser: "Delete mascot",
     subtitle: "This custom mascot file will be permanently removed.",
     subtitleActiveFallback:
-      "This mascot is currently active. Removing it will restore the default Bit mascot.",
+      "This mascot is currently active. Removing it will restore the default Roomie 3D mascot.",
     cancelAriaLabel: "Cancel mascot deletion",
     nameLabel: "Mascot",
     descriptionLabel: "Description",
@@ -1104,11 +1131,15 @@ const en: Translations = {
     mascot: {
       groupTitle: "Available mascots",
       groupDesc: "Select the mascot shown in the drawer header, side panel, and empty state.",
+      section3dTitle: "3D Mascots",
+      section2dTitle: "2D Mascots (Pixel-Art)",
+      badge3d: "3D",
+      badge2d: "2D",
       rescan: "Rescan",
       scanning: "Scanning…",
-      hintTitle: "Create mascots with the agent",
+      hintTitle: "Create 2D & 3D mascot bundles with the agent",
       hintDesc:
-        "Ask the agent in chat (using the built-in mascot-designer skill) to list mascots, create a variant of Bit, or design a brand-new pixel-art mascot from scratch.",
+        "Roomie (3D) and Bit (2D) are both built in. Ask the agent in chat (using the built-in mascot-designer skill) to switch mascots, clone Bit as a 2D variant, or build a brand-new 2D or 3D mascot bundle with animations for every roomie emotion and state.",
       dirLabel: "Custom mascots folder",
       activeBadge: "Active",
       customBadge: "Custom",
@@ -1119,8 +1150,9 @@ const en: Translations = {
       editTitle: "Edit custom mascot",
       nameLabel: "Name",
       descriptionLabel: "Description",
-      useDefaultOverlaysLabel: "Keep default status overlays (thinking, permission, sparkles). Full-Auto visor is always shown.",
-      jsonLabel: "Pixel-art geometry JSON (gridSize, body, front, eyes)",
+      useDefaultOverlaysLabel: "Keep default status overlays (thinking, permission, sparkles).",
+      jsonLabel: "Pixel-art bundle JSON (gridSize, body, front, eyes, animations)",
+      json3dLabel: "3D bundle manifest JSON (model3d, animations3d)",
       save: "Save",
       saving: "Saving…",
       nameRequired: "Name cannot be empty.",
@@ -1129,10 +1161,18 @@ const en: Translations = {
       previewStates: {
         idle: "Idle",
         happy: "Happy",
+        sad: "Sad",
+        cry: "Cry",
+        surprised: "Surprised",
+        confused: "Confused",
+        love: "Love",
         thinking: "Thinking",
+        tool_call: "Tool",
+        listening: "Listening",
         permission: "Permission",
         full_auto: "Full-Auto",
-        love: "Love",
+        done: "Done",
+        error: "Error",
       },
     },
     general: {
@@ -1585,6 +1625,13 @@ const it: Translations = {
     ariaLabel: "Mascotte {name} ({status})",
     interactAriaLabel: "Clicca per salutare {name} ({status})",
     interactTitle: "Interagisci con {name}",
+    enlargeTitle: "Apri anteprima ingrandita di {name}",
+    closePreviewAriaLabel: "Chiudi anteprima mascotte",
+    previewHint: "Trascina per ruotare 360° · Rotellina per zoom · Doppio clic per reset",
+    previewFramingFull: "Figura intera",
+    previewFramingPortrait: "Ritratto",
+    previewLive: "Live",
+    resetViewTitle: "Ripristina vista camera",
     status: {
       idle: "Pronto",
       listening: "In ascolto",
@@ -1712,7 +1759,7 @@ const it: Translations = {
     titleUser: "Elimina mascotte",
     subtitle: "Il file di questa mascotte personalizzata verrà rimosso definitivamente.",
     subtitleActiveFallback:
-      "Questa mascotte è attualmente attiva. Eliminandola verrà ripristinata la mascotte predefinita Bit.",
+      "Questa mascotte è attualmente attiva. Eliminandola verrà ripristinata la mascotte 3D predefinita Roomie.",
     cancelAriaLabel: "Annulla eliminazione mascotte",
     nameLabel: "Mascotte",
     descriptionLabel: "Descrizione",
@@ -1812,11 +1859,15 @@ const it: Translations = {
     mascot: {
       groupTitle: "Mascotte disponibili",
       groupDesc: "Seleziona la mascotte mostrata nell'header, nel pannello laterale e nello stato vuoto.",
+      section3dTitle: "Mascotte 3D",
+      section2dTitle: "Mascotte 2D (Pixel-Art)",
+      badge3d: "3D",
+      badge2d: "2D",
       rescan: "Ricarica",
       scanning: "Scansione…",
-      hintTitle: "Crea mascotte con l'agente",
+      hintTitle: "Crea bundle mascotte 2D e 3D con l'agente",
       hintDesc:
-        "Chiedi all'agente in chat (usando la skill built-in mascot-designer) di elencare le mascotte, creare una variante di Bit o disegnarne una nuova da zero.",
+        "Roomie (3D) e Bit (2D) sono entrambe integrate. Chiedi all'agente in chat (usando la skill built-in mascot-designer) di cambiare mascotte, creare una variante 2D di Bit o realizzare un nuovo bundle 2D o 3D con animazioni per ogni emozione e stato di roomie.",
       dirLabel: "Cartella mascotte custom",
       activeBadge: "Attiva",
       customBadge: "Custom",
@@ -1827,8 +1878,9 @@ const it: Translations = {
       editTitle: "Modifica mascotte custom",
       nameLabel: "Nome",
       descriptionLabel: "Descrizione",
-      useDefaultOverlaysLabel: "Mantieni le micro-icone di stato predefinite (thinking, permesso, sparkle). La visiera Full-Auto resta sempre visibile.",
-      jsonLabel: "JSON geometria pixel-art (gridSize, body, front, eyes)",
+      useDefaultOverlaysLabel: "Mantieni le micro-icone di stato predefinite (thinking, permesso, sparkle).",
+      jsonLabel: "JSON bundle pixel-art (gridSize, body, front, eyes, animations)",
+      json3dLabel: "JSON manifest bundle 3D (model3d, animations3d)",
       save: "Salva",
       saving: "Salvataggio…",
       nameRequired: "Il nome non può essere vuoto.",
@@ -1837,10 +1889,18 @@ const it: Translations = {
       previewStates: {
         idle: "Idle",
         happy: "Felice",
+        sad: "Triste",
+        cry: "Piange",
+        surprised: "Sorpreso",
+        confused: "Confuso",
+        love: "Love",
         thinking: "Pensa",
+        tool_call: "Tool",
+        listening: "Ascolta",
         permission: "Permesso",
         full_auto: "Full-Auto",
-        love: "Love",
+        done: "Fatto",
+        error: "Errore",
       },
     },
     general: {

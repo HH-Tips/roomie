@@ -1,12 +1,31 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import { lazy, Suspense, useCallback } from "react";
 import { formatMessage, useI18n } from "@/lib/i18n";
 import type {
   DrawerActivityStatus,
   HarnessDescriptor,
+  Mascot2DAnimation,
+  MascotAnimationKey,
   MascotDefinition,
+  MascotMotionPreset,
   PixelRect,
 } from "@/types";
 import type { BitMascotEmotion } from "@/lib/mascotEmotion";
+
+const RoomieMascot3D = lazy(() =>
+  import("./RoomieMascot3D").then((m) => ({ default: m.RoomieMascot3D })),
+);
+const CustomMascot3D = lazy(() =>
+  import("./CustomMascot3D").then((m) => ({ default: m.CustomMascot3D })),
+);
+const MascotPreviewModal = lazy(() =>
+  import("./MascotPreviewModal").then((m) => ({ default: m.MascotPreviewModal })),
+);
 
 export type { BitMascotEmotion };
 
@@ -39,6 +58,47 @@ const DEFAULT_ACCENT: HarnessAccent = {
   accent: "#10b981",
   accentDark: "#059669",
 };
+
+export const DEFAULT_2D_MOTION_BY_KEY: Record<
+  MascotAnimationKey,
+  Omit<Mascot2DAnimation, "frames" | "frameDurationMs" | "replaceEyes">
+> = {
+  idle: { motion: "breathe", durationMs: 2800, intensity: 1.0, loop: true },
+  blink: { motion: "none", durationMs: 160, intensity: 1.0, loop: false },
+  happy: { motion: "hop", durationMs: 900, intensity: 1.1, loop: true },
+  sad: { motion: "droop", durationMs: 2200, intensity: 1.0, loop: true },
+  cry: { motion: "shake", durationMs: 1000, intensity: 0.9, loop: true },
+  surprised: { motion: "pop", durationMs: 550, intensity: 1.2, loop: false },
+  confused: { motion: "tilt", durationMs: 1800, intensity: 1.0, loop: true },
+  love: { motion: "float", durationMs: 1600, intensity: 1.1, loop: true },
+  thinking: { motion: "float", durationMs: 2000, intensity: 0.9, loop: true },
+  tool_call: { motion: "nod", durationMs: 950, intensity: 1.0, loop: true },
+  listening: { motion: "pulse", durationMs: 1300, intensity: 1.0, loop: true },
+  permission: { motion: "pop", durationMs: 850, intensity: 1.05, loop: true },
+  full_auto: { motion: "vibrate", durationMs: 700, intensity: 0.85, loop: true },
+  done: { motion: "hop", durationMs: 750, intensity: 1.15, loop: false },
+  error: { motion: "shake", durationMs: 650, intensity: 1.2, loop: true },
+};
+
+export function resolveMascotAnimationKey(
+  state: BitMascotState,
+  emotion: BitMascotEmotion | null,
+  isBlinking = false,
+  reaction: BitMascotReaction = "none",
+): MascotAnimationKey {
+  if (state === "listening") return "listening";
+  if (state === "permission") return "permission";
+  if (reaction === "poke") return "surprised";
+  if (reaction === "happy") return "happy";
+  if (emotion) return emotion;
+  if (state === "error") return "error";
+  if (state === "tool_call") return "tool_call";
+  if (state === "thinking") return "thinking";
+  if (state === "done") return "done";
+  if (state === "full_auto") return "full_auto";
+  if (isBlinking) return "blink";
+  return "idle";
+}
 
 export function getBitHarnessAccent(harnessId: string): HarnessAccent {
   return HARNESS_ACCENTS[harnessId] ?? DEFAULT_ACCENT;
@@ -111,10 +171,14 @@ function renderPixelRects(
 interface BitMascotProps {
   state: BitMascotState;
   harnessId: string;
-  /** Definizione mascotte attiva (se assente o "default" usa Bit integrato). */
+  /** Definizione mascotte attiva (se assente o "default" usa Roomie 3D integrato). */
   mascot?: MascotDefinition | null;
   /** Emozione temporanea espressa dall'agente attivo tramite `:emotion:`. */
   emotion?: BitMascotEmotion | null;
+  /** Inquadratura per la mascotte 3D (`portrait` o `full`). */
+  framing?: "portrait" | "full";
+  /** Mantiene attiva l'animazione anche in anteprime non interattive (es. Impostazioni). */
+  animatePreview?: boolean;
   /** Versione compatta (senza micro-icone fluttuanti né interazione). */
   compact?: boolean;
   /** Abilita eye-tracking, blink e reazioni al click (solo per il corpo principale). */
@@ -127,6 +191,8 @@ export function BitMascot({
   harnessId,
   mascot = null,
   emotion = null,
+  framing = "portrait",
+  animatePreview = false,
   compact = false,
   interactive = false,
   className = "",
@@ -134,18 +200,80 @@ export function BitMascot({
   const { t } = useI18n();
   const [gaze, setGaze] = useState({ x: 0, y: 0 });
   const [isBlinking, setIsBlinking] = useState(false);
-  const [reaction, setReaction] = useState<BitMascotReaction>("none");
+  const [frameIndex, setFrameIndex] = useState(0);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const targetGazeRef = useRef({ x: 0, y: 0 });
   const currentGazeRef = useRef({ x: 0, y: 0 });
-  const clickTimestampsRef = useRef<number[]>([]);
-  const reactionTimerRef = useRef<number | null>(null);
 
-  // Eye-tracking on-demand solo quando interactive è attivo e la pagina è visibile.
+  const isDefault3D = !mascot || mascot.id === "default";
+  const isCustom3D = Boolean(mascot && mascot.kind === "3d" && mascot.id !== "default");
+  const is3DMascot = isDefault3D || isCustom3D;
+  const isCustom2D = !is3DMascot;
+  const hasPixelBody = Boolean(mascot && mascot.body && mascot.body.length > 0);
+  const gridSize = isCustom2D && mascot ? mascot.gridSize || 20 : 20;
+  const overlayScale = gridSize / 20;
+  const showOverlays = !isCustom2D || mascot?.useDefaultOverlays !== false;
+
+  const activeAnimKey = resolveMascotAnimationKey(state, emotion, isBlinking);
+  const active2DAnim: Mascot2DAnimation = (() => {
+    const preset = DEFAULT_2D_MOTION_BY_KEY[activeAnimKey];
+    const custom = isCustom2D ? mascot?.animations?.[activeAnimKey] : undefined;
+    if (custom) return custom;
+    return { ...preset };
+  })();
+  const activeFrames =
+    !is3DMascot && active2DAnim.frames && active2DAnim.frames.length > 0
+      ? active2DAnim.frames
+      : null;
+
+  // Reset frame index when switching animation state/emotion.
   useEffect(() => {
-    if (!interactive) {
+    setFrameIndex(0);
+  }, [activeAnimKey, mascot?.id]);
+
+  // Pixel frame ticker for 2D animations with custom frames.
+  useEffect(() => {
+    if (
+      compact ||
+      is3DMascot ||
+      (!interactive && !animatePreview) ||
+      !activeFrames ||
+      activeFrames.length <= 1
+    ) {
+      return;
+    }
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion) return;
+
+    const intervalMs = Math.max(80, Math.min(2000, active2DAnim.frameDurationMs ?? 240));
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      setFrameIndex((prev) => {
+        if (prev + 1 < activeFrames.length) return prev + 1;
+        return active2DAnim.loop ? 0 : prev;
+      });
+    }, intervalMs);
+
+    return () => window.clearInterval(timer);
+  }, [
+    active2DAnim.frameDurationMs,
+    active2DAnim.loop,
+    activeFrames,
+    animatePreview,
+    compact,
+    interactive,
+    is3DMascot,
+  ]);
+
+  // Eye-tracking on-demand solo per mascotte 2D interactive.
+  useEffect(() => {
+    if (!interactive || is3DMascot) {
       lastPointerRef.current = null;
       targetGazeRef.current = { x: 0, y: 0 };
       currentGazeRef.current = { x: 0, y: 0 };
@@ -219,11 +347,11 @@ export function BitMascot({
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [interactive]);
+  }, [interactive, is3DMascot]);
 
-  // Battito di ciglia naturale (in pausa quando interactive è false o tab nascosto).
+  // Battito di ciglia naturale (solo per mascotte 2D interactive o animatePreview).
   useEffect(() => {
-    if (!interactive) {
+    if ((!interactive && !animatePreview) || is3DMascot) {
       setIsBlinking(false);
       return;
     }
@@ -250,49 +378,20 @@ export function BitMascot({
       window.clearTimeout(blinkTimer);
       window.clearTimeout(openTimer);
     };
-  }, [interactive]);
-
-  useEffect(() => {
-    return () => {
-      if (reactionTimerRef.current !== null) {
-        window.clearTimeout(reactionTimerRef.current);
-      }
-    };
-  }, []);
+  }, [animatePreview, interactive, is3DMascot]);
 
   const handleInteract = useCallback(() => {
     if (!interactive) return;
-    const now = Date.now();
-    clickTimestampsRef.current = [
-      ...clickTimestampsRef.current.filter((t) => now - t < 1100),
-      now,
-    ];
-    if (reactionTimerRef.current !== null) {
-      window.clearTimeout(reactionTimerRef.current);
-    }
-
-    if (clickTimestampsRef.current.length >= 4) {
-      setReaction("poke");
-      clickTimestampsRef.current = [];
-      reactionTimerRef.current = window.setTimeout(() => {
-        setReaction("none");
-      }, 1500);
-    } else {
-      setReaction("happy");
-      reactionTimerRef.current = window.setTimeout(() => {
-        setReaction("none");
-      }, 1500);
-    }
+    setPreviewOpen(true);
   }, [interactive]);
 
   const harness = getBitHarnessAccent(harnessId);
   const effectiveEmotion =
     state !== "listening" && state !== "permission" ? emotion : null;
   const isHappy =
-    reaction === "happy" ||
     effectiveEmotion === "happy" ||
     (effectiveEmotion === null && state === "done");
-  const isPoke = reaction === "poke" || effectiveEmotion === "surprised";
+  const isPoke = effectiveEmotion === "surprised";
   const isSad = effectiveEmotion === "sad";
   const isCry = effectiveEmotion === "cry";
   const isConfused = effectiveEmotion === "confused";
@@ -306,48 +405,239 @@ export function BitMascot({
   const px = isThinking ? 1 : gaze.x;
   const py = isThinking ? -1 : gaze.y;
 
-  const animClass = compact
-    ? ""
-    : isHappy || isLove
-      ? "bit-mascot-hop"
-      : isPoke
-        ? "bit-mascot-wobble"
-        : "bit-mascot-breathe";
-
-  const isCustomMascot = Boolean(mascot && mascot.id !== "default");
-  const gridSize = isCustomMascot && mascot ? mascot.gridSize || 20 : 20;
-  const overlayScale = gridSize / 20;
-  const showOverlays = !isCustomMascot || mascot?.useDefaultOverlays !== false;
+  const motionName: MascotMotionPreset =
+    compact || (!interactive && !animatePreview) ? "none" : active2DAnim.motion;
+  const animClass = motionName === "none" ? "" : `bit-mascot-motion-${motionName}`;
+  const animStyle: CSSProperties | undefined =
+    motionName === "none"
+      ? undefined
+      : ({
+          "--mascot-anim-duration": `${active2DAnim.durationMs}ms`,
+          "--mascot-anim-intensity": String(active2DAnim.intensity),
+          "--mascot-anim-iteration": active2DAnim.loop ? "infinite" : "1",
+        } as CSSProperties);
 
   const customEyeRects = (() => {
-    if (!isCustomMascot || !mascot) return null;
+    if (!isCustom2D || !mascot || !hasPixelBody) return null;
     const e = mascot.eyes ?? {};
+    if (isListening && e.listening) return { rects: e.listening, track: false };
+    if (isPermission && e.permission) return { rects: e.permission, track: false };
     if (isLove && e.love) return { rects: e.love, track: false };
     if (isCry && e.cry) return { rects: e.cry, track: false };
     if (isSad && e.sad) return { rects: e.sad, track: false };
     if (isConfused && e.confused) return { rects: e.confused, track: false };
-    if (isPoke && e.poke) return { rects: e.poke, track: false };
+    if (isPoke && (e.surprised ?? e.poke)) {
+      return { rects: (e.surprised ?? e.poke)!, track: false };
+    }
+    if (isHappy && state === "done" && !effectiveEmotion && e.done) {
+      return { rects: e.done, track: false };
+    }
     if (isHappy && e.happy) return { rects: e.happy, track: false };
     if (isError && e.error) return { rects: e.error, track: false };
+    if (state === "tool_call" && e.toolCall) return { rects: e.toolCall, track: false };
+    if (isThinking && e.thinking) return { rects: e.thinking, track: false };
+    if (isFullAuto && e.fullAuto) return { rects: e.fullAuto, track: false };
     if (isBlinking && e.blink) return { rects: e.blink, track: false };
     if (e.idle) return { rects: e.idle, track: true };
     return null;
   })();
 
-  const visorY = Math.round(gridSize * 0.4);
-  const visorX = Math.max(2, Math.round(gridSize * 0.2));
-  const visorW = Math.max(4, gridSize - visorX * 2);
+  const activeFrameRects = activeFrames
+    ? activeFrames[Math.min(frameIndex, activeFrames.length - 1)]
+    : null;
 
-  const labelName = isCustomMascot && mascot ? mascot.name : "Bit";
+  const labelName = mascot ? mascot.name : "Roomie";
   const statusLabel = effectiveEmotion
     ? t.mascot.emotion[effectiveEmotion]
     : t.mascot.status[state];
 
+  const default3dFallback = (
+    <div
+      className={`roomie-3d-stage${isFullAuto ? " is-full-auto" : ""} ${className}`.trim()}
+      aria-hidden={interactive ? true : undefined}
+      aria-label={
+        interactive
+          ? undefined
+          : formatMessage(t.mascot.ariaLabel, {
+              name: labelName,
+              status: statusLabel,
+            })
+      }
+      role={interactive ? undefined : "img"}
+    >
+      <img
+        src="/roomie-icon.png"
+        alt=""
+        className="roomie-mascot-fallback"
+        draggable={false}
+      />
+    </div>
+  );
+
+  const previewModal =
+    interactive && previewOpen ? (
+      <Suspense fallback={null}>
+        <MascotPreviewModal
+          name={labelName}
+          state={state}
+          harnessId={harnessId}
+          mascot={mascot}
+          emotion={emotion}
+          initialFraming={framing === "portrait" ? "full" : framing}
+          onClose={() => setPreviewOpen(false)}
+        />
+      </Suspense>
+    ) : null;
+
+  // Path 1: Default Roomie 3D mascot.
+  if (isDefault3D) {
+    if (compact) {
+      return (
+        <img
+          src="/roomie-icon.png"
+          alt={formatMessage(t.mascot.ariaLabel, {
+            name: labelName,
+            status: statusLabel,
+          })}
+          className={`roomie-brand-img ${className}`.trim()}
+          draggable={false}
+        />
+      );
+    }
+
+    const mascot3d = (
+      <Suspense fallback={default3dFallback}>
+        <RoomieMascot3D
+          state={state}
+          harnessId={harnessId}
+          emotion={emotion}
+          framing={framing}
+          interactive={interactive}
+          animatePreview={animatePreview}
+          className={className}
+        />
+      </Suspense>
+    );
+
+    if (!interactive) {
+      return (
+        <div
+          className="bit-mascot-stage"
+          aria-label={formatMessage(t.mascot.ariaLabel, {
+            name: labelName,
+            status: statusLabel,
+          })}
+          role="img"
+        >
+          {mascot3d}
+        </div>
+      );
+    }
+
+    return (
+      <>
+        <div ref={containerRef} className="bit-mascot-stage">
+          <button
+            type="button"
+            className="bit-mascot-btn"
+            onClick={handleInteract}
+            title={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
+            aria-label={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
+          >
+            {mascot3d}
+          </button>
+        </div>
+        {previewModal}
+      </>
+    );
+  }
+
+  // Path 2: Custom 3D mascot bundle (.glb + manifest.json).
+  if (isCustom3D && mascot) {
+    if (compact) {
+      const compactColor =
+        mascot.animations3d?.[activeAnimKey]?.accentColor ?? harness.accent;
+      return (
+        <span
+          className={`roomie-custom-3d-compact ${className}`.trim()}
+          style={{ background: compactColor }}
+          aria-label={formatMessage(t.mascot.ariaLabel, {
+            name: labelName,
+            status: statusLabel,
+          })}
+          role="img"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="12"
+            height="12"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            aria-hidden="true"
+          >
+            <path d="M8 1.5L13.5 4.7V11.3L8 14.5L2.5 11.3V4.7L8 1.5Z" />
+            <path d="M2.5 4.7L8 8L13.5 4.7M8 8V14.5" />
+          </svg>
+        </span>
+      );
+    }
+
+    const custom3dNode = (
+      <Suspense fallback={default3dFallback}>
+        <CustomMascot3D
+          mascot={mascot}
+          state={state}
+          harnessId={harnessId}
+          emotion={emotion}
+          framing={framing}
+          interactive={interactive}
+          animatePreview={animatePreview}
+          className={className}
+        />
+      </Suspense>
+    );
+
+    if (!interactive) {
+      return (
+        <div
+          className="bit-mascot-stage"
+          aria-label={formatMessage(t.mascot.ariaLabel, {
+            name: labelName,
+            status: statusLabel,
+          })}
+          role="img"
+        >
+          {custom3dNode}
+        </div>
+      );
+    }
+
+    return (
+      <>
+        <div ref={containerRef} className="bit-mascot-stage">
+          <button
+            type="button"
+            className="bit-mascot-btn"
+            onClick={handleInteract}
+            title={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
+            aria-label={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
+          >
+            {custom3dNode}
+          </button>
+        </div>
+        {previewModal}
+      </>
+    );
+  }
+
+  // Path 3: 2D pixel-art mascot (built-in Bit and custom 2D bundles).
   const svg = (
     <svg
       viewBox={`0 0 ${gridSize} ${gridSize}`}
       shapeRendering="crispEdges"
       className={`bit-mascot-svg ${animClass} ${className}`.trim()}
+      style={animStyle}
       aria-label={
         interactive
           ? undefined
@@ -423,181 +713,153 @@ export function BitMascot({
           </g>
         )}
 
-        {isCustomMascot && mascot ? (
+        {isCustom2D && mascot && hasPixelBody ? (
           <>
             <g>{renderPixelRects(mascot.body, harness, "body")}</g>
-            {customEyeRects &&
+            {activeFrameRects && active2DAnim.replaceEyes ? (
+              <g>{renderPixelRects(activeFrameRects, harness, "frame-eyes")}</g>
+            ) : (
+              customEyeRects &&
               (customEyeRects.track ? (
                 <g transform={`translate(${px}, ${py})`}>
                   {renderPixelRects(customEyeRects.rects, harness, "eyes")}
                 </g>
               ) : (
                 <g>{renderPixelRects(customEyeRects.rects, harness, "eyes")}</g>
-              ))}
+              ))
+            )}
+            {activeFrameRects && !active2DAnim.replaceEyes && (
+              <g>{renderPixelRects(activeFrameRects, harness, "frame-overlay")}</g>
+            )}
             {mascot.front && mascot.front.length > 0 && (
               <g>{renderPixelRects(mascot.front, harness, "front")}</g>
-            )}
-            {isFullAuto && (
-              <g>
-                <rect
-                  x={visorX}
-                  y={visorY}
-                  width={visorW}
-                  height={3}
-                  fill="#f97316"
-                  fillOpacity="0.45"
-                />
-                <rect
-                  x={visorX}
-                  y={visorY - 1}
-                  width={visorW}
-                  height={1}
-                  fill="#fb923c"
-                />
-                <rect
-                  x={visorX}
-                  y={visorY + 3}
-                  width={visorW}
-                  height={1}
-                  fill="#fb923c"
-                />
-              </g>
             )}
           </>
         ) : (
           <>
-        {/* Antennine pixel */}
-        <rect x="6" y="4" width="1" height="2" fill="#cbd5e1" />
-        <rect x="13" y="4" width="1" height="2" fill="#cbd5e1" />
-        <rect
-          x="6"
-          y="3"
-          width="1"
-          height="1"
-          fill={isError ? "#f43f5e" : harness.accent}
-        />
-        <rect
-          x="13"
-          y="3"
-          width="1"
-          height="1"
-          fill={isError ? "#f43f5e" : harness.accent}
-        />
+            {/* Antennine pixel */}
+            <rect x="6" y="4" width="1" height="2" fill="#cbd5e1" />
+            <rect x="13" y="4" width="1" height="2" fill="#cbd5e1" />
+            <rect
+              x="6"
+              y="3"
+              width="1"
+              height="1"
+              fill={isError ? "#f43f5e" : harness.accent}
+            />
+            <rect
+              x="13"
+              y="3"
+              width="1"
+              height="1"
+              fill={isError ? "#f43f5e" : harness.accent}
+            />
 
-        {/* Contorno corpo chibi pixel */}
-        <rect x="5" y="5" width="10" height="1" fill="#334155" />
-        <rect x="4" y="6" width="12" height="9" fill="#f8fafc" />
-        <rect x="3" y="7" width="1" height="7" fill="#334155" />
-        <rect x="16" y="7" width="1" height="7" fill="#334155" />
-        <rect x="4" y="6" width="1" height="1" fill="#334155" />
-        <rect x="15" y="6" width="1" height="1" fill="#334155" />
-        <rect x="4" y="14" width="1" height="1" fill="#334155" />
-        <rect x="15" y="14" width="1" height="1" fill="#334155" />
-        <rect x="5" y="15" width="10" height="1" fill="#334155" />
+            {/* Contorno corpo chibi pixel */}
+            <rect x="5" y="5" width="10" height="1" fill="#334155" />
+            <rect x="4" y="6" width="12" height="9" fill="#f8fafc" />
+            <rect x="3" y="7" width="1" height="7" fill="#334155" />
+            <rect x="16" y="7" width="1" height="7" fill="#334155" />
+            <rect x="4" y="6" width="1" height="1" fill="#334155" />
+            <rect x="15" y="6" width="1" height="1" fill="#334155" />
+            <rect x="4" y="14" width="1" height="1" fill="#334155" />
+            <rect x="15" y="14" width="1" height="1" fill="#334155" />
+            <rect x="5" y="15" width="10" height="1" fill="#334155" />
 
-        {/* Sciarpa / Banda colore harness */}
-        <rect x="4" y="13" width="12" height="2" fill={harness.accent} />
-        <rect x="12" y="15" width="2" height="2" fill={harness.accentDark} />
+            {/* Sciarpa / Banda colore harness */}
+            <rect x="4" y="13" width="12" height="2" fill={harness.accent} />
+            <rect x="12" y="15" width="2" height="2" fill={harness.accentDark} />
 
-        {/* Schermo facciale scuro */}
-        <rect x="5" y="7" width="10" height="5" fill="#1e293b" />
+            {/* Schermo facciale scuro */}
+            <rect x="5" y="7" width="10" height="5" fill="#1e293b" />
 
-        {/* Occhi pixel espressivi */}
-        {isLove ? (
-          <g fill="#fb7185">
-            <rect x="6" y="8" width="1" height="1" />
-            <rect x="8" y="8" width="1" height="1" />
-            <rect x="6" y="9" width="3" height="1" />
-            <rect x="7" y="10" width="1" height="1" />
-            <rect x="11" y="8" width="1" height="1" />
-            <rect x="13" y="8" width="1" height="1" />
-            <rect x="11" y="9" width="3" height="1" />
-            <rect x="12" y="10" width="1" height="1" />
-          </g>
-        ) : isCry ? (
-          <g>
-            <rect x="6" y="9" width="2" height="1" fill="#bae6fd" />
-            <rect x="12" y="9" width="2" height="1" fill="#bae6fd" />
-            <rect x="6" y="10" width="1" height="2" fill="#38bdf8" />
-            <rect x="13" y="10" width="1" height="2" fill="#38bdf8" />
-            <rect x="9" y="11" width="2" height="1" fill="#fda4af" />
-          </g>
-        ) : isSad ? (
-          <g fill="#93c5fd">
-            <rect x="6" y="9" width="2" height="1" />
-            <rect x="12" y="9" width="2" height="1" />
-            <rect x="9" y="10" width="2" height="1" fill="#cbd5e1" />
-            <rect x="8" y="11" width="1" height="1" fill="#cbd5e1" />
-            <rect x="11" y="11" width="1" height="1" fill="#cbd5e1" />
-          </g>
-        ) : isConfused ? (
-          <g fill="#fde68a">
-            <rect x="6" y="8" width="2" height="2" />
-            <rect x="12" y="9" width="2" height="1" />
-            <rect x="9" y="10" width="2" height="1" fill="#cbd5e1" />
-          </g>
-        ) : isPoke ? (
-          <g fill="#fde047">
-            <rect x="6" y="8" width="2" height="2" />
-            <rect x="12" y="8" width="2" height="2" />
-          </g>
-        ) : isHappy ? (
-          <g fill="#6ee7b7">
-            <rect x="6" y="9" width="1" height="1" />
-            <rect x="7" y="8" width="1" height="1" />
-            <rect x="8" y="9" width="1" height="1" />
-            <rect x="11" y="9" width="1" height="1" />
-            <rect x="12" y="8" width="1" height="1" />
-            <rect x="13" y="9" width="1" height="1" />
-          </g>
-        ) : isError ? (
-          <g fill="#fda4af">
-            <rect x="6" y="9" width="2" height="1" />
-            <rect x="12" y="9" width="2" height="1" />
-            <rect x="9" y="10" width="2" height="1" />
-          </g>
-        ) : isBlinking ? (
-          <g fill="#fef3c7">
-            <rect x="6" y="9" width="2" height="1" />
-            <rect x="12" y="9" width="2" height="1" />
-          </g>
-        ) : (
-          <g transform={`translate(${px}, ${py})`}>
-            <rect x="7" y="8" width="1" height="2" fill="#fef3c7" />
-            <rect x="12" y="8" width="1" height="2" fill="#fef3c7" />
-          </g>
-        )}
+            {/* Occhi pixel espressivi */}
+            {isLove ? (
+              <g fill="#fb7185">
+                <rect x="6" y="8" width="1" height="1" />
+                <rect x="8" y="8" width="1" height="1" />
+                <rect x="6" y="9" width="3" height="1" />
+                <rect x="7" y="10" width="1" height="1" />
+                <rect x="11" y="8" width="1" height="1" />
+                <rect x="13" y="8" width="1" height="1" />
+                <rect x="11" y="9" width="3" height="1" />
+                <rect x="12" y="10" width="1" height="1" />
+              </g>
+            ) : isCry ? (
+              <g>
+                <rect x="6" y="9" width="2" height="1" fill="#bae6fd" />
+                <rect x="12" y="9" width="2" height="1" fill="#bae6fd" />
+                <rect x="6" y="10" width="1" height="2" fill="#38bdf8" />
+                <rect x="13" y="10" width="1" height="2" fill="#38bdf8" />
+                <rect x="9" y="11" width="2" height="1" fill="#fda4af" />
+              </g>
+            ) : isSad ? (
+              <g fill="#93c5fd">
+                <rect x="6" y="9" width="2" height="1" />
+                <rect x="12" y="9" width="2" height="1" />
+                <rect x="9" y="10" width="2" height="1" fill="#cbd5e1" />
+                <rect x="8" y="11" width="1" height="1" fill="#cbd5e1" />
+                <rect x="11" y="11" width="1" height="1" fill="#cbd5e1" />
+              </g>
+            ) : isConfused ? (
+              <g fill="#fde68a">
+                <rect x="6" y="8" width="2" height="2" />
+                <rect x="12" y="9" width="2" height="1" />
+                <rect x="9" y="10" width="2" height="1" fill="#cbd5e1" />
+              </g>
+            ) : isPoke ? (
+              <g fill="#fde047">
+                <rect x="6" y="8" width="2" height="2" />
+                <rect x="12" y="8" width="2" height="2" />
+              </g>
+            ) : isHappy ? (
+              <g fill="#6ee7b7">
+                <rect x="6" y="9" width="1" height="1" />
+                <rect x="7" y="8" width="1" height="1" />
+                <rect x="8" y="9" width="1" height="1" />
+                <rect x="11" y="9" width="1" height="1" />
+                <rect x="12" y="8" width="1" height="1" />
+                <rect x="13" y="9" width="1" height="1" />
+              </g>
+            ) : isError ? (
+              <g fill="#fda4af">
+                <rect x="6" y="9" width="2" height="1" />
+                <rect x="12" y="9" width="2" height="1" />
+                <rect x="9" y="10" width="2" height="1" />
+              </g>
+            ) : isBlinking ? (
+              <g fill="#fef3c7">
+                <rect x="6" y="9" width="2" height="1" />
+                <rect x="12" y="9" width="2" height="1" />
+              </g>
+            ) : (
+              <g transform={`translate(${px}, ${py})`}>
+                <rect x="7" y="8" width="1" height="2" fill="#fef3c7" />
+                <rect x="12" y="8" width="1" height="2" fill="#fef3c7" />
+              </g>
+            )}
 
-        {/* Guancette pixel */}
-        <rect
-          x="5"
-          y="10"
-          width="1"
-          height="1"
-          fill="#fb7185"
-          opacity={isHappy ? 1 : 0.55}
-        />
-        <rect
-          x="14"
-          y="10"
-          width="1"
-          height="1"
-          fill="#fb7185"
-          opacity={isHappy ? 1 : 0.55}
-        />
+            {/* Guancette pixel */}
+            <rect
+              x="5"
+              y="10"
+              width="1"
+              height="1"
+              fill="#fb7185"
+              opacity={isHappy ? 1 : 0.55}
+            />
+            <rect
+              x="14"
+              y="10"
+              width="1"
+              height="1"
+              fill="#fb7185"
+              opacity={isHappy ? 1 : 0.55}
+            />
 
-        {/* Visiera Full-Auto pixel */}
-        {isFullAuto && (
-          <g>
-            <rect x="4" y="8" width="12" height="3" fill="#f97316" fillOpacity="0.45" />
-            <rect x="4" y="7" width="12" height="1" fill="#fb923c" />
-            <rect x="4" y="11" width="12" height="1" fill="#fb923c" />
-          </g>
-        )}
-
-        {/* Piedini pixel */}
-        <rect x="6" y="16" width="2" height="1" fill="#475569" />
-        <rect x="12" y="16" width="2" height="1" fill="#475569" />
+            {/* Piedini pixel */}
+            <rect x="6" y="16" width="2" height="1" fill="#475569" />
+            <rect x="12" y="16" width="2" height="1" fill="#475569" />
           </>
         )}
       </g>
@@ -609,20 +871,20 @@ export function BitMascot({
   }
 
   return (
-    <div ref={containerRef} className="bit-mascot-stage">
-      <button
-        type="button"
-        className="bit-mascot-btn"
-        onClick={handleInteract}
-        title={formatMessage(t.mascot.interactTitle, { name: labelName })}
-        aria-label={formatMessage(t.mascot.interactAriaLabel, {
-          name: labelName,
-          status: statusLabel,
-        })}
-      >
-        {svg}
-      </button>
-    </div>
+    <>
+      <div ref={containerRef} className="bit-mascot-stage">
+        <button
+          type="button"
+          className="bit-mascot-btn"
+          onClick={handleInteract}
+          title={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
+          aria-label={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
+        >
+          {svg}
+        </button>
+      </div>
+      {previewModal}
+    </>
   );
 }
 

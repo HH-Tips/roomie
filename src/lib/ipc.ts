@@ -781,6 +781,24 @@ export const ipc = {
     return invoke<MascotsOverview>("mascots_save", { mascot });
   },
 
+  async readMascotModelGlb(id: string): Promise<ArrayBuffer> {
+    requireTauri();
+    const raw = await invoke<ArrayBuffer | Uint8Array | number[]>(
+      "mascots_read_model_glb",
+      { id },
+    );
+    if (raw instanceof ArrayBuffer) {
+      return raw;
+    }
+    if (raw instanceof Uint8Array) {
+      return raw.buffer.slice(
+        raw.byteOffset,
+        raw.byteOffset + raw.byteLength,
+      ) as ArrayBuffer;
+    }
+    return new Uint8Array(raw).buffer;
+  },
+
   async setActiveMascot(id: string): Promise<MascotsOverview> {
     requireTauri();
     return invoke<MascotsOverview>("mascots_set_active", { id });

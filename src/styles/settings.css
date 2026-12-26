@@ -788,6 +788,27 @@ textarea.text-input {
   padding: 12px 14px;
 }
 
+.mascot-category-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mascot-category-block + .mascot-category-block {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mascot-category-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
 .mascot-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -828,11 +849,11 @@ textarea.text-input {
 }
 
 .mascot-card-preview {
-  width: 48px;
-  height: 48px;
+  width: 58px;
+  height: 58px;
   border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  background: transparent;
+  border: none;
   display: flex;
   align-items: center;
   justify-content: center;

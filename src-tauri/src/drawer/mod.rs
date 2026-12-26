@@ -10,8 +10,10 @@ use crate::context::default_cwd;
 use crate::error::{AppError, AppResult};
 use crate::mascot::{
     delete_mascot as delete_mascot_file, get_mascot as get_mascot_file,
-    list_mascots as list_mascot_files, save_mascot as save_mascot_file, MascotDefinition,
-    MascotsOverview, DEFAULT_MASCOT_ID,
+    list_mascots as list_mascot_files, read_mascot_model_glb as read_mascot_model_glb_file,
+    save_3d_mascot_bundle as save_3d_mascot_bundle_file,
+    save_mascot_with_options as save_mascot_file_with_options, MascotDefinition, MascotsOverview,
+    DEFAULT_MASCOT_ID,
 };
 use crate::providers::{validate_provider, CustomProviderConfig};
 use crate::storage::{PinnedFavorite, PromptSnippet, RoomieConfig, StoragePaths};
@@ -932,10 +934,29 @@ impl AppState {
         &self,
         def: MascotDefinition,
         must_not_exist: bool,
+        require_full_animations: bool,
     ) -> AppResult<MascotsOverview> {
         let dir = self.mascots_dir.clone().unwrap_or_default();
-        save_mascot_file(&dir, def, must_not_exist).map_err(AppError::Validation)?;
+        save_mascot_file_with_options(&dir, def, must_not_exist, require_full_animations)
+            .map_err(AppError::Validation)?;
         self.mascots_overview()
+    }
+
+    pub fn save_3d_mascot_bundle(
+        &self,
+        def: MascotDefinition,
+        glb_source_path: &std::path::Path,
+        must_not_exist: bool,
+    ) -> AppResult<MascotsOverview> {
+        let dir = self.mascots_dir.clone().unwrap_or_default();
+        save_3d_mascot_bundle_file(&dir, def, glb_source_path, must_not_exist)
+            .map_err(AppError::Validation)?;
+        self.mascots_overview()
+    }
+
+    pub fn read_mascot_model_glb(&self, id: &str) -> AppResult<Vec<u8>> {
+        let dir = self.mascots_dir.clone().unwrap_or_default();
+        read_mascot_model_glb_file(&dir, id).map_err(AppError::Validation)
     }
 
     pub fn set_active_mascot(&self, id: &str) -> AppResult<MascotsOverview> {
