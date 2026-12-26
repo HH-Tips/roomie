@@ -964,9 +964,133 @@ pub struct WindowsScreenshot;
 
 impl ScreenshotBackend for WindowsScreenshot {
     fn capture_region_png_base64(&self) -> AppResult<String> {
-        Err(AppError::Platform(
-            "cattura regione non ancora implementata su target Windows".into(),
-        ))
+        let script = r#"
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+Add-Type -Name DpiUtil -Namespace Roomie -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+[void][Roomie.DpiUtil]::SetProcessDPIAware()
+$vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+$full = New-Object System.Drawing.Bitmap($vs.Width, $vs.Height)
+$fg = [System.Drawing.Graphics]::FromImage($full)
+$fg.CopyFromScreen($vs.Location, [System.Drawing.Point]::Empty, $vs.Size)
+$fg.Dispose()
+
+$dim = New-Object System.Drawing.Bitmap($vs.Width, $vs.Height)
+$dg = [System.Drawing.Graphics]::FromImage($dim)
+$dg.DrawImage($full, 0, 0)
+$veil = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(120, 0, 0, 0))
+$dg.FillRectangle($veil, 0, 0, $vs.Width, $vs.Height)
+$veil.Dispose()
+$dg.Dispose()
+
+$form = New-Object System.Windows.Forms.Form
+$form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+$form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+$form.Bounds = $vs
+$form.TopMost = $true
+$form.ShowInTaskbar = $false
+$form.Cursor = [System.Windows.Forms.Cursors]::Cross
+$form.KeyPreview = $true
+$prop = $form.GetType().GetProperty('DoubleBuffered', [System.Reflection.BindingFlags]'Instance,NonPublic')
+if ($prop) { $prop.SetValue($form, $true, $null) }
+
+$state = @{ dragging = $false; start = [System.Drawing.Point]::Empty; rect = [System.Drawing.Rectangle]::Empty; cancelled = $false }
+$pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 99, 179, 237), 2)
+
+$form.Add_Paint({
+    param($s, $e)
+    $e.Graphics.DrawImageUnscaled($dim, 0, 0)
+    if ($state.rect.Width -gt 0 -and $state.rect.Height -gt 0) {
+        $e.Graphics.DrawImage($full, $state.rect, $state.rect, [System.Drawing.GraphicsUnit]::Pixel)
+        $e.Graphics.DrawRectangle($pen, $state.rect)
+    }
+})
+$form.Add_MouseDown({
+    param($s, $e)
+    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Right) {
+        $state.cancelled = $true
+        $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+        $form.Close()
+        return
+    }
+    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
+        $state.dragging = $true
+        $state.start = $e.Location
+        $state.rect = [System.Drawing.Rectangle]::new($e.X, $e.Y, 0, 0)
+    }
+})
+$form.Add_MouseMove({
+    param($s, $e)
+    if (-not $state.dragging) { return }
+    $x = [Math]::Min($state.start.X, $e.X)
+    $y = [Math]::Min($state.start.Y, $e.Y)
+    $w = [Math]::Abs($e.X - $state.start.X)
+    $h = [Math]::Abs($e.Y - $state.start.Y)
+    $state.rect = [System.Drawing.Rectangle]::new($x, $y, $w, $h)
+    $form.Invalidate()
+})
+$form.Add_MouseUp({
+    param($s, $e)
+    if (-not $state.dragging) { return }
+    $state.dragging = $false
+    if ($state.rect.Width -ge 4 -and $state.rect.Height -ge 4) {
+        $form.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    } else {
+        $state.cancelled = $true
+        $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    }
+    $form.Close()
+})
+$form.Add_KeyDown({
+    param($s, $e)
+    if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape) {
+        $state.cancelled = $true
+        $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+        $form.Close()
+    }
+})
+
+$res = $form.ShowDialog()
+$pen.Dispose()
+$form.Dispose()
+$dim.Dispose()
+
+if ($res -ne [System.Windows.Forms.DialogResult]::OK -or $state.cancelled -or $state.rect.Width -lt 4 -or $state.rect.Height -lt 4) {
+    $full.Dispose()
+    [Console]::Out.Write('CANCELLED')
+    exit 2
+}
+
+$crop = New-Object System.Drawing.Bitmap($state.rect.Width, $state.rect.Height)
+$cg = [System.Drawing.Graphics]::FromImage($crop)
+$cg.DrawImage($full, [System.Drawing.Rectangle]::new(0, 0, $state.rect.Width, $state.rect.Height), $state.rect, [System.Drawing.GraphicsUnit]::Pixel)
+$cg.Dispose()
+$full.Dispose()
+$ms = New-Object System.IO.MemoryStream
+$crop.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+$crop.Dispose()
+[Convert]::ToBase64String($ms.ToArray())
+$ms.Dispose()
+"#;
+        let out = Command::new("powershell")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])
+            .output()
+            .map_err(|e| AppError::Platform(format!("cattura regione Windows fallita: {e}")))?;
+        let encoded = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if out.status.code() == Some(2) || encoded == "CANCELLED" {
+            return Err(AppError::Platform("cattura regione annullata".into()));
+        }
+        if !out.status.success() {
+            return Err(AppError::Platform(
+                "PowerShell region screenshot ha restituito errore".into(),
+            ));
+        }
+        if encoded.is_empty() {
+            return Err(AppError::Platform(
+                "cattura regione Windows ha restituito un payload vuoto".into(),
+            ));
+        }
+        Ok(encoded)
     }
 
     fn capture_screen_png_base64(&self) -> AppResult<String> {

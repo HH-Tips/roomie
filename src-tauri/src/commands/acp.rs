@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::State;
+use tauri::{Emitter, State};
 
 use crate::acp::adapters::AdapterContext;
 use crate::acp::screen_mcp::ENV_SCREEN_MCP_TOKEN;
@@ -19,7 +19,7 @@ use crate::acp::types::TurnUsage;
 use crate::context::{default_cwd, validate_absolute_cwd};
 use crate::drawer::AppState;
 use crate::error::{AppError, AppResult};
-use crate::platform::{current_keyring, current_launcher};
+use crate::platform::{current_keyring, current_launcher, PlatformOverlay};
 use crate::providers::build_opencode_injection;
 
 #[derive(Debug, Serialize)]
@@ -263,23 +263,79 @@ pub fn acp_set_chat_screen_capture(
 
 #[tauri::command]
 pub async fn acp_send_prompt(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
     acp: State<'_, Arc<AcpManager>>,
+    overlay: State<'_, Arc<dyn PlatformOverlay>>,
     harness_id: String,
     session_id: String,
     prompt: Vec<ContentBlock>,
 ) -> AppResult<AcpPromptResponse> {
     let acp_arc = Arc::clone(&acp);
-    let (response_text, stop_reason, usage) = tauri::async_runtime::spawn_blocking(move || {
-        acp_arc.send_prompt_blocks(&harness_id, &session_id, prompt)
+    let sid_for_task = session_id.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        acp_arc.send_prompt_blocks(&harness_id, &sid_for_task, prompt)
     })
     .await
-    .map_err(|e| AppError::Acp(format!("errore task send prompt: {e}")))??;
+    .map_err(|e| AppError::Acp(format!("errore task send prompt: {e}")))?;
 
-    Ok(AcpPromptResponse {
-        text: response_text,
-        stop_reason,
-        usage,
-    })
+    match result {
+        Ok((response_text, stop_reason, usage)) => Ok(AcpPromptResponse {
+            text: response_text,
+            stop_reason,
+            usage,
+        }),
+        Err(err) => {
+            let err_text = err.to_string();
+            let lower = err_text.to_ascii_lowercase();
+            if !lower.contains("cancelled") && !lower.contains("canceled") {
+                if let (Ok(settings), Ok(drawer)) = (state.get_settings(), state.get_drawer_state())
+                {
+                    let focused = crate::get_main_window(&app)
+                        .and_then(|w| w.is_focused().ok())
+                        .unwrap_or(false);
+                    let target_id = acp
+                        .chat_id_for_session(&session_id)
+                        .unwrap_or_else(|| session_id.clone());
+                    let is_it = matches!(settings.language, crate::drawer::Language::It);
+                    let title = if is_it {
+                        "Risposta non riuscita"
+                    } else {
+                        "Response failed"
+                    };
+                    let app_click = app.clone();
+                    let state_click = Arc::clone(&state);
+                    let overlay_click = Arc::clone(&overlay);
+                    let on_click: crate::platform::NotificationClickCallback =
+                        Arc::new(move |clicked_id: String| {
+                            if let Ok(next_drawer) = state_click.set_drawer_open(true) {
+                                let _ = app_click
+                                    .emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
+                            }
+                            if let Some(window) = crate::get_main_window(&app_click) {
+                                let _ = overlay_click.set_drawer_input_region(&window, true);
+                                let _ = overlay_click.show_drawer(&window);
+                                let _ = window.set_focus();
+                            }
+                            let _ = app_click.emit(crate::OPEN_SESSION_EVENT, clicked_id);
+                        });
+                    let _ = crate::notifications::maybe_notify_with_action(
+                        crate::platform::current_notifications().as_ref(),
+                        settings.notifications_enabled,
+                        drawer.is_open,
+                        focused,
+                        settings.language,
+                        crate::notifications::NotificationEventKind::TaskFailed,
+                        title,
+                        &err_text,
+                        Some(&target_id),
+                        Some(on_click),
+                    );
+                }
+            }
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]

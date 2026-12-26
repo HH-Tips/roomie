@@ -193,12 +193,17 @@ impl RoomieConfig {
         let mut config: Self = toml::from_str(&raw)
             .map_err(|e| AppError::Validation(format!("config.toml non valido: {e}")))?;
         config.drawer.width_percent = config.drawer.width_percent.clamp(35, 70);
+        config.drawer.hover_delay_ms = config.drawer.hover_delay_ms.clamp(100, 1500);
         config.drawer.collapse_hysteresis_ms =
             config.drawer.collapse_hysteresis_ms.clamp(150, 1000);
         config.drawer.height_px = config
             .drawer
             .height_px
             .clamp(360, crate::drawer::MAX_DRAWER_HEIGHT_PX);
+        config.drawer.adapter_idle_timeout_mins =
+            config.drawer.adapter_idle_timeout_mins.min(240);
+        config.drawer.monospace_font =
+            crate::drawer::sanitize_monospace_font(&config.drawer.monospace_font);
         config.drawer.validate()?;
         Ok(config)
     }

@@ -61,6 +61,7 @@ export const DEFAULT_DRAWER_SETTINGS: DrawerSettings = {
   closeToTray: true,
   screenCaptureEnabled: false,
   monospaceFont: "JetBrains Mono",
+  adapterIdleTimeoutMins: 0,
   defaultCwd: "",
   terminalCommand: "",
   ideCommand: "",

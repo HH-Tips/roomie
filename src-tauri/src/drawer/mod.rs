@@ -96,6 +96,9 @@ pub struct DrawerSettings {
     pub screen_capture_enabled: bool,
     #[serde(default = "default_mono_font")]
     pub monospace_font: String,
+    /// Minuti di inattività dopo cui arrestare automaticamente gli adapter ACP idle (0 = disabilitato).
+    #[serde(default)]
+    pub adapter_idle_timeout_mins: u32,
     #[serde(default)]
     pub default_cwd: String,
     #[serde(default)]
@@ -122,6 +125,21 @@ fn default_mono_font() -> String {
     "JetBrains Mono".to_string()
 }
 
+/// Normalizza il nome del font monospace rimuovendo caratteri non sicuri per CSS.
+pub fn sanitize_monospace_font(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, ';' | '{' | '}' | '"' | '\'' | '\\'))
+        .take(80)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        default_mono_font()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 fn default_mascot_id() -> String {
     DEFAULT_MASCOT_ID.to_string()
 }
@@ -146,6 +164,7 @@ impl Default for DrawerSettings {
             close_to_tray: true,
             screen_capture_enabled: false,
             monospace_font: default_mono_font(),
+            adapter_idle_timeout_mins: 0,
             default_cwd: String::new(),
             terminal_command: String::new(),
             ide_command: String::new(),
@@ -165,6 +184,11 @@ impl DrawerSettings {
                 "widthPercent deve essere compreso tra {MIN_DRAWER_WIDTH_PERCENT} e {MAX_DRAWER_WIDTH_PERCENT}"
             )));
         }
+        if !(100..=1500).contains(&self.hover_delay_ms) {
+            return Err(AppError::Validation(
+                "hoverDelayMs deve essere compreso tra 100 e 1500".into(),
+            ));
+        }
         if !(150..=1000).contains(&self.collapse_hysteresis_ms) {
             return Err(AppError::Validation(
                 "collapseHysteresisMs deve essere compreso tra 150 e 1000".into(),
@@ -174,6 +198,21 @@ impl DrawerSettings {
             return Err(AppError::Validation(format!(
                 "heightPx deve essere compreso tra 360 e {MAX_DRAWER_HEIGHT_PX}"
             )));
+        }
+        if self.adapter_idle_timeout_mins > 240 {
+            return Err(AppError::Validation(
+                "adapterIdleTimeoutMins deve essere compreso tra 0 e 240".into(),
+            ));
+        }
+        if self.monospace_font.chars().count() > 80
+            || self
+                .monospace_font
+                .chars()
+                .any(|c| c.is_control() || matches!(c, ';' | '{' | '}'))
+        {
+            return Err(AppError::Validation(
+                "monospaceFont contiene caratteri non validi o supera 80 caratteri".into(),
+            ));
         }
         Ok(())
     }
@@ -764,7 +803,8 @@ impl AppState {
             .map_err(|_| AppError::State("mutex settings corrotto".into()))
     }
 
-    pub fn update_settings(&self, settings: DrawerSettings) -> AppResult<DrawerSettings> {
+    pub fn update_settings(&self, mut settings: DrawerSettings) -> AppResult<DrawerSettings> {
+        settings.monospace_font = sanitize_monospace_font(&settings.monospace_font);
         settings.validate()?;
         {
             let mut guard = self

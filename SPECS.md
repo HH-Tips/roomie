@@ -1,4 +1,4 @@
-# Desktop Agent Drawer — Technical & Functional Specifications (SRS v1.0)
+# roomie — Technical & Functional Specifications (SRS v1.0)
 
 > **Status:** Draft v1.0 (Consolidated)  
 > **Date:** December 2026  
@@ -9,7 +9,7 @@
 
 ## 1. Scope, Goals & Boundaries (v1)
 
-**Desktop Agent Drawer** (working title) is a resident desktop AI assistant exposed as an auto-hiding top-edge drawer. It provides immediate, low-friction access to multiple agentic harnesses and custom API models without leaving the user's current workflow.
+**roomie** is a resident desktop AI assistant exposed as an auto-hiding top-edge drawer. It provides immediate, low-friction access to multiple agentic harnesses and custom API models without leaving the user's current workflow.
 
 ### Core Goals (v1)
 * **Pluggable Orchestration via ACP v1:** A single frontend drives both native external agentic harnesses and custom API models over the Agent Client Protocol (ACP v1, JSON-RPC over stdio).
@@ -64,8 +64,8 @@ The application uses **Tauri v2** with a single main Rust backend process superv
 ### 3.2 OpenCode SQLite Isolation (`OPENCODE_DB`)
 To share global configuration, MCP servers, and existing authentication with terminal OpenCode while avoiding SQLite locking errors during concurrent use:
 * The widget launches `opencode acp` with **`OPENCODE_DB`** set to a **dedicated absolute path**:
-  * Linux: `~/.local/share/desktop-agent/opencode-widget.db`
-  * Windows: `%LOCALAPPDATA%\desktop-agent\opencode-widget.db`
+  * Linux: `~/.local/share/roomie/opencode-roomie.db`
+  * Windows: `%LOCALAPPDATA%\roomie\opencode-roomie.db`
 * Global config directories (`~/.config/opencode/` / `%USERPROFILE%\.config\opencode\`) and `auth.json` remain shared.
 * *Trade-off:* Sessions created in the widget are isolated from terminal OpenCode history; terminal handoff explicitly passes `OPENCODE_DB` (see Section 5.6).
 
@@ -155,7 +155,7 @@ Each active session exposes an **"Open in..."** menu:
 * ACP v1 is a **cooperative protocol**, not an OS sandbox. Harness subprocesses run with the current user's privileges and `session/request_permission` is advisory.
 * **Mitigations:**
   1. **Per-Harness/Model Permission Profiles:** Quick 3-level selector (`Ask` / `Auto-Edit` / `Full-Auto`) mapped to native harness modes where available and client-side permission responses.
-  2. **High-Visibility Indicator:** Sessions in `Full-Auto` display a persistent warning indicator in the open drawer header (and mascot visor). On the collapsed handle, the indicator is shown during active states or on top-edge hover and auto-hides while `idle` (no persistent bar is required on screen).
+  2. **High-Visibility Indicator:** Sessions in `Full-Auto` display a persistent warning indicator in the open drawer header (and coral-orange mascot glow). On the collapsed handle, the indicator is shown during active states or on top-edge hover and auto-hides while `idle` (no persistent bar is required on screen).
   3. **Trusted Adapters & Secret Hygiene:** Controlled adapter command configuration; API keys live only in the OS keyring and are never exposed to the React frontend or logs.
 
 ### 6.2 Privacy & Secret Hygiene
@@ -178,16 +178,16 @@ Each active session exposes an **"Open in..."** menu:
 ## 8. Acceptance Criteria (MVP v1) & Milestones
 
 ### Acceptance Criteria
-- [ ] Launches silently at login into a top-edge handle without tiling or taskbar clutter on Linux (KDE Plasma 6 / Wayland) and Windows.
-- [x] Hover open, delayed auto-collapse, **Pin**, and **Global Hotkey** operate reliably (XDG `GlobalShortcuts` portal / X11 / Win32 implemented; pending Windows host verification).
-- [x] Hover auto-open is suppressed during fullscreen apps/games (KWin 6 D-Bus + Hyprland/Sway/X11 backends on Linux; Windows Win32 `SHQueryUserNotificationState` + borderless check implemented, pending Windows host build verification).
-- [ ] Concurrent sessions run across all 4 essential harnesses (`opencode`, `agy`, `codex`, `claude-agent-acp`) and custom OpenAI/Anthropic-compatible models hosted on `opencode acp`.
-- [ ] Running the widget alongside terminal `opencode` produces zero SQLite lock errors (`OPENCODE_DB` isolation).
-- [ ] Custom API keys are stored exclusively in the OS keyring and never appear in plaintext configs or logs.
-- [x] Drag-and-drop files, `@path`, clipboard image paste, region screenshot, and push-to-talk STT work end-to-end (pre-prompt STT wired with local Whisper CLI and OpenAI-compatible API; pending Windows host verification).
-- [ ] Dynamic slash commands, inline diff/tool viewers, and `session/request_permission` banners function across all v1 adapters.
-- [ ] Background task completion and permission requests update the handle badge and dispatch clickable OS notifications.
-- [ ] External terminal handoff cleanly closes the ACP session and resumes the CLI in the matching `cwd` and `sessionId`.
+- [ ] Launches silently at login into a top-edge handle without tiling or taskbar clutter on Linux (KDE Plasma 6 / Wayland) and Windows *(autostart `--autostart` implemented; live Windows host & fresh-login check pending)*.
+- [x] Hover open, delayed auto-collapse, **Pin**, and **Global Hotkey** operate reliably (XDG `GlobalShortcuts` portal / X11 / Win32 implemented; pending Windows host runtime verification).
+- [x] Hover auto-open is suppressed during fullscreen apps/games (KWin 6 D-Bus + Hyprland/Sway/X11 backends on Linux; Windows Win32 `SHQueryUserNotificationState` + borderless check implemented, pending Windows host runtime verification).
+- [ ] Concurrent sessions run across all 4 essential harnesses (`opencode`, `agy`, `codex`, `claude-agent-acp`) and custom OpenAI/Anthropic-compatible models hosted on `opencode acp` *(all adapters implemented; live end-to-end test across all 4 real CLIs/API keys pending)*.
+- [x] Running the widget alongside terminal `opencode` produces zero SQLite lock errors (`OPENCODE_DB` isolation to `opencode-roomie.db`, covered by integration tests).
+- [x] Custom API keys are stored exclusively in the OS keyring and never appear in plaintext configs or logs (verified in code/tests; ephemeral `{env:VAR_NAME}` injection).
+- [x] Drag-and-drop files, `.gitignore`-aware `@path`, clipboard image paste, region screenshot (Linux CLI + native Windows WinForms overlay), pre-submit image capability warning, and push-to-talk STT (`Alt+M` / hold-to-talk / click-toggle) work end-to-end *(pending Windows host runtime verification)*.
+- [x] Dynamic slash commands, inline diff/tool viewers, retry/compaction status indicators, and `session/request_permission` banners are implemented and tested via `mock_acp_server` *(live verification across all 4 external CLIs pending)*.
+- [x] Background task completion, task failed / auth errors, and permission requests update the handle badge (including unread dot) and dispatch clickable OS notifications (Linux click deep-link active; Windows click handler pending runtime check).
+- [x] External terminal handoff cleanly closes the ACP session (`session/close`) and resumes the CLI in the matching `cwd` and `sessionId` (passing `OPENCODE_DB` for OpenCode).
 
 ### Recommended Milestones
 1. **M1 — Shell Drawer & OS Overlay:** Tauri v2 top-edge window (`gtk-layer-shell` + Windows topmost), hover/delay/pin/hotkey, tray, autostart, fullscreen suppression.

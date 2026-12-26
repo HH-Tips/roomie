@@ -95,6 +95,7 @@ interface UseAcpSessionsParams {
   setVisibleMsgCountByThread: Dispatch<SetStateAction<Record<string, number>>>;
   setStatusNotice: Dispatch<SetStateAction<string | null>>;
   flashNotice: (msg: string) => void;
+  drawerOpenRef?: MutableRefObject<boolean>;
 }
 
 export function useAcpSessions({
@@ -133,7 +134,12 @@ export function useAcpSessions({
   setVisibleMsgCountByThread,
   setStatusNotice,
   flashNotice,
+  drawerOpenRef,
 }: UseAcpSessionsParams) {
+  const activeHistoryIdRef = useRef(activeHistoryId);
+  useEffect(() => {
+    activeHistoryIdRef.current = activeHistoryId;
+  }, [activeHistoryId]);
   const [isPreconnecting, setIsPreconnecting] = useState(false);
   const [queuedPromptsByThread, setQueuedPromptsByThread] = useState<
     Record<string, QueuedPrompt[]>
@@ -189,6 +195,15 @@ export function useAcpSessions({
             ),
           );
           if (event.state === "connected") {
+            setHistory((prev) =>
+              prev.some((item) => item.harnessId === event.harnessId && item.disconnected)
+                ? prev.map((item) =>
+                    item.harnessId === event.harnessId && item.disconnected
+                      ? { ...item, disconnected: false }
+                      : item,
+                  )
+                : prev,
+            );
             reconnectAttemptsRef.current[event.harnessId] = 0;
             const pending = reconnectTimersRef.current[event.harnessId];
             if (pending !== undefined) {
@@ -196,6 +211,25 @@ export function useAcpSessions({
               delete reconnectTimersRef.current[event.harnessId];
             }
           } else if (event.state === "disconnected") {
+            const disconnectedThreadIds = new Set(
+              historyRef.current
+                .filter((item) => item.harnessId === event.harnessId)
+                .map((item) => item.id),
+            );
+            for (const [sid, tid] of Object.entries(liveToThreadRef.current)) {
+              if (disconnectedThreadIds.has(tid)) {
+                delete liveToThreadRef.current[sid];
+              }
+            }
+            setHistory((prev) =>
+              prev.some((item) => item.harnessId === event.harnessId && !item.disconnected)
+                ? prev.map((item) =>
+                    item.harnessId === event.harnessId
+                      ? { ...item, disconnected: true, isRunning: false }
+                      : item,
+                  )
+                : prev,
+            );
             const harness = harnessesRef.current.find(
               (h) => h.id === event.harnessId,
             );
@@ -433,6 +467,37 @@ export function useAcpSessions({
 
             const streamIdx = findLastStreamingIndex(item.messages);
 
+            if (event.kind === "session_status_updated") {
+              let targetIdx = streamIdx;
+              if (targetIdx === -1) {
+                for (let i = item.messages.length - 1; i >= 0; i -= 1) {
+                  if (item.messages[i].role === "assistant") {
+                    targetIdx = i;
+                    break;
+                  }
+                }
+              }
+              if (targetIdx === -1) return item;
+              const messages = item.messages.map((m, idx) => {
+                if (idx !== targetIdx) return m;
+                if (event.statusKind === "retrying") {
+                  return {
+                    ...m,
+                    retryStatus: {
+                      attempt: event.attempt ?? undefined,
+                      maxAttempts: event.maxAttempts ?? undefined,
+                      message: event.message ?? undefined,
+                    },
+                  };
+                }
+                return {
+                  ...m,
+                  compacted: true,
+                };
+              });
+              return { ...item, messages };
+            }
+
             if (event.kind === "session_text_delta") {
               if (streamIdx === -1) return item;
               const current = item.messages[streamIdx];
@@ -441,7 +506,7 @@ export function useAcpSessions({
                 if (event.delta.trim().length === 0) return item;
                 const finalized = item.messages.map((m, idx) =>
                   idx === streamIdx
-                    ? { ...m, streaming: false, loadingLabel: undefined }
+                    ? { ...m, streaming: false, loadingLabel: undefined, retryStatus: undefined }
                     : m,
                 );
                 const nextMsg: ChatMessage = {
@@ -466,6 +531,7 @@ export function useAcpSessions({
                   ? {
                       ...m,
                       loadingLabel: undefined,
+                      retryStatus: undefined,
                       content: `${m.content}${event.delta}`,
                     }
                   : m,
@@ -479,6 +545,7 @@ export function useAcpSessions({
                 idx === streamIdx
                   ? {
                       ...m,
+                      retryStatus: undefined,
                       thought: `${m.thought ?? ""}${event.delta}`,
                     }
                   : m,
@@ -496,6 +563,7 @@ export function useAcpSessions({
                 return {
                   ...m,
                   loadingLabel: undefined,
+                  retryStatus: undefined,
                   toolCallsAfterText:
                     Boolean(m.toolCallsAfterText) ||
                     (isNewToolCall && m.content.trim().length > 0),
@@ -534,8 +602,14 @@ export function useAcpSessions({
             }
 
             if (event.kind === "prompt_completed") {
+              const isBackgroundOrHidden =
+                event.stopReason !== "cancelled" &&
+                (threadId !== activeHistoryIdRef.current ||
+                  !(drawerOpenRef?.current ?? true) ||
+                  (typeof document !== "undefined" && !document.hasFocus()));
+              const nextUnread = isBackgroundOrHidden ? true : item.unread;
               if (streamIdx === -1) {
-                return { ...item, isRunning: false };
+                return { ...item, isRunning: false, unread: nextUnread };
               }
               const messages = item.messages.map((m, idx) =>
                 idx === streamIdx
@@ -543,12 +617,14 @@ export function useAcpSessions({
                       ...m,
                       streaming: false,
                       loadingLabel: undefined,
+                      retryStatus: undefined,
                     }
                   : m,
               );
               return {
                 ...item,
                 isRunning: false,
+                unread: nextUnread,
                 meta: formatMessage(
                   getTranslations(languageRef.current).app.messagesCountMeta,
                   { harness: item.harnessId, count: messages.length },
@@ -1807,6 +1883,33 @@ export function useAcpSessions({
     submitPrompt();
   };
 
+  const reconnectThread = async (threadId: string) => {
+    const thread = historyRef.current.find((h) => h.id === threadId);
+    if (!thread) return;
+    const cwd =
+      thread.cwd ||
+      defaultCwdRef.current ||
+      latestSettingsRef.current.defaultCwd ||
+      "";
+    try {
+      const updatedDesc = await ipc.initializeHarness(thread.harnessId, cwd);
+      setHarnesses((prev) =>
+        prev.map((h) => (h.id === updatedDesc.id ? updatedDesc : h)),
+      );
+      setHistory((prev) =>
+        prev.map((h) =>
+          h.harnessId === thread.harnessId ? { ...h, disconnected: false } : h,
+        ),
+      );
+      preconnectAttemptedRef.current.delete(`${thread.id}:${thread.harnessId}`);
+      if (thread.id === activeHistoryIdRef.current) {
+        await handlePreconnectSession();
+      }
+    } catch (err) {
+      flashNotice(formatIpcError(err));
+    }
+  };
+
   // Keeps `history` in dependency check clean while exposing status helpers.
   void history;
 
@@ -1838,6 +1941,7 @@ export function useAcpSessions({
     handleResolvePermission,
     handleResolveUserQuestion,
     handleInitializeHarness,
+    reconnectThread,
     syncOpencodeAfterProviderChange,
     handleCancelActivePrompt,
     submitPrompt,

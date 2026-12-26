@@ -1,4 +1,9 @@
-import type { ChatMessage, MessageAttachment } from "@/types";
+import type {
+  ChatMessage,
+  CustomProviderConfig,
+  HarnessDescriptor,
+  MessageAttachment,
+} from "@/types";
 
 export const MAX_THUMBNAIL_EDGE_PX = 800;
 export const SMALL_DATA_URL_PASSTHROUGH_CHARS = 80_000;
@@ -395,4 +400,46 @@ export function getAttachmentFallbackSummary(
 ): string {
   if (attachments.length === 0) return "";
   return `[${label}: ${attachments.map((a) => a.name).join(", ")}]`;
+}
+
+const DEFAULT_MONO_FALLBACK =
+  "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+export function buildMonoFontStack(fontName?: string): string {
+  const cleaned = (fontName ?? "")
+    .replace(/[\u0000-\u001f\u007f;{}'"\\]/g, "")
+    .trim()
+    .slice(0, 80);
+  const family = cleaned || "JetBrains Mono";
+  return `"${family}", ${DEFAULT_MONO_FALLBACK}`;
+}
+
+export function checkModelSupportsImages(
+  harness: HarnessDescriptor | undefined,
+  selectedModelId: string | undefined,
+  providers: CustomProviderConfig[],
+): boolean {
+  if (harness && !harness.capabilities.supportsImages) {
+    return false;
+  }
+  if (harness?.id === "opencode" && selectedModelId) {
+    const slashIdx = selectedModelId.indexOf("/");
+    if (slashIdx > 0) {
+      const providerId = selectedModelId.slice(0, slashIdx);
+      const modelId = selectedModelId.slice(slashIdx + 1);
+      const provider = providers.find((p) => p.id === providerId);
+      const model = provider?.models.find((m) => m.id === modelId);
+      if (model) {
+        return model.supportsImages !== false;
+      }
+    } else {
+      for (const provider of providers) {
+        const model = provider.models.find((m) => m.id === selectedModelId);
+        if (model) {
+          return model.supportsImages !== false;
+        }
+      }
+    }
+  }
+  return true;
 }

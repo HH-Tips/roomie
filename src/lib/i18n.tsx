@@ -145,6 +145,15 @@ export interface Translations {
     secretGuardRedactAndSend: string;
     secretGuardSendAnyway: string;
     secretGuardMoreCount: string;
+    imageGuardTitle: string;
+    imageGuardDesc: string;
+    imageGuardRemoveAndSend: string;
+    imageGuardSendAnyway: string;
+    disconnectedBannerTitle: string;
+    disconnectedBannerDesc: string;
+    reconnectBtn: string;
+    retryingLabel: string;
+    retryingAttemptLabel: string;
     captureRegionAriaLabel: string;
     captureRegionTitle: string;
     captureRegionAttachedNotice: string;
@@ -469,6 +478,8 @@ export interface Translations {
       themeSystem: string;
       languageLabel: string;
       languageAriaLabel: string;
+      monoFontLabel: string;
+      monoFontDesc: string;
       drawerGroup: string;
       windowModeTitle: string;
       windowModeDesc: string;
@@ -482,6 +493,12 @@ export interface Translations {
       autoHideDesc: string;
       collapseDelayTitle: string;
       collapseDelayAriaLabel: string;
+      hoverDelayTitle: string;
+      hoverDelayAriaLabel: string;
+      idleShutdownTitle: string;
+      idleShutdownDesc: string;
+      idleShutdownOff: string;
+      idleShutdownMinutes: string;
       notificationsTitle: string;
       notificationsDesc: string;
       hotkeyTitle: string;
@@ -618,6 +635,13 @@ export interface Translations {
       savedAndImported: string;
       refreshedModels: string;
       testAgentic: string;
+      localDiscoveryTitle: string;
+      localDiscoveryDesc: string;
+      scanLocalBtn: string;
+      scanningLocalBtn: string;
+      localOnline: string;
+      localOffline: string;
+      useLocalBtn: string;
       testingAgentic: string;
       testAgenticTitle: string;
     };
@@ -835,6 +859,15 @@ const en: Translations = {
     secretGuardRedactAndSend: "Redact & send ([REDACTED])",
     secretGuardSendAnyway: "Send anyway",
     secretGuardMoreCount: "+{count} more",
+    imageGuardTitle: "This model may not support images",
+    imageGuardDesc: "The selected harness or model reports no image input support. You can remove the attached images before sending or send anyway.",
+    imageGuardRemoveAndSend: "Remove images & send",
+    imageGuardSendAnyway: "Send anyway",
+    disconnectedBannerTitle: "Adapter disconnected",
+    disconnectedBannerDesc: "The subprocess for {name} stopped unexpectedly. Reconnect to resume this session.",
+    reconnectBtn: "Reconnect / Resume",
+    retryingLabel: "Retrying…",
+    retryingAttemptLabel: "Retrying ({attempt}/{max})…",
     captureRegionAriaLabel: "Capture screen region",
     captureRegionTitle: "Capture a screen area and attach it",
     captureRegionAttachedNotice: "Screen region attached.",
@@ -1185,6 +1218,8 @@ const en: Translations = {
       themeSystem: "System",
       languageLabel: "Language",
       languageAriaLabel: "Interface language",
+      monoFontLabel: "Monospace font",
+      monoFontDesc: "Used for code blocks, diffs, and shell output",
       drawerGroup: "Drawer",
       windowModeTitle: "Window mode",
       windowModeDesc: "Choose between top-edge anchored drawer or a normal system-decorated window.",
@@ -1198,6 +1233,12 @@ const en: Translations = {
       autoHideDesc: "Hides the drawer when the pointer leaves.",
       collapseDelayTitle: "Collapse delay",
       collapseDelayAriaLabel: "Collapse delay (milliseconds)",
+      hoverDelayTitle: "Hover open delay",
+      hoverDelayAriaLabel: "Hover open delay (milliseconds)",
+      idleShutdownTitle: "Idle adapter shutdown",
+      idleShutdownDesc: "Stop inactive ACP subprocesses after a timeout to save memory.",
+      idleShutdownOff: "Disabled",
+      idleShutdownMinutes: "{mins} min",
       notificationsTitle: "System notifications",
       notificationsDesc: "Only when the drawer is collapsed or unfocused.",
       hotkeyTitle: "Global hotkey",
@@ -1346,6 +1387,13 @@ const en: Translations = {
       savedAndImported: "Provider '{id}' saved: {count} models imported from /models and injected into OpenCode ({envHint}).",
       refreshedModels: "Provider '{id}' updated: {count} models available from /models.",
       testAgentic: "Test agentic",
+      localDiscoveryTitle: "Local servers",
+      localDiscoveryDesc: "Probe common local OpenAI-compatible endpoints (Ollama, LM Studio, Strata).",
+      scanLocalBtn: "Scan local servers",
+      scanningLocalBtn: "Scanning…",
+      localOnline: "Online",
+      localOffline: "Offline",
+      useLocalBtn: "Use",
       testingAgentic: "Testing…",
       testAgenticTitle: "Run a read-only smoke test for tool calling",
     },
@@ -1563,6 +1611,15 @@ const it: Translations = {
     secretGuardRedactAndSend: "Oscura e invia ([REDACTED])",
     secretGuardSendAnyway: "Invia comunque",
     secretGuardMoreCount: "+{count} altri",
+    imageGuardTitle: "Questo modello potrebbe non supportare le immagini",
+    imageGuardDesc: "L'harness o il modello selezionato non dichiara supporto per input immagine. Puoi rimuovere le immagini allegate prima dell'invio o inviare comunque.",
+    imageGuardRemoveAndSend: "Rimuovi immagini e invia",
+    imageGuardSendAnyway: "Invia comunque",
+    disconnectedBannerTitle: "Adapter disconnesso",
+    disconnectedBannerDesc: "Il processo per {name} si è interrotto in modo imprevisto. Riconnetti per riprendere questa sessione.",
+    reconnectBtn: "Riconnetti / Riprendi",
+    retryingLabel: "Nuovo tentativo…",
+    retryingAttemptLabel: "Nuovo tentativo ({attempt}/{max})…",
     captureRegionAriaLabel: "Cattura area schermo",
     captureRegionTitle: "Cattura una regione dello schermo e allegala",
     captureRegionAttachedNotice: "Area dello schermo allegata.",
@@ -1913,6 +1970,8 @@ const it: Translations = {
       themeSystem: "Sistema",
       languageLabel: "Lingua",
       languageAriaLabel: "Lingua dell'interfaccia",
+      monoFontLabel: "Font monospace",
+      monoFontDesc: "Usato per blocchi di codice, diff e output shell",
       drawerGroup: "Drawer",
       windowModeTitle: "Modalità finestra",
       windowModeDesc: "Scegli tra drawer ancorato in alto o finestra normale con bordi di sistema.",
@@ -1926,6 +1985,12 @@ const it: Translations = {
       autoHideDesc: "Nasconde il drawer quando il cursore esce.",
       collapseDelayTitle: "Ritardo di collasso",
       collapseDelayAriaLabel: "Ritardo di collasso (millisecondi)",
+      hoverDelayTitle: "Ritardo apertura hover",
+      hoverDelayAriaLabel: "Ritardo apertura hover (millisecondi)",
+      idleShutdownTitle: "Spegnimento adapter inattivi",
+      idleShutdownDesc: "Arresta i processi ACP inattivi dopo un timeout per liberare memoria.",
+      idleShutdownOff: "Disabilitato",
+      idleShutdownMinutes: "{mins} min",
       notificationsTitle: "Notifiche di sistema",
       notificationsDesc: "Solo quando il drawer è collassato o senza focus.",
       hotkeyTitle: "Scorciatoia globale",
@@ -2074,6 +2139,13 @@ const it: Translations = {
       savedAndImported: "Provider '{id}' salvato: {count} modelli importati da /models e iniettati in OpenCode ({envHint}).",
       refreshedModels: "Provider '{id}' aggiornato: {count} modelli disponibili da /models.",
       testAgentic: "Test agentico",
+      localDiscoveryTitle: "Server locali",
+      localDiscoveryDesc: "Verifica gli endpoint locali OpenAI-compatibili comuni (Ollama, LM Studio, Strata).",
+      scanLocalBtn: "Scansiona server locali",
+      scanningLocalBtn: "Scansione…",
+      localOnline: "Online",
+      localOffline: "Offline",
+      useLocalBtn: "Usa",
       testingAgentic: "Test…",
       testAgenticTitle: "Esegue uno smoke test read-only per il tool calling",
     },

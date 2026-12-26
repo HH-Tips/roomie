@@ -312,6 +312,13 @@ impl AcpSubprocessClient {
         }
     }
 
+    pub fn has_pending_permissions(&self) -> bool {
+        self.pending_permissions
+            .lock()
+            .map(|p| !p.is_empty())
+            .unwrap_or(false)
+    }
+
     pub fn clear_allowed_write_dirs(&self) {
         if let Ok(mut allowed) = self.allowed_write_dirs.lock() {
             allowed.clear();
@@ -1685,6 +1692,73 @@ fn handle_notification(
                     title: title.to_string(),
                 });
             }
+            if !is_replay && update.get("compacted").and_then(Value::as_bool) == Some(true) {
+                (event_sink)(AcpStreamEvent::SessionStatusUpdated {
+                    session_id: session_id.to_string(),
+                    status_kind: "compacted".to_string(),
+                    message: update
+                        .get("message")
+                        .or_else(|| update.get("summary"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                    attempt: None,
+                    max_attempts: None,
+                });
+            }
+        }
+        "compaction" | "session_compacted" | "context_compaction" | "compacting" => {
+            if is_replay {
+                return;
+            }
+            let status_kind = if kind == "compacting" {
+                "compacting"
+            } else {
+                "compacted"
+            };
+            let message = update
+                .get("message")
+                .or_else(|| update.get("summary"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            (event_sink)(AcpStreamEvent::SessionStatusUpdated {
+                session_id: session_id.to_string(),
+                status_kind: status_kind.to_string(),
+                message,
+                attempt: None,
+                max_attempts: None,
+            });
+        }
+        "retry" | "retrying" | "rate_limit_retry" => {
+            if is_replay {
+                return;
+            }
+            let message = update
+                .get("message")
+                .or_else(|| update.get("reason"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let attempt = update
+                .get("attempt")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok());
+            let max_attempts = update
+                .get("maxAttempts")
+                .or_else(|| update.get("max_attempts"))
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok());
+            (event_sink)(AcpStreamEvent::SessionStatusUpdated {
+                session_id: session_id.to_string(),
+                status_kind: "retrying".to_string(),
+                message,
+                attempt,
+                max_attempts,
+            });
         }
         _ => {}
     }

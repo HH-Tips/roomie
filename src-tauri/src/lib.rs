@@ -36,6 +36,31 @@ pub const ADAPTERS_RESTARTED_EVENT: &str = "roomie://adapters-restarted";
 pub struct TrayMenuHandles {
     pub pin: tauri::menu::CheckMenuItem<tauri::Wry>,
     pub pause_hover: tauri::menu::CheckMenuItem<tauri::Wry>,
+    pub harness_submenu: Option<tauri::menu::Submenu<tauri::Wry>>,
+    pub harness_items: std::sync::Mutex<
+        std::collections::BTreeMap<String, (String, tauri::menu::MenuItem<tauri::Wry>)>,
+    >,
+}
+
+pub fn format_tray_harness_status(
+    display_name: &str,
+    state: crate::acp::types::AdapterConnectionState,
+    is_it: bool,
+) -> String {
+    use crate::acp::types::AdapterConnectionState as S;
+    let label = match (state, is_it) {
+        (S::Connected, _) => "●",
+        (S::Starting, _) => "◐",
+        (S::AuthRequired, true) => "⚠ login",
+        (S::AuthRequired, false) => "⚠ auth",
+        (S::Error, true) => "✖ errore",
+        (S::Error, false) => "✖ error",
+        (S::Disconnected, true) => "○ disconnesso",
+        (S::Disconnected, false) => "○ disconnected",
+        (S::Stopped, true) => "○ inattivo",
+        (S::Stopped, false) => "○ idle",
+    };
+    format!("{display_name} — {label}")
 }
 
 struct FullscreenMonitorStop {
@@ -370,6 +395,27 @@ pub fn run() {
             acp_for_setup.set_event_sink(Arc::new(move |event: AcpStreamEvent| {
                 let _ = app_handle.emit(ACP_STREAM_EVENT, &event);
 
+                if let AcpStreamEvent::AdapterStateChanged {
+                    ref harness_id,
+                    state,
+                    ..
+                } = event
+                {
+                    if let Some(tray_handles) = app_handle.try_state::<TrayMenuHandles>() {
+                        let is_it = state_notify
+                            .get_settings()
+                            .map(|s| matches!(s.language, crate::drawer::Language::It))
+                            .unwrap_or(false);
+                        if let Ok(items) = tray_handles.harness_items.lock() {
+                            if let Some((display, item)) = items.get(harness_id) {
+                                let _ = item.set_text(format_tray_harness_status(
+                                    display, state, is_it,
+                                ));
+                            }
+                        }
+                    }
+                }
+
                 let (kind, title, body, session_id) = match &event {
                     AcpStreamEvent::PermissionRequested { request } => (
                         Some(NotificationEventKind::PermissionRequested),
@@ -381,11 +427,41 @@ pub fn run() {
                         session_id,
                         stop_reason,
                         ..
+                    } if stop_reason == "error" || stop_reason == "failed" => (
+                        Some(NotificationEventKind::TaskFailed),
+                        String::new(),
+                        session_id.clone(),
+                        Some(session_id.as_str()),
+                    ),
+                    AcpStreamEvent::PromptCompleted {
+                        session_id,
+                        stop_reason,
+                        ..
                     } if stop_reason != "cancelled" => (
                         Some(NotificationEventKind::TaskCompleted),
                         String::new(),
                         session_id.clone(),
                         Some(session_id.as_str()),
+                    ),
+                    AcpStreamEvent::AdapterStateChanged {
+                        harness_id,
+                        state: crate::acp::types::AdapterConnectionState::AuthRequired,
+                        message,
+                    } => (
+                        Some(NotificationEventKind::TaskFailed),
+                        format!("auth:{harness_id}"),
+                        message.clone().unwrap_or_default(),
+                        None,
+                    ),
+                    AcpStreamEvent::AdapterStateChanged {
+                        harness_id,
+                        state: crate::acp::types::AdapterConnectionState::Error,
+                        message,
+                    } => (
+                        Some(NotificationEventKind::TaskFailed),
+                        format!("error:{harness_id}"),
+                        message.clone().unwrap_or_default(),
+                        None,
                     ),
                     _ => (None, String::new(), String::new(), None),
                 };
@@ -406,6 +482,58 @@ pub fn run() {
                                     "Risposta pronta".to_string(),
                                     format!("Sessione {body} completata."),
                                 )
+                            }
+                            (NotificationEventKind::TaskFailed, crate::drawer::Language::En) => {
+                                if let Some(hid) = title.strip_prefix("auth:") {
+                                    (
+                                        format!("Sign-in required ({hid})"),
+                                        if body.is_empty() {
+                                            format!("{hid} requires authentication.")
+                                        } else {
+                                            body
+                                        },
+                                    )
+                                } else if let Some(hid) = title.strip_prefix("error:") {
+                                    (
+                                        format!("Adapter error ({hid})"),
+                                        if body.is_empty() {
+                                            format!("{hid} encountered an error.")
+                                        } else {
+                                            body
+                                        },
+                                    )
+                                } else {
+                                    (
+                                        "Response failed".to_string(),
+                                        format!("Session {body} failed."),
+                                    )
+                                }
+                            }
+                            (NotificationEventKind::TaskFailed, crate::drawer::Language::It) => {
+                                if let Some(hid) = title.strip_prefix("auth:") {
+                                    (
+                                        format!("Autenticazione richiesta ({hid})"),
+                                        if body.is_empty() {
+                                            format!("{hid} richiede autenticazione.")
+                                        } else {
+                                            body
+                                        },
+                                    )
+                                } else if let Some(hid) = title.strip_prefix("error:") {
+                                    (
+                                        format!("Errore adapter ({hid})"),
+                                        if body.is_empty() {
+                                            format!("{hid} ha riscontrato un errore.")
+                                        } else {
+                                            body
+                                        },
+                                    )
+                                } else {
+                                    (
+                                        "Risposta non riuscita".to_string(),
+                                        format!("Sessione {body} fallita."),
+                                    )
+                                }
                             }
                             _ => (title, body),
                         };
@@ -829,12 +957,41 @@ pub fn run() {
                 let lbl_pin = if is_it { "Mantieni aperto (Pin)" } else { "Pin open" };
                 let lbl_pause = if is_it { "Sospendi hover" } else { "Pause hover" };
                 let lbl_settings = if is_it { "Impostazioni" } else { "Settings" };
+                let lbl_harness_status = if is_it { "Stato harness" } else { "Harness Status" };
                 let lbl_restart = if is_it {
                     "Riavvia adapter"
                 } else {
                     "Restart adapters"
                 };
                 let lbl_quit = if is_it { "Esci" } else { "Quit" };
+
+                let mut harness_items_map = std::collections::BTreeMap::new();
+                let mut harness_submenu_opt = None;
+                if let Ok(harnesses) = acp_for_setup.list_harnesses() {
+                    if !harnesses.is_empty() {
+                        if let Ok(sub) = tauri::menu::Submenu::with_id(
+                            app,
+                            "tray_harness_status",
+                            lbl_harness_status,
+                            true,
+                        ) {
+                            for h in harnesses {
+                                let label = format_tray_harness_status(&h.display_name, h.state, is_it);
+                                if let Ok(item) = tauri::menu::MenuItem::with_id(
+                                    app,
+                                    format!("tray_harness_{}", h.id),
+                                    label,
+                                    false,
+                                    None::<&str>,
+                                ) {
+                                    let _ = sub.append(&item);
+                                    harness_items_map.insert(h.id, (h.display_name, item));
+                                }
+                            }
+                            harness_submenu_opt = Some(sub);
+                        }
+                    }
+                }
 
                 if let (Ok(item_toggle), Ok(item_pin), Ok(item_pause), Ok(sep1), Ok(item_settings), Ok(item_restart), Ok(sep2), Ok(item_quit)) = (
                     tauri::menu::MenuItem::with_id(app, "tray_toggle", lbl_toggle, true, None::<&str>),
@@ -849,20 +1006,23 @@ pub fn run() {
                     app.manage(TrayMenuHandles {
                         pin: item_pin.clone(),
                         pause_hover: item_pause.clone(),
+                        harness_submenu: harness_submenu_opt.clone(),
+                        harness_items: std::sync::Mutex::new(harness_items_map),
                     });
-                    if let Ok(menu) = tauri::menu::Menu::with_items(
-                        app,
-                        &[
-                            &item_toggle,
-                            &item_pin,
-                            &item_pause,
-                            &sep1,
-                            &item_settings,
-                            &item_restart,
-                            &sep2,
-                            &item_quit,
-                        ],
-                    ) {
+                    let mut tray_entries: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![
+                        &item_toggle,
+                        &item_pin,
+                        &item_pause,
+                        &sep1,
+                    ];
+                    if let Some(ref sub) = harness_submenu_opt {
+                        tray_entries.push(sub);
+                    }
+                    tray_entries.push(&item_settings);
+                    tray_entries.push(&item_restart);
+                    tray_entries.push(&sep2);
+                    tray_entries.push(&item_quit);
+                    if let Ok(menu) = tauri::menu::Menu::with_items(app, &tray_entries) {
                         let tray_icon = app.default_window_icon().cloned().or_else(|| {
                             tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png")).ok()
                         });
@@ -974,11 +1134,13 @@ pub fn run() {
             let monitor_app = app.handle().clone();
             let monitor_state = Arc::clone(&state_for_setup);
             let monitor_overlay = Arc::clone(&overlay_for_setup);
+            let monitor_acp = Arc::clone(&acp_for_setup);
             let _ = std::thread::Builder::new()
                 .name("roomie-fullscreen-monitor".into())
                 .spawn(move || {
                     let (lock, cvar) = &*monitor_stop;
                     let interval = std::time::Duration::from_millis(750);
+                    let mut ticks: u32 = 0;
                     loop {
                         let Ok(guard) = lock.lock() else {
                             break;
@@ -1002,6 +1164,46 @@ pub fn run() {
                             }
                             let _ =
                                 monitor_app.emit(crate::drawer::DRAWER_STATE_EVENT, &next_state);
+                        }
+
+                        ticks = ticks.wrapping_add(1);
+                        if ticks % 20 == 0 {
+                            if let Ok(settings) = monitor_state.get_settings() {
+                                if settings.adapter_idle_timeout_mins > 0 {
+                                    let reaped = monitor_acp.reap_idle_adapters(
+                                        std::time::Duration::from_secs(
+                                            u64::from(settings.adapter_idle_timeout_mins) * 60,
+                                        ),
+                                    );
+                                    let is_it = matches!(
+                                        settings.language,
+                                        crate::drawer::Language::It
+                                    );
+                                    for hid in reaped {
+                                        let ev = AcpStreamEvent::AdapterStateChanged {
+                                            harness_id: hid.clone(),
+                                            state: crate::acp::types::AdapterConnectionState::Stopped,
+                                            message: None,
+                                        };
+                                        let _ = monitor_app.emit(ACP_STREAM_EVENT, &ev);
+                                        if let Some(tray_handles) =
+                                            monitor_app.try_state::<TrayMenuHandles>()
+                                        {
+                                            if let Ok(items) = tray_handles.harness_items.lock() {
+                                                if let Some((display, item)) = items.get(&hid) {
+                                                    let _ = item.set_text(
+                                                        format_tray_harness_status(
+                                                            display,
+                                                            crate::acp::types::AdapterConnectionState::Stopped,
+                                                            is_it,
+                                                        ),
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 });

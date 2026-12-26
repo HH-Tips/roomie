@@ -13,7 +13,8 @@ use roomie_lib::acp::client::{
     evaluate_permission_policy, normalize_config_options, AcpSubprocessClient,
 };
 use roomie_lib::acp::types::{
-    AcpStreamEvent, ConfigOption, ConfigOptionChoice, ContentBlock, PermissionDecision,
+    AcpStreamEvent, AdapterConnectionState, ConfigOption, ConfigOptionChoice, ContentBlock,
+    PermissionDecision,
 };
 use roomie_lib::context::scan_secrets;
 use roomie_lib::drawer::PermissionProfile;
@@ -577,5 +578,232 @@ fn fs_write_text_file_enforces_cwd_containment_and_confirmation_flow() {
     full_client.shutdown();
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn mock_acp_server_crash_emits_disconnected_without_affecting_other_client() {
+    let bin = env!("CARGO_BIN_EXE_mock_acp_server");
+    let spec = SpawnSpec {
+        command: bin.to_string(),
+        args: vec![],
+        env: BTreeMap::new(),
+        cwd: None,
+    };
+
+    let disconnected = Arc::new(Mutex::new(false));
+    let disconnected_ref = Arc::clone(&disconnected);
+    let crashing = AcpSubprocessClient::with_hooks(
+        "mock-crash",
+        Arc::new(move |ev| {
+            if let AcpStreamEvent::AdapterStateChanged { state, .. } = ev {
+                if state == AdapterConnectionState::Disconnected {
+                    *disconnected_ref.lock().unwrap() = true;
+                }
+            }
+        }),
+        Arc::new(|| PermissionProfile::Ask),
+    );
+    let healthy = AcpSubprocessClient::new("mock-healthy");
+
+    crashing.spawn_and_initialize(&spec).expect("crash init");
+    healthy.spawn_and_initialize(&spec).expect("healthy init");
+    let sid_crash = crashing
+        .new_session(&std::env::temp_dir().to_string_lossy())
+        .expect("crash session")["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let sid_ok = healthy
+        .new_session(&std::env::temp_dir().to_string_lossy())
+        .expect("healthy session")["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let crash_res = crashing.send_prompt_blocks(
+        &sid_crash,
+        vec![ContentBlock::Text {
+            text: "__crash__".to_string(),
+        }],
+    );
+    assert!(crash_res.is_err());
+
+    let mut saw_disconnect = false;
+    for _ in 0..40 {
+        if *disconnected.lock().unwrap() {
+            saw_disconnect = true;
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(saw_disconnect, "expected Disconnected event on subprocess crash");
+
+    let (ok_text, ok_reason) = healthy
+        .send_prompt_blocks(
+            &sid_ok,
+            vec![ContentBlock::Text {
+                text: "still alive".to_string(),
+            }],
+        )
+        .expect("healthy client should remain unaffected");
+    assert_eq!(ok_text, "Ciao da mock ACP!");
+    assert_eq!(ok_reason, "end_turn");
+
+    crashing.shutdown();
+    healthy.shutdown();
+}
+
+#[test]
+fn mock_acp_server_auth_required_transitions_adapter_state() {
+    let bin = env!("CARGO_BIN_EXE_mock_acp_server");
+    let spec = SpawnSpec {
+        command: bin.to_string(),
+        args: vec![],
+        env: BTreeMap::new(),
+        cwd: None,
+    };
+    let saw_auth = Arc::new(Mutex::new(false));
+    let saw_auth_ref = Arc::clone(&saw_auth);
+    let client = AcpSubprocessClient::with_hooks(
+        "mock-auth",
+        Arc::new(move |ev| {
+            if let AcpStreamEvent::AdapterStateChanged { state, .. } = ev {
+                if state == AdapterConnectionState::AuthRequired {
+                    *saw_auth_ref.lock().unwrap() = true;
+                }
+            }
+        }),
+        Arc::new(|| PermissionProfile::Ask),
+    );
+    client.spawn_and_initialize(&spec).expect("init ok");
+    let sid = client
+        .new_session(&std::env::temp_dir().to_string_lossy())
+        .expect("session ok")["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let err = client.send_prompt_blocks(
+        &sid,
+        vec![ContentBlock::Text {
+            text: "__auth_required__".to_string(),
+        }],
+    );
+    assert!(err.is_err());
+    assert!(*saw_auth.lock().unwrap(), "expected AuthRequired state event");
+    client.shutdown();
+}
+
+#[test]
+fn mock_acp_server_emits_retry_and_compaction_status_updates() {
+    let bin = env!("CARGO_BIN_EXE_mock_acp_server");
+    let spec = SpawnSpec {
+        command: bin.to_string(),
+        args: vec![],
+        env: BTreeMap::new(),
+        cwd: None,
+    };
+    let statuses = Arc::new(Mutex::new(Vec::<(String, Option<u32>, Option<u32>)>::new()));
+    let statuses_ref = Arc::clone(&statuses);
+    let client = AcpSubprocessClient::with_hooks(
+        "mock-status",
+        Arc::new(move |ev| {
+            if let AcpStreamEvent::SessionStatusUpdated {
+                status_kind,
+                attempt,
+                max_attempts,
+                ..
+            } = ev
+            {
+                statuses_ref
+                    .lock()
+                    .unwrap()
+                    .push((status_kind, attempt, max_attempts));
+            }
+        }),
+        Arc::new(|| PermissionProfile::Ask),
+    );
+    client.spawn_and_initialize(&spec).expect("init ok");
+    let sid = client
+        .new_session(&std::env::temp_dir().to_string_lossy())
+        .expect("session ok")["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (text, _) = client
+        .send_prompt_blocks(
+            &sid,
+            vec![ContentBlock::Text {
+                text: "__status_updates__".to_string(),
+            }],
+        )
+        .expect("status prompt ok");
+    assert_eq!(text, "done");
+    let recorded = statuses.lock().unwrap().clone();
+    assert_eq!(
+        recorded,
+        vec![
+            ("retrying".to_string(), Some(2), Some(3)),
+            ("compacted".to_string(), None, None),
+        ]
+    );
+    client.shutdown();
+}
+
+#[test]
+fn acp_manager_shutdown_sends_session_close_and_reaps_idle_adapters() {
+    let bin = env!("CARGO_BIN_EXE_mock_acp_server");
+    let marker = std::env::temp_dir().join(format!("roomie-close-marker-{}", uuid::Uuid::new_v4()));
+    let mut env = BTreeMap::new();
+    env.insert(
+        "ROOMIE_CLOSE_MARKER".to_string(),
+        marker.to_string_lossy().into_owned(),
+    );
+
+    let custom = roomie_lib::acp::types::CustomAdapterConfig {
+        id: "mock-mgr".to_string(),
+        display_name: "Mock Manager".to_string(),
+        command: bin.to_string(),
+        args: vec![],
+        env,
+        resume_template: None,
+    };
+    let manager = roomie_lib::acp::AcpManager::with_custom_adapters(vec![custom]);
+    let ctx = AdapterContext {
+        opencode_db_path: "/tmp/roomie-test/opencode-roomie.db".into(),
+        opencode_config_content: None,
+        ephemeral_secret_env: BTreeMap::new(),
+    };
+    let cwd = std::env::temp_dir();
+
+    let created = manager
+        .create_session("mock-mgr", &ctx, &cwd, &[], None)
+        .expect("create session ok");
+    assert!(!manager.list_sessions().expect("list sessions").is_empty());
+
+    // Zero timeout should not reap anything.
+    assert!(manager
+        .reap_idle_adapters(std::time::Duration::ZERO)
+        .is_empty());
+
+    // Very short timeout after sleep should reap and close session cleanly.
+    thread::sleep(std::time::Duration::from_millis(30));
+    let reaped = manager.reap_idle_adapters(std::time::Duration::from_millis(10));
+    assert_eq!(reaped, vec!["mock-mgr".to_string()]);
+    assert!(manager.list_sessions().expect("list sessions").is_empty());
+    let recorded_sid = std::fs::read_to_string(&marker).expect("close marker written");
+    assert_eq!(recorded_sid, created.session_id);
+
+    // Also verify shutdown_all writes session/close marker.
+    let _ = std::fs::remove_file(&marker);
+    let created2 = manager
+        .create_session("mock-mgr", &ctx, &cwd, &[], None)
+        .expect("create session 2 ok");
+    manager.shutdown_all();
+    let recorded_sid2 = std::fs::read_to_string(&marker).expect("close marker 2 written");
+    assert_eq!(recorded_sid2, created2.session_id);
+
+    let _ = std::fs::remove_file(&marker);
 }
 

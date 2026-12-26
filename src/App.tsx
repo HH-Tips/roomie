@@ -78,6 +78,8 @@ import {
   createImageThumbnailDataUrl,
   getAttachmentFallbackSummary,
   inferMimeTypeFromName,
+  buildMonoFontStack,
+  checkModelSupportsImages,
   isImageFileName,
   resolveMessageDisplay,
 } from "@/lib/attachments";
@@ -219,6 +221,15 @@ export function App() {
   const [gitStatus, setGitStatus] = useState<GitCwdStatus | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [isCapturingRegion, setIsCapturingRegion] = useState(false);
+  const [pendingImageGuard, setPendingImageGuard] = useState(false);
+  const [waitingChatAuthHarness, setWaitingChatAuthHarness] = useState<{
+    id: string;
+    cwd?: string;
+    startedAt: number;
+  } | null>(null);
+  const pttPressStartRef = useRef<number | null>(null);
+  const pttSuppressNextClickRef = useRef(false);
+  const drawerOpenRef = useRef(false);
   const [pendingSecretGuard, setPendingSecretGuard] = useState<{
     textFindings: SecretFinding[];
     attachmentFindings: Array<{ id: string; name: string; findings: SecretFinding[] }>;
@@ -488,6 +499,7 @@ export function App() {
     handleResolvePermission,
     handleResolveUserQuestion,
     handleInitializeHarness,
+    reconnectThread,
     syncOpencodeAfterProviderChange,
     handleCancelActivePrompt,
     submitPrompt,
@@ -527,7 +539,61 @@ export function App() {
     setVisibleMsgCountByThread,
     setStatusNotice,
     flashNotice,
+    drawerOpenRef,
   });
+
+  useEffect(() => {
+    drawerOpenRef.current = drawerState.isOpen;
+    if (drawerState.isOpen && activeThread.unread) {
+      setHistory((prev) =>
+        prev.map((h) => (h.id === activeThread.id && h.unread ? { ...h, unread: false } : h)),
+      );
+    }
+  }, [drawerState.isOpen, activeThread.id, activeThread.unread]);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.style.setProperty(
+        "--font-mono",
+        buildMonoFontStack(settings.monospaceFont),
+      );
+    }
+  }, [settings.monospaceFont]);
+
+  useEffect(() => {
+    if (!waitingChatAuthHarness || !tauriConnected) return;
+    let active = true;
+    const poll = () => {
+      if (!active) return;
+      if (Date.now() - waitingChatAuthHarness.startedAt > 120_000) {
+        setWaitingChatAuthHarness(null);
+        return;
+      }
+      void ipc
+        .initializeHarness(
+          waitingChatAuthHarness.id,
+          waitingChatAuthHarness.cwd || settings.defaultCwd || "",
+        )
+        .then((updatedDesc) => {
+          if (!active) return;
+          setHarnesses((prev) =>
+            prev.map((h) => (h.id === updatedDesc.id ? updatedDesc : h)),
+          );
+          if (updatedDesc.state === "connected") {
+            setWaitingChatAuthHarness(null);
+          }
+        })
+        .catch(() => undefined);
+    };
+    const intervalId = window.setInterval(poll, 4000);
+    const onFocus = () => poll();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [waitingChatAuthHarness, tauriConnected, settings.defaultCwd]);
 
   const activeLiveSessionId = acpSessionIdsRef.current[activeThread.id];
 
@@ -542,18 +608,18 @@ export function App() {
 
   useEffect(() => {
     setPendingSecretGuard(null);
+    setPendingImageGuard(false);
   }, [attachments]);
 
-  const handleComposerSubmit = (e: FormEvent) => {
-    e.preventDefault();
-
+  const runSecretGuardAndSubmit = (overrideAttachments?: typeof attachments) => {
+    const targetAttachments = overrideAttachments ?? attachments;
     const textFindings = scanSecretsLocal(composerText);
     const attachmentFindings: Array<{
       id: string;
       name: string;
       findings: SecretFinding[];
     }> = [];
-    for (const file of attachments) {
+    for (const file of targetAttachments) {
       if (file.kind === "file" && file.textContent) {
         const found = scanSecretsLocal(file.textContent);
         if (found.length > 0) {
@@ -572,7 +638,25 @@ export function App() {
     }
 
     setPendingSecretGuard(null);
-    submitPrompt();
+    submitPrompt(
+      overrideAttachments ? { attachments: overrideAttachments } : undefined,
+    );
+  };
+
+  const handleComposerSubmit = (e: FormEvent) => {
+    e.preventDefault();
+
+    const hasImages = attachments.some((a) => a.kind === "image");
+    const selectedModelId =
+      activeThread.configOptions?.find((o) => o.category === "model" || o.id === "model")
+        ?.currentValue ?? activeThread.modelId;
+    if (hasImages && !checkModelSupportsImages(activeHarness, selectedModelId, providers)) {
+      setPendingImageGuard(true);
+      return;
+    }
+
+    setPendingImageGuard(false);
+    runSecretGuardAndSubmit();
   };
 
   const handleRedactAndSend = () => {
@@ -1593,6 +1677,11 @@ export function App() {
         void handleCancelPtt();
         return;
       }
+      if (pendingImageGuard) {
+        setPendingImageGuard(false);
+        inputRef.current?.focus();
+        return;
+      }
       if (pendingSecretGuard) {
         setPendingSecretGuard(null);
         inputRef.current?.focus();
@@ -1619,8 +1708,42 @@ export function App() {
     isCompactViewport,
     pttState,
     replyTarget,
+    pendingImageGuard,
     pendingSecretGuard,
   ]);
+
+  useEffect(() => {
+    if (!drawerState.isOpen || sttConfig.backend === "disabled") return;
+    let keyPressStart: number | null = null;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key.toLowerCase() !== "m" || e.repeat) return;
+      if (document.querySelector('[data-roomie-modal-open="true"]')) return;
+      e.preventDefault();
+      if (pttState === "recording") {
+        keyPressStart = null;
+        void handleStopPtt();
+      } else if (pttState === "idle") {
+        keyPressStart = Date.now();
+        void handleStartPtt();
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "m" || keyPressStart === null) return;
+      const heldMs = Date.now() - keyPressStart;
+      keyPressStart = null;
+      if (heldMs >= 300) {
+        void handleStopPtt();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawerState.isOpen, sttConfig.backend, pttState]);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -2746,7 +2869,11 @@ export function App() {
     <I18nProvider language={language}>
       {!isNormalWindow && (
         <CollapsedHandle
-          status={drawerState.status}
+          status={
+            drawerState.status === "idle" && history.some((h) => h.unread)
+              ? "completed"
+              : drawerState.status
+          }
           pendingApprovals={drawerState.pendingApprovals}
           permissionProfile={drawerState.permissionProfile}
           isFullscreenSuppressed={drawerState.isFullscreenSuppressed}
@@ -3391,6 +3518,32 @@ export function App() {
                     </div>
                   )}
 
+                  {activeThread.disconnected && tauriConnected && (
+                    <div className="composer-inline-banner is-warning" role="alert">
+                      <div className="composer-inline-banner-body">
+                        <div className="composer-inline-banner-title">
+                          <ShieldAlert size={13} aria-hidden="true" />
+                          <span>{t.app.disconnectedBannerTitle}</span>
+                        </div>
+                        <p className="composer-inline-banner-desc">
+                          {formatMessage(t.app.disconnectedBannerDesc, {
+                            name: activeHarness?.displayName ?? activeThread.harnessId,
+                          })}
+                        </p>
+                      </div>
+                      <div className="composer-inline-banner-actions">
+                        <button
+                          type="button"
+                          className="btn-primary is-compact"
+                          onClick={() => void reconnectThread(activeThread.id)}
+                        >
+                          <RotateCcw size={12} aria-hidden="true" />
+                          <span>{t.app.reconnectBtn}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {activeHarness?.state === "auth_required" &&
                     activeHarness.capabilities.authMethods.some(
                       (m) =>
@@ -3411,18 +3564,22 @@ export function App() {
                           type="button"
                           className="btn-primary is-compact"
                           onClick={() => {
+                            const authCwd =
+                              activeThread.cwd || settings.defaultCwd || undefined;
                             void ipc
-                              .launchTerminalAuth(
-                                activeHarness.id,
-                                activeThread.cwd || settings.defaultCwd || undefined,
-                              )
-                              .then((cmd) =>
+                              .launchTerminalAuth(activeHarness.id, authCwd)
+                              .then((cmd) => {
+                                setWaitingChatAuthHarness({
+                                  id: activeHarness.id,
+                                  cwd: authCwd,
+                                  startedAt: Date.now(),
+                                });
                                 flashNotice(
                                   formatMessage(t.settings.harnesses.terminalAuthLaunched, {
                                     command: cmd,
                                   }),
-                                ),
-                              )
+                                );
+                              })
                               .catch((err) => flashNotice(formatIpcError(err)));
                           }}
                         >
@@ -3480,6 +3637,52 @@ export function App() {
                         </div>
                       </div>
                     )}
+
+                  {pendingImageGuard && (
+                    <div className="secret-guard-banner" role="alert">
+                      <div className="secret-guard-head">
+                        <ShieldAlert size={14} aria-hidden="true" />
+                        <strong>{t.app.imageGuardTitle}</strong>
+                        <span className="secret-guard-subtitle">
+                          {t.app.imageGuardDesc}
+                        </span>
+                      </div>
+                      <div className="secret-guard-actions">
+                        <button
+                          type="button"
+                          className="btn-primary is-compact"
+                          onClick={() => {
+                            const filtered = attachments.filter((a) => a.kind !== "image");
+                            setAttachments(filtered);
+                            setPendingImageGuard(false);
+                            runSecretGuardAndSubmit(filtered);
+                          }}
+                        >
+                          {t.app.imageGuardRemoveAndSend}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary is-compact"
+                          onClick={() => {
+                            setPendingImageGuard(false);
+                            runSecretGuardAndSubmit();
+                          }}
+                        >
+                          {t.app.imageGuardSendAnyway}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary is-compact"
+                          onClick={() => {
+                            setPendingImageGuard(false);
+                            inputRef.current?.focus();
+                          }}
+                        >
+                          {t.common.cancel}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {pendingSecretGuard && (() => {
                     const allFindings: Array<{ label: string; preview: string }> = [
@@ -3860,7 +4063,28 @@ export function App() {
                                     ? t.app.pttTranscribingLabel
                                     : t.app.pttStartTitle
                               }
+                              onPointerDown={(e) => {
+                                if (e.button !== 0 || pttState !== "idle") return;
+                                pttPressStartRef.current = Date.now();
+                                pttSuppressNextClickRef.current = true;
+                                void handleStartPtt();
+                              }}
+                              onPointerUp={() => {
+                                if (pttPressStartRef.current === null) return;
+                                const heldMs = Date.now() - pttPressStartRef.current;
+                                pttPressStartRef.current = null;
+                                if (heldMs >= 300 && pttState === "recording") {
+                                  void handleStopPtt();
+                                }
+                              }}
+                              onPointerCancel={() => {
+                                pttPressStartRef.current = null;
+                              }}
                               onClick={() => {
+                                if (pttSuppressNextClickRef.current) {
+                                  pttSuppressNextClickRef.current = false;
+                                  return;
+                                }
                                 if (pttState === "recording") {
                                   void handleStopPtt();
                                 } else if (pttState === "idle") {

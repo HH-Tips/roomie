@@ -22,6 +22,7 @@ pub fn settings_get(state: State<'_, Arc<AppState>>) -> AppResult<DrawerSettings
 pub fn settings_update(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<crate::acp::AcpManager>>,
     overlay: State<'_, Arc<dyn PlatformOverlay>>,
     hotkey: State<'_, Arc<dyn GlobalHotkeyBackend>>,
     settings: DrawerSettings,
@@ -78,6 +79,19 @@ pub fn settings_update(
     }
     if let Some(tray_handles) = app.try_state::<crate::TrayMenuHandles>() {
         let _ = tray_handles.pause_hover.set_checked(updated.pause_hover);
+        let is_it = matches!(updated.language, crate::drawer::Language::It);
+        if let Some(ref submenu) = tray_handles.harness_submenu {
+            let _ = submenu.set_text(if is_it { "Stato harness" } else { "Harness Status" });
+        }
+        if let Ok(harnesses) = acp.list_harnesses() {
+            if let Ok(items) = tray_handles.harness_items.lock() {
+                for h in harnesses {
+                    if let Some((display, item)) = items.get(&h.id) {
+                        let _ = item.set_text(crate::format_tray_harness_status(display, h.state, is_it));
+                    }
+                }
+            }
+        }
     }
     Ok(updated)
 }

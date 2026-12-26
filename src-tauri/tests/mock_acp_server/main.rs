@@ -127,6 +127,63 @@ fn main() {
                     .and_then(Value::as_str)
                     .unwrap_or("");
 
+                if prompt_text.trim() == "__crash__" {
+                    std::process::exit(1);
+                }
+
+                if prompt_text.trim() == "__auth_required__" {
+                    emit(
+                        &mut out,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": {
+                                "code": -32000,
+                                "message": "Authentication required: please log in"
+                            }
+                        }),
+                    );
+                    continue;
+                }
+
+                if prompt_text.trim() == "__status_updates__" {
+                    send_update(
+                        &mut out,
+                        session_id,
+                        json!({
+                            "sessionUpdate": "retrying",
+                            "attempt": 2,
+                            "maxAttempts": 3,
+                            "message": "rate limit"
+                        }),
+                    );
+                    send_update(
+                        &mut out,
+                        session_id,
+                        json!({
+                            "sessionUpdate": "compaction",
+                            "message": "summary ready"
+                        }),
+                    );
+                    send_update(
+                        &mut out,
+                        session_id,
+                        json!({
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": { "type": "text", "text": "done" }
+                        }),
+                    );
+                    emit(
+                        &mut out,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": { "stopReason": "end_turn" }
+                        }),
+                    );
+                    continue;
+                }
+
                 send_update(
                     &mut out,
                     session_id,
@@ -344,6 +401,15 @@ fn main() {
                 );
             }
             "session/set_config_option" | "session/close" => {
+                if method == "session/close" {
+                    if let Ok(marker) = std::env::var("ROOMIE_CLOSE_MARKER") {
+                        let sid = params
+                            .get("sessionId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let _ = std::fs::write(marker, sid);
+                    }
+                }
                 emit(
                     &mut out,
                     &json!({

@@ -259,15 +259,152 @@ fn find_file_by_name(
     }
 }
 
-/// Indexer `@path` leggero con limiti di profondità/numero e skip delle cartelle rumorose.
+/// Indexer `@path` leggero con rispetto di `.gitignore`, limiti di profondità/numero e skip delle cartelle rumorose.
 pub fn search_paths_in_cwd(cwd: &Path, query: &str, max_results: Option<usize>) -> AppResult<Vec<PathMatch>> {
     let root = validate_absolute_cwd(cwd)?;
     let limit = max_results.unwrap_or(DEFAULT_MAX_RESULTS).min(100);
     let q = query.trim().to_lowercase();
     let mut results = Vec::new();
+    let mut rules = Vec::new();
 
-    walk_dir(&root, &root, 0, DEFAULT_MAX_DEPTH, &q, limit, &mut results);
+    walk_dir(&root, &root, 0, DEFAULT_MAX_DEPTH, &q, limit, &mut rules, &mut results);
     Ok(results)
+}
+
+#[derive(Debug, Clone)]
+struct GitIgnoreRule {
+    base_rel: String,
+    pattern: String,
+    negated: bool,
+    dir_only: bool,
+    anchored: bool,
+}
+
+fn load_gitignore_rules(dir: &Path, base_rel: &str, out: &mut Vec<GitIgnoreRule>) {
+    let path = dir.join(".gitignore");
+    let Ok(content) = fs::read_to_string(path) else {
+        return;
+    };
+    for raw_line in content.lines() {
+        let mut line = raw_line.trim_end_matches('\r');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut negated = false;
+        if let Some(rest) = line.strip_prefix('!') {
+            negated = true;
+            line = rest;
+        } else if let Some(rest) = line.strip_prefix('\\') {
+            if rest.starts_with('#') || rest.starts_with('!') {
+                line = rest;
+            }
+        }
+        if line.is_empty() {
+            continue;
+        }
+        let dir_only = line.ends_with('/');
+        if dir_only {
+            line = line.trim_end_matches('/');
+        }
+        if line.is_empty() {
+            continue;
+        }
+        let anchored = line.starts_with('/') || line.contains('/');
+        let pattern = line.trim_start_matches('/').to_string();
+        if pattern.is_empty() {
+            continue;
+        }
+        out.push(GitIgnoreRule {
+            base_rel: base_rel.to_string(),
+            pattern,
+            negated,
+            dir_only,
+            anchored,
+        });
+    }
+}
+
+fn is_ignored_by_gitignore(rules: &[GitIgnoreRule], rel_path: &str, is_dir: bool) -> bool {
+    let mut ignored = false;
+    let rel_norm = rel_path.replace('\\', "/");
+    for rule in rules {
+        if rule.dir_only && !is_dir {
+            continue;
+        }
+        let candidate = if rule.base_rel.is_empty() {
+            rel_norm.as_str()
+        } else if let Some(stripped) = rel_norm
+            .strip_prefix(&rule.base_rel)
+            .and_then(|s| s.strip_prefix('/'))
+        {
+            stripped
+        } else {
+            continue;
+        };
+        let matched = if rule.anchored {
+            glob_match(&rule.pattern, candidate)
+        } else {
+            let file_name = candidate.rsplit('/').next().unwrap_or(candidate);
+            glob_match(&rule.pattern, file_name) || glob_match(&rule.pattern, candidate)
+        };
+        if matched {
+            ignored = !rule.negated;
+        }
+    }
+    ignored
+}
+
+fn glob_match(pattern: &str, text: &str) -> bool {
+    glob_match_bytes(pattern.as_bytes(), text.as_bytes())
+}
+
+fn glob_match_bytes(pat: &[u8], txt: &[u8]) -> bool {
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+    let mut star_crosses_slash = false;
+
+    while ti < txt.len() {
+        if pi < pat.len() && pat[pi] == b'*' {
+            let double = pi + 1 < pat.len() && pat[pi + 1] == b'*';
+            if double {
+                while pi < pat.len() && pat[pi] == b'*' {
+                    pi += 1;
+                }
+                if pi < pat.len() && pat[pi] == b'/' {
+                    // `**/` può combaciare con zero directory.
+                    pi += 1;
+                }
+                star_pi = Some(pi);
+                star_ti = ti;
+                star_crosses_slash = true;
+            } else {
+                pi += 1;
+                star_pi = Some(pi);
+                star_ti = ti;
+                star_crosses_slash = false;
+            }
+        } else if pi < pat.len()
+            && (pat[pi] == b'?' && txt[ti] != b'/' || pat[pi] == txt[ti])
+        {
+            pi += 1;
+            ti += 1;
+        } else if let Some(sp) = star_pi {
+            if !star_crosses_slash && txt[star_ti] == b'/' {
+                return false;
+            }
+            star_ti += 1;
+            ti = star_ti;
+            pi = sp;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < pat.len() && (pat[pi] == b'*' || (pat[pi] == b'/' && pi > 0 && pat[pi - 1] == b'*')) {
+        pi += 1;
+    }
+    pi == pat.len()
 }
 
 fn should_skip_dir(name: &str) -> bool {
@@ -277,6 +414,7 @@ fn should_skip_dir(name: &str) -> bool {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn walk_dir(
     root: &Path,
     dir: &Path,
@@ -284,13 +422,23 @@ fn walk_dir(
     max_depth: usize,
     query: &str,
     limit: usize,
+    rules: &mut Vec<GitIgnoreRule>,
     out: &mut Vec<PathMatch>,
 ) {
     if depth > max_depth || out.len() >= limit {
         return;
     }
 
+    let base_rel = dir
+        .strip_prefix(root)
+        .ok()
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let prev_rules_len = rules.len();
+    load_gitignore_rules(dir, &base_rel, rules);
+
     let Ok(entries) = fs::read_dir(dir) else {
+        rules.truncate(prev_rules_len);
         return;
     };
 
@@ -312,16 +460,23 @@ fn walk_dir(
             continue;
         }
 
-        if let Some(m) = to_path_match(root, &path, is_dir) {
-            if query.is_empty() || m.relative_path.to_lowercase().contains(query) {
-                out.push(m);
-            }
+        let Some(m) = to_path_match(root, &path, is_dir) else {
+            continue;
+        };
+        if is_ignored_by_gitignore(rules, &m.relative_path, is_dir) {
+            continue;
+        }
+
+        if query.is_empty() || m.relative_path.to_lowercase().contains(query) {
+            out.push(m);
         }
 
         if is_dir {
-            walk_dir(root, &path, depth + 1, max_depth, query, limit, out);
+            walk_dir(root, &path, depth + 1, max_depth, query, limit, rules, out);
         }
     }
+
+    rules.truncate(prev_rules_len);
 }
 
 /// Legge un file immagine locale assoluto e lo restituisce come data URL base64.
@@ -885,5 +1040,50 @@ mod tests {
         let dir = make_temp_dir("non-git");
         assert!(inspect_git_status(&dir).is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_paths_respects_gitignore_negation_dir_only_and_nested_rules() {
+        let root = make_temp_dir("gitignore");
+        fs::write(
+            root.join(".gitignore"),
+            "# comment\n*.log\n!important.log\nsecret.txt\nignored_dir/\n**/tmp/*.cache\n",
+        )
+        .expect("write root gitignore");
+        fs::write(root.join("app.log"), "noise").expect("write app.log");
+        fs::write(root.join("important.log"), "keep").expect("write important.log");
+        fs::write(root.join("secret.txt"), "hide").expect("write secret.txt");
+        fs::write(root.join("keep.rs"), "fn main() {}").expect("write keep.rs");
+
+        let ignored_dir = root.join("ignored_dir");
+        fs::create_dir_all(&ignored_dir).expect("mkdir ignored_dir");
+        fs::write(ignored_dir.join("inside.txt"), "hidden").expect("write inside.txt");
+
+        let nested = root.join("sub");
+        let nested_tmp = nested.join("tmp");
+        fs::create_dir_all(&nested_tmp).expect("mkdir sub/tmp");
+        fs::write(nested.join(".gitignore"), "local.bin\n").expect("write nested gitignore");
+        fs::write(nested.join("local.bin"), "hidden").expect("write local.bin");
+        fs::write(nested.join("ok.ts"), "export const x = 1;").expect("write ok.ts");
+        fs::write(nested_tmp.join("a.cache"), "hidden").expect("write a.cache");
+        fs::write(nested_tmp.join("a.txt"), "keep").expect("write a.txt");
+
+        let found: Vec<String> = search_paths_in_cwd(&root, "", Some(50))
+            .expect("search ok")
+            .into_iter()
+            .map(|m| m.relative_path)
+            .collect();
+
+        assert!(found.contains(&"important.log".to_string()));
+        assert!(found.contains(&"keep.rs".to_string()));
+        assert!(found.contains(&"sub/ok.ts".to_string()));
+        assert!(found.contains(&"sub/tmp/a.txt".to_string()));
+        assert!(!found.contains(&"app.log".to_string()));
+        assert!(!found.contains(&"secret.txt".to_string()));
+        assert!(!found.iter().any(|p| p.starts_with("ignored_dir")));
+        assert!(!found.contains(&"sub/local.bin".to_string()));
+        assert!(!found.contains(&"sub/tmp/a.cache".to_string()));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -732,10 +732,29 @@ export const MessageItem = memo(function MessageItem({
           <MessageAttachments attachments={resolvedAttachments} />
         )}
 
-        {(isWaitingFirstChunk || displayContent || message.error || message.compacted) && (
+        {(isWaitingFirstChunk ||
+          displayContent ||
+          message.error ||
+          message.compacted ||
+          message.retryStatus) && (
           <div className={`msg-bubble${message.error ? " is-error" : ""}`}>
             {message.compacted && (
               <div className="compacted-badge">{t.message.contextCompacted}</div>
+            )}
+            {message.retryStatus && (
+              <div className="retry-status-badge" role="status">
+                <span>
+                  {message.retryStatus.attempt && message.retryStatus.maxAttempts
+                    ? formatMessage(t.app.retryingAttemptLabel, {
+                        attempt: message.retryStatus.attempt,
+                        max: message.retryStatus.maxAttempts,
+                      })
+                    : t.app.retryingLabel}
+                </span>
+                {message.retryStatus.message && (
+                  <span className="retry-status-msg"> · {message.retryStatus.message}</span>
+                )}
+              </div>
             )}
             {isWaitingFirstChunk ? (
               <div

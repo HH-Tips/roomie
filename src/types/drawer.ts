@@ -50,6 +50,8 @@ export interface DrawerSettings {
   /** Opt-in: espone all'agente un tool MCP `capture_screen` che esclude la finestra roomie. */
   screenCaptureEnabled: boolean;
   monospaceFont: string;
+  /** Minuti di inattività dopo cui arrestare automaticamente gli adapter ACP idle (0 = disabilitato). */
+  adapterIdleTimeoutMins?: number;
   defaultCwd: string;
   terminalCommand: string;
   ideCommand: string;
@@ -113,6 +115,7 @@ export interface ChatMessage {
   timestamp: string;
   streaming?: boolean;
   compacted?: boolean;
+  retryStatus?: { attempt?: number; maxAttempts?: number; message?: string };
   replyTo?: ReplyQuote;
   toolCalls?: ToolCallRecord[];
   /** True quando la prima tool call del messaggio è avvenuta dopo del testo. */

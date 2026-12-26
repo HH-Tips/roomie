@@ -24,8 +24,11 @@ export interface GeneralDraft {
   language: Language;
   windowMode: WindowMode;
   pauseHover: boolean;
+  hoverDelayMs: number;
   autoHide: boolean;
   collapseHysteresisMs: number;
+  adapterIdleTimeoutMins: number;
+  monospaceFont: string;
   notificationsEnabled: boolean;
   hotkey: string;
   autostartEnabled: boolean;
@@ -42,8 +45,11 @@ export function buildGeneralDraft(settings: DrawerSettings): GeneralDraft {
     language: (settings.language ?? "en") as Language,
     windowMode: (settings.windowMode ?? "drawer") as WindowMode,
     pauseHover: settings.pauseHover,
+    hoverDelayMs: settings.hoverDelayMs ?? 500,
     autoHide: settings.autoHide,
     collapseHysteresisMs: settings.collapseHysteresisMs,
+    adapterIdleTimeoutMins: settings.adapterIdleTimeoutMins ?? 0,
+    monospaceFont: settings.monospaceFont ?? "JetBrains Mono",
     notificationsEnabled: settings.notificationsEnabled,
     hotkey: settings.hotkey,
     autostartEnabled: settings.autostartEnabled,
@@ -66,9 +72,19 @@ export function diffGeneralSettings(
     patch.windowMode = draft.windowMode;
   }
   if (draft.pauseHover !== settings.pauseHover) patch.pauseHover = draft.pauseHover;
+  if (draft.hoverDelayMs !== (settings.hoverDelayMs ?? 500)) {
+    patch.hoverDelayMs = draft.hoverDelayMs;
+  }
   if (draft.autoHide !== settings.autoHide) patch.autoHide = draft.autoHide;
   if (draft.collapseHysteresisMs !== settings.collapseHysteresisMs) {
     patch.collapseHysteresisMs = draft.collapseHysteresisMs;
+  }
+  if (draft.adapterIdleTimeoutMins !== (settings.adapterIdleTimeoutMins ?? 0)) {
+    patch.adapterIdleTimeoutMins = draft.adapterIdleTimeoutMins;
+  }
+  const trimmedMono = draft.monospaceFont.trim() || "JetBrains Mono";
+  if (trimmedMono !== (settings.monospaceFont ?? "JetBrains Mono").trim()) {
+    patch.monospaceFont = trimmedMono;
   }
   if (draft.notificationsEnabled !== settings.notificationsEnabled) {
     patch.notificationsEnabled = draft.notificationsEnabled;

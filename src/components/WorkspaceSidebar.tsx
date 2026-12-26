@@ -863,11 +863,21 @@ export function WorkspaceSidebar({
                               onClick={() => onSelect(item.id)}
                             >
                               <span className="history-item-title-row">
-                                {item.unread && item.id !== activeId && (
+                                {item.disconnected ? (
                                   <span
                                     className="history-unread-dot"
-                                    aria-hidden="true"
+                                    style={{ background: "var(--accent-amber, #f59e0b)" }}
+                                    title={t.app.disconnectedBannerTitle}
+                                    aria-label={t.app.disconnectedBannerTitle}
                                   />
+                                ) : (
+                                  item.unread &&
+                                  item.id !== activeId && (
+                                    <span
+                                      className="history-unread-dot"
+                                      aria-hidden="true"
+                                    />
+                                  )
                                 )}
                                 <span className="history-item-title">{item.title}</span>
                               </span>

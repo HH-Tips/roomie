@@ -2,11 +2,23 @@
 
 Backlog di miglioramenti, roadmap delle prossime feature e attività completate dopo la revisione tecnica del progetto.
 
-## Roadmap — Prossime feature
+## Da verificare con intervento utente / host reale
 
-Tutti gli item pianificati nella roadmap sono stati completati.
+- [ ] **Verifica runtime su host Windows 10/11:** testare dal vivo `autostart --autostart`, overlay topmost/click-through, hotkey globale, soppressione fullscreen, screenshot regione WinForms, deep-link clic notifica toast e STT MCI.
+- [ ] **Verifica live multi-harness con CLI/credenziali reali:** testare sessioni concorrenti, slash command, diff/tool viewer e `session/request_permission` su `opencode`, `agy`, `codex` e `claude-agent-acp` con API/login reali dell'utente.
+- [ ] **Opzionale — Portale screenshot `ashpd` su GNOME Wayland:** se serve la cattura regione anche su GNOME Wayland senza `gnome-screenshot`, integrare `org.freedesktop.portal.Screenshot`.
 
 ## Completati
+
+### Allineamento `SPECS.md` e CI Windows
+- [x] **Fix compilazione CI Windows (`RegCreateKeyExW`) e cattura regione Windows nativa** (`src-tauri/Cargo.toml`, `src-tauri/src/platform/windows.rs`): aggiunta feature `Win32_Security` a `windows-sys` e sostituito lo stub di `WindowsScreenshot::capture_region_png_base64` con un overlay interattivo fullscreen PowerShell WinForms/GDI+ (DPI-aware, schermo virtuale multi-monitor, annullamento `Esc`/tasto destro).
+- [x] **Validazione impostazioni, `monospaceFont`, `hoverDelayMs` e spegnimento adapter inattivi** (`src-tauri/src/drawer/mod.rs`, `src-tauri/src/storage/mod.rs`, `src-tauri/src/acp/manager.rs`, `src-tauri/src/acp/client.rs`, `src-tauri/src/lib.rs`, `src/components/settings/SettingsPrimitives.tsx`, `src/components/settings/GeneralSettings.tsx`, `src/App.tsx`): validazione/sanitizzazione di `monospace_font`, range `hover_delay_ms` (`100..=1500`) e `adapter_idle_timeout_mins` (`0..=240`), applicazione live di `--font-mono`, controlli in Impostazioni → Generale e reaper periodico sicuro in `AcpManager`.
+- [x] **Submenu `Harness Status` nella system tray e notifiche OS `TaskFailed`/`AuthRequired`** (`src-tauri/src/lib.rs`, `src-tauri/src/commands/settings.rs`, `src-tauri/src/commands/acp.rs`, `src-tauri/src/notifications.rs`): stato live di tutti gli harness nella tray (aggiornato su `AdapterStateChanged` e cambio lingua) e notifiche `TaskFailed` su errori prompt, `stop_reason` `error`/`failed`, `AuthRequired` ed `Error`.
+- [x] **Matcher `.gitignore` puro Rust per autocomplete `@path`** (`src-tauri/src/context/mod.rs`): supporto a commenti, negazione `!`, regole solo-directory `/`, percorsi ancorati, wildcard `*`/`?`/`**` e `.gitignore` annidati con test unitario dedicato.
+- [x] **Indicatori live retry/compaction** (`src-tauri/src/acp/types.rs`, `src-tauri/src/acp/client.rs`, `src/types/acp.ts`, `src/types/drawer.ts`, `src/hooks/useAcpSessions.ts`, `src/components/MessageItem.tsx`, `src/styles/chat.css`): evento `session_status_updated` e badge `.retry-status-badge` con contatore tentativi e messaggio opzionale.
+- [x] **UI auto-discovery server locali** (`src/components/settings/ProvidersSettings.tsx`): pulsante **Scansiona server locali** (`ipc.discoverLocalProviders()`) per Ollama, LM Studio e Strata con stato Online/Offline e pre-compilazione in 1 click.
+- [x] **Guardia capacità immagini pre-invio, `unread` e disconnessione/riconnessione per sessione** (`src/lib/attachments.ts`, `src/lib/attachments.test.ts`, `src/hooks/useAcpSessions.ts`, `src/components/WorkspaceSidebar.tsx`, `src/App.tsx`): controllo `supportsImages` (harness e modello OpenCode custom) con banner *Rimuovi immagini e invia* / *Invia comunque* / *Annulla*; stato `unread` persistito in sidebar e sull'handle collassato; marcatura isolata `disconnected` dei soli thread dell'harness caduto con banner e azione **Riconnetti / Riprendi**; polling automatico `terminal-auth` dal banner inline in chat; PTT hold-to-talk (≥ 300 ms) e scorciatoia `Alt+M`.
+- [x] **Test automatici estesi (`mock_acp_server`, `acp_invariants.rs`, `attachments.test.ts`)**: aggiunti trigger `__crash__`, `__auth_required__`, `__status_updates__`, marker `ROOMIE_CLOSE_MARKER` per verifica `session/close` su `shutdown_all` e `reap_idle_adapters`, oltre ai test unitari per `buildMonoFontStack` e `checkModelSupportsImages`.
 
 ### Sicurezza, trasparenza e controllo operativo
 - [x] **Regole permessi persistenti e gestione allowlist** (`src-tauri/src/storage/db.rs`, `src-tauri/src/drawer/mod.rs`, `src-tauri/src/acp/client.rs`, `src-tauri/src/acp/manager.rs`, `src-tauri/src/commands/settings.rs`, `src/components/settings/PermissionsSettings.tsx`, `src/components/SettingsPanel.tsx`, `src/App.tsx`): persistite in SQLite `permission_rules` le scelte *Consenti sempre / Nega sempre* (incluse directory `external_write:` per `fs/write_text_file`) con tab Impostazioni *Permessi* per ispezionarle e revocarle.

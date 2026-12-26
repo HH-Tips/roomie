@@ -23,6 +23,7 @@ import { buildProviderEnvVarName, validateProviderBaseUrl } from "@/lib/security
 import type {
   AgenticSmokeTestResult,
   CustomProviderConfig,
+  LocalDiscoveryCandidate,
   ProviderProtocol,
   SaveProviderResponse,
 } from "@/types";
@@ -66,6 +67,21 @@ export function ProvidersSettings({
   >({});
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({});
   const [providerModelFilter, setProviderModelFilter] = useState<Record<string, string>>({});
+  const [localCandidates, setLocalCandidates] = useState<LocalDiscoveryCandidate[]>([]);
+  const [scanningLocal, setScanningLocal] = useState(false);
+
+  const handleScanLocal = async () => {
+    setScanningLocal(true);
+    setPError(null);
+    try {
+      const results = await ipc.discoverLocalProviders();
+      setLocalCandidates(results);
+    } catch (err) {
+      setPError(formatIpcError(err));
+    } finally {
+      setScanningLocal(false);
+    }
+  };
 
   const handleDeleteProviderClick = async (providerId: string, secretRef: string) => {
     setPError(null);
@@ -444,6 +460,66 @@ export function ProvidersSettings({
           })
         )}
       </SettingsGroup>
+
+      {isTauriRuntime() && (
+        <SettingsGroup title={t.settings.providers.localDiscoveryTitle}>
+          <div className="settings-row stacked">
+            <div className="settings-row-head">
+              <div className="setting-desc">{t.settings.providers.localDiscoveryDesc}</div>
+              <button
+                type="button"
+                className="btn-secondary is-compact"
+                disabled={scanningLocal}
+                onClick={() => void handleScanLocal()}
+              >
+                <RefreshCw
+                  size={12}
+                  className={scanningLocal ? "composer-ptt-spin" : undefined}
+                  aria-hidden="true"
+                />
+                <span>
+                  {scanningLocal
+                    ? t.settings.providers.scanningLocalBtn
+                    : t.settings.providers.scanLocalBtn}
+                </span>
+              </button>
+            </div>
+            {localCandidates.length > 0 && (
+              <div className="provider-model-list" style={{ marginTop: 8 }}>
+                {localCandidates.map((c) => (
+                  <div key={c.id} className="settings-row-head" style={{ padding: "4px 0" }}>
+                    <div className="settings-row-label">
+                      <span className="setting-title">{c.label}</span>
+                      <span className="setting-desc">
+                        <code>{c.baseUrl}</code>
+                      </span>
+                    </div>
+                    <div className="provider-actions">
+                      <span className={`cap-badge${c.reachable ? " accent" : ""}`}>
+                        {c.reachable
+                          ? t.settings.providers.localOnline
+                          : t.settings.providers.localOffline}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-secondary is-compact"
+                        onClick={() => {
+                          setPId(c.id);
+                          setPName(c.label);
+                          setPProtocol(c.protocol);
+                          setPBaseUrl(c.baseUrl);
+                        }}
+                      >
+                        {t.settings.providers.useLocalBtn}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </SettingsGroup>
+      )}
 
       <SettingsGroup title={t.settings.providers.addGroupTitle}>
         <div className="settings-row stacked">

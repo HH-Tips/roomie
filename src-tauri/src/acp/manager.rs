@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::acp::adapters::{build_default_registry, resolve_binary, AdapterContext, HarnessAdapter};
 use crate::acp::client::{
@@ -65,10 +65,11 @@ impl Drop for RunningSessionGuard {
 }
 
 pub struct AcpManager {
-    clients: Mutex<BTreeMap<String, Arc<AcpSubprocessClient>>>,
+    clients: Arc<Mutex<BTreeMap<String, Arc<AcpSubprocessClient>>>>,
+    last_activity: Mutex<BTreeMap<String, Instant>>,
     spawn_locks: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
     pending_invalidation: Mutex<HashSet<String>>,
-    sessions: Mutex<BTreeMap<String, SessionInfo>>,
+    sessions: Arc<Mutex<BTreeMap<String, SessionInfo>>>,
     session_meta: Mutex<BTreeMap<String, SessionProtocolMeta>>,
     session_to_chat: Mutex<BTreeMap<String, String>>,
     running_sessions: Arc<Mutex<HashSet<String>>>,
@@ -90,10 +91,11 @@ impl Default for AcpManager {
 impl AcpManager {
     pub fn with_custom_adapters(custom_adapters: Vec<CustomAdapterConfig>) -> Self {
         Self {
-            clients: Mutex::new(BTreeMap::new()),
+            clients: Arc::new(Mutex::new(BTreeMap::new())),
+            last_activity: Mutex::new(BTreeMap::new()),
             spawn_locks: Mutex::new(BTreeMap::new()),
             pending_invalidation: Mutex::new(HashSet::new()),
-            sessions: Mutex::new(BTreeMap::new()),
+            sessions: Arc::new(Mutex::new(BTreeMap::new())),
             session_meta: Mutex::new(BTreeMap::new()),
             session_to_chat: Mutex::new(BTreeMap::new()),
             running_sessions: Arc::new(Mutex::new(HashSet::new())),
@@ -403,6 +405,9 @@ impl AcpManager {
                 }
             }
         }
+        if let Ok(mut activity) = self.last_activity.lock() {
+            activity.remove(harness_id);
+        }
         let removed = self
             .clients
             .lock()
@@ -411,6 +416,94 @@ impl AcpManager {
         if let Some(client) = removed {
             client.shutdown();
         }
+    }
+
+    fn touch_activity(&self, harness_id: &str) {
+        if let Ok(mut activity) = self.last_activity.lock() {
+            activity.insert(harness_id.to_string(), Instant::now());
+        }
+    }
+
+    /// Arresta in sicurezza gli adapter ACP rimasti inattivi oltre `timeout`,
+    /// saltando quelli con prompt in corso o richieste di permesso pendenti.
+    pub fn reap_idle_adapters(&self, timeout: Duration) -> Vec<String> {
+        if timeout.is_zero() {
+            return Vec::new();
+        }
+        let now = Instant::now();
+        let candidates: Vec<String> = {
+            let Ok(clients) = self.clients.lock() else {
+                return Vec::new();
+            };
+            let Ok(activity) = self.last_activity.lock() else {
+                return Vec::new();
+            };
+            clients
+                .iter()
+                .filter_map(|(hid, client)| {
+                    if !client.is_alive() {
+                        return None;
+                    }
+                    let last = activity.get(hid).copied().unwrap_or(now);
+                    if now.saturating_duration_since(last) < timeout {
+                        return None;
+                    }
+                    if self.has_running_session_for(hid) || client.has_pending_permissions() {
+                        return None;
+                    }
+                    Some(hid.clone())
+                })
+                .collect()
+        };
+
+        let mut reaped = Vec::new();
+        for hid in candidates {
+            let client = self
+                .clients
+                .lock()
+                .ok()
+                .and_then(|mut map| map.remove(&hid));
+            let Some(client) = client else {
+                continue;
+            };
+            let session_ids: Vec<String> = self
+                .sessions
+                .lock()
+                .map(|sessions| {
+                    sessions
+                        .values()
+                        .filter(|s| s.harness_id == hid)
+                        .map(|s| s.session_id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            for sid in &session_ids {
+                if client.is_alive() {
+                    let _ = client.close_session(sid);
+                }
+            }
+            client.shutdown();
+            if let Ok(mut sessions) = self.sessions.lock() {
+                for sid in &session_ids {
+                    sessions.remove(sid);
+                }
+            }
+            if let Ok(mut meta) = self.session_meta.lock() {
+                for sid in &session_ids {
+                    meta.remove(sid);
+                }
+            }
+            if let Ok(mut map) = self.session_to_chat.lock() {
+                for sid in &session_ids {
+                    map.remove(sid);
+                }
+            }
+            if let Ok(mut activity) = self.last_activity.lock() {
+                activity.remove(&hid);
+            }
+            reaped.push(hid);
+        }
+        reaped
     }
 
     /// Invalida subito l'adapter se non ha prompt in corso; altrimenti rimanda lo shutdown
@@ -472,6 +565,7 @@ impl AcpManager {
             .cloned()
         {
             if existing.is_alive() {
+                self.touch_activity(harness_id);
                 return Ok(existing);
             }
         }
@@ -490,17 +584,46 @@ impl AcpManager {
             .cloned()
         {
             if existing.is_alive() {
+                self.touch_activity(harness_id);
                 return Ok(existing);
             }
         }
 
         let adapter = self.find_adapter(harness_id)?;
         let spec = adapter.spawn_spec(ctx, cwd)?;
-        let (sink, perm_provider) = self.current_hooks();
+        let (outer_sink, perm_provider) = self.current_hooks();
         let rule_hooks = self.current_rule_hooks();
+        let sessions_ref = Arc::clone(&self.sessions);
+        let clients_ref = Arc::clone(&self.clients);
+        let wrapped_sink: EventSink = Arc::new(move |event: AcpStreamEvent| {
+            if let AcpStreamEvent::AdapterStateChanged {
+                ref harness_id,
+                state: AdapterConnectionState::Disconnected,
+                ..
+            } = event
+            {
+                if let Ok(mut sessions) = sessions_ref.lock() {
+                    for s in sessions.values_mut() {
+                        if s.harness_id == *harness_id {
+                            s.disconnected = true;
+                            s.is_running = false;
+                        }
+                    }
+                }
+                if let Ok(mut clients) = clients_ref.lock() {
+                    let remove = clients
+                        .get(harness_id)
+                        .is_some_and(|c| !c.is_alive());
+                    if remove {
+                        clients.remove(harness_id);
+                    }
+                }
+            }
+            (outer_sink)(event);
+        });
         let client = Arc::new(AcpSubprocessClient::with_hooks_and_rules(
             harness_id,
-            sink,
+            wrapped_sink,
             perm_provider,
             rule_hooks,
         ));
@@ -511,6 +634,7 @@ impl AcpManager {
             .lock()
             .map_err(|_| AppError::State("mutex clients ACP corrotto".into()))?
             .insert(harness_id.to_string(), Arc::clone(&client));
+        self.touch_activity(harness_id);
         if let Some(prev) = old {
             prev.shutdown();
         }
@@ -591,6 +715,9 @@ impl AcpManager {
         }
         if let Ok(mut pending) = self.pending_invalidation.lock() {
             pending.clear();
+        }
+        if let Ok(mut activity) = self.last_activity.lock() {
+            activity.clear();
         }
     }
 
@@ -1035,6 +1162,7 @@ impl AcpManager {
             false
         };
 
+        self.touch_activity(harness_id);
         let result = client.send_prompt_blocks_with_usage(session_id, blocks);
 
         if result.is_err() && injected_formatting_hint {
@@ -1054,6 +1182,7 @@ impl AcpManager {
                 }
             }
         }
+        self.touch_activity(harness_id);
 
         drop(_guard);
         let should_invalidate = {
@@ -1095,6 +1224,7 @@ impl AcpManager {
         config_id: &str,
         value: &str,
     ) -> AppResult<serde_json::Value> {
+        self.touch_activity(harness_id);
         let client = self
             .clients
             .lock()
@@ -1120,6 +1250,7 @@ impl AcpManager {
     }
 
     pub fn cancel_prompt(&self, harness_id: &str, session_id: &str) -> AppResult<()> {
+        self.touch_activity(harness_id);
         let client = self
             .clients
             .lock()

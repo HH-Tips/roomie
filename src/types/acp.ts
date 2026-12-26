@@ -154,6 +154,14 @@ export type AcpStreamEvent =
       commands: AvailableCommand[];
     }
   | { kind: "session_info_updated"; sessionId: string; title: string }
+  | {
+      kind: "session_status_updated";
+      sessionId: string;
+      statusKind: "compacted" | "compacting" | "retrying" | string;
+      message?: string | null;
+      attempt?: number | null;
+      maxAttempts?: number | null;
+    }
   | { kind: "permission_requested"; request: PermissionRequestItem }
   | {
       kind: "prompt_completed";

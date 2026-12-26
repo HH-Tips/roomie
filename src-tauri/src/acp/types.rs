@@ -561,6 +561,17 @@ pub enum AcpStreamEvent {
         title: String,
     },
     #[serde(rename_all = "camelCase")]
+    SessionStatusUpdated {
+        session_id: String,
+        status_kind: String,
+        #[serde(default)]
+        message: Option<String>,
+        #[serde(default)]
+        attempt: Option<u32>,
+        #[serde(default)]
+        max_attempts: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
     PermissionRequested {
         request: PermissionRequestEvent,
     },

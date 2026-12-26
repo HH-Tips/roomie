@@ -6,6 +6,7 @@ import {
   PanelTop,
   Sun,
 } from "lucide-react";
+import { CustomSelect } from "@/components/CustomSelect";
 import {
   PROFILES,
   SettingsGroup,
@@ -13,7 +14,7 @@ import {
   Toggle,
   type GeneralDraft,
 } from "@/components/settings/SettingsPrimitives";
-import { LANGUAGE_OPTIONS, useI18n } from "@/lib/i18n";
+import { formatMessage, LANGUAGE_OPTIONS, useI18n } from "@/lib/i18n";
 import type {
   Language,
   SttBackendKind,
@@ -110,6 +111,30 @@ export function GeneralSettings({
             ))}
           </div>
         </SettingsRow>
+
+        <SettingsRow
+          title={t.settings.general.monoFontLabel}
+          desc={t.settings.general.monoFontDesc}
+        >
+          <>
+            <input
+              type="text"
+              className="text-input mono settings-inline-input"
+              list="roomie-mono-font-presets"
+              value={generalDraft.monospaceFont}
+              placeholder="JetBrains Mono"
+              aria-label={t.settings.general.monoFontLabel}
+              onChange={(e) => onUpdateGeneralDraft({ monospaceFont: e.target.value })}
+            />
+            <datalist id="roomie-mono-font-presets">
+              <option value="JetBrains Mono" />
+              <option value="Fira Code" />
+              <option value="Cascadia Code" />
+              <option value="Source Code Pro" />
+              <option value="IBM Plex Mono" />
+            </datalist>
+          </>
+        </SettingsRow>
       </SettingsGroup>
 
       <SettingsGroup title={t.settings.general.drawerGroup}>
@@ -167,6 +192,28 @@ export function GeneralSettings({
               />
             </SettingsRow>
 
+            {!generalDraft.pauseHover && (
+              <SettingsRow
+                title={t.settings.general.hoverDelayTitle}
+                desc={`${generalDraft.hoverDelayMs} ms`}
+              >
+                <input
+                  type="range"
+                  className="range-input settings-inline-range"
+                  min={100}
+                  max={1500}
+                  step={50}
+                  value={generalDraft.hoverDelayMs}
+                  aria-label={t.settings.general.hoverDelayAriaLabel}
+                  onChange={(e) =>
+                    onUpdateGeneralDraft({
+                      hoverDelayMs: Number(e.target.value),
+                    })
+                  }
+                />
+              </SettingsRow>
+            )}
+
             <SettingsRow
               title={t.settings.general.autoHideTitle}
               desc={t.settings.general.autoHideDesc}
@@ -202,6 +249,39 @@ export function GeneralSettings({
             )}
           </>
         )}
+
+        <SettingsRow
+          title={t.settings.general.idleShutdownTitle}
+          desc={t.settings.general.idleShutdownDesc}
+        >
+          <CustomSelect
+            className="text-input settings-inline-input"
+            ariaLabel={t.settings.general.idleShutdownTitle}
+            value={String(generalDraft.adapterIdleTimeoutMins)}
+            options={[
+              { value: "0", label: t.settings.general.idleShutdownOff },
+              {
+                value: "5",
+                label: formatMessage(t.settings.general.idleShutdownMinutes, { mins: 5 }),
+              },
+              {
+                value: "15",
+                label: formatMessage(t.settings.general.idleShutdownMinutes, { mins: 15 }),
+              },
+              {
+                value: "30",
+                label: formatMessage(t.settings.general.idleShutdownMinutes, { mins: 30 }),
+              },
+              {
+                value: "60",
+                label: formatMessage(t.settings.general.idleShutdownMinutes, { mins: 60 }),
+              },
+            ]}
+            onChange={(next) =>
+              onUpdateGeneralDraft({ adapterIdleTimeoutMins: Number(next) || 0 })
+            }
+          />
+        </SettingsRow>
 
         <SettingsRow
           title={t.settings.general.notificationsTitle}

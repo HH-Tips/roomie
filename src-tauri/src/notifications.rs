@@ -152,4 +152,58 @@ mod tests {
         assert!(sent);
         assert_eq!(clicked.lock().expect("lock").as_deref(), Some("chat-42"));
     }
+
+    #[test]
+    fn formats_task_failed_in_en_and_it_and_suppresses_when_focused() {
+        let backend = RecordingBackend::default();
+        let suppressed = maybe_notify_with_action(
+            &backend,
+            true,
+            true,
+            true,
+            Language::En,
+            NotificationEventKind::TaskFailed,
+            "Response failed",
+            "Session s-1 failed.",
+            Some("chat-1"),
+            None,
+        )
+        .expect("ok");
+        assert!(!suppressed);
+
+        let sent_en = maybe_notify_with_action(
+            &backend,
+            true,
+            false,
+            false,
+            Language::En,
+            NotificationEventKind::TaskFailed,
+            "Response failed",
+            "Session s-1 failed.",
+            Some("chat-1"),
+            None,
+        )
+        .expect("ok");
+        assert!(sent_en);
+
+        let sent_it = maybe_notify_with_action(
+            &backend,
+            true,
+            true,
+            false,
+            Language::It,
+            NotificationEventKind::TaskFailed,
+            "Risposta non riuscita",
+            "Sessione s-1 fallita.",
+            Some("chat-1"),
+            None,
+        )
+        .expect("ok");
+        assert!(sent_it);
+
+        let calls = backend.calls.lock().expect("lock");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].0, "roomie · Attention: Response failed");
+        assert_eq!(calls[1].0, "roomie · Attenzione: Risposta non riuscita");
+    }
 }
