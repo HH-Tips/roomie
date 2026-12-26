@@ -316,10 +316,6 @@ export function BitMascot({
     return null;
   })();
 
-  const visorY = Math.round(gridSize * 0.4);
-  const visorX = Math.max(2, Math.round(gridSize * 0.2));
-  const visorW = Math.max(4, gridSize - visorX * 2);
-
   const labelName = isCustomMascot && mascot ? mascot.name : "Roomie";
   const statusLabel = effectiveEmotion
     ? t.mascot.emotion[effectiveEmotion]
@@ -520,32 +516,6 @@ export function BitMascot({
             {mascot.front && mascot.front.length > 0 && (
               <g>{renderPixelRects(mascot.front, harness, "front")}</g>
             )}
-            {isFullAuto && (
-              <g>
-                <rect
-                  x={visorX}
-                  y={visorY}
-                  width={visorW}
-                  height={3}
-                  fill="#f97316"
-                  fillOpacity="0.45"
-                />
-                <rect
-                  x={visorX}
-                  y={visorY - 1}
-                  width={visorW}
-                  height={1}
-                  fill="#fb923c"
-                />
-                <rect
-                  x={visorX}
-                  y={visorY + 3}
-                  width={visorW}
-                  height={1}
-                  fill="#fb923c"
-                />
-              </g>
-            )}
           </>
         ) : (
           <>
@@ -668,15 +638,6 @@ export function BitMascot({
           fill="#fb7185"
           opacity={isHappy ? 1 : 0.55}
         />
-
-        {/* Visiera Full-Auto pixel */}
-        {isFullAuto && (
-          <g>
-            <rect x="4" y="8" width="12" height="3" fill="#f97316" fillOpacity="0.45" />
-            <rect x="4" y="7" width="12" height="1" fill="#fb923c" />
-            <rect x="4" y="11" width="12" height="1" fill="#fb923c" />
-          </g>
-        )}
 
         {/* Piedini pixel */}
         <rect x="6" y="16" width="2" height="1" fill="#475569" />

@@ -88,7 +88,7 @@ function createGlowHaloTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Subtle radial floor glow/contact shadow texture for full-body framing. */
+/** Subtle radial floor pool & contact shadow texture for full-body framing. */
 function createFloorGlowTexture(): THREE.CanvasTexture {
   const size = 256;
   const canvas = document.createElement("canvas");
@@ -104,9 +104,9 @@ function createFloorGlowTexture(): THREE.CanvasTexture {
       size / 2,
       size * 0.5,
     );
-    grad.addColorStop(0.0, "rgba(4,6,18,0.68)");
-    grad.addColorStop(0.32, "rgba(56,64,132,0.34)");
-    grad.addColorStop(0.68, "rgba(38,44,104,0.12)");
+    grad.addColorStop(0.0, "rgba(8,10,28,0.56)");
+    grad.addColorStop(0.24, "rgba(92,98,152,0.44)");
+    grad.addColorStop(0.58, "rgba(62,68,128,0.20)");
     grad.addColorStop(1.0, "rgba(18,22,58,0)");
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
@@ -117,20 +117,44 @@ function createFloorGlowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Vertical wrap-around studio dome texture matching Cycles' multi-bounce indigo fill. */
+function createStudioDomeTexture(): THREE.CanvasTexture {
+  const w = 4;
+  const h = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0.0, "#161b3a");
+    grad.addColorStop(0.36, "#252c58");
+    grad.addColorStop(0.68, "#485086");
+    grad.addColorStop(1.0, "#343968");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
  * Custom 5-softbox dark-studio PMREM environment matching `v4/build_roomie.py`:
- * dark indigo ambient sphere + 5 HDR softboxes producing silky silver/indigo/violet
- * studio reflections on metallic titanium and curved visor glass.
+ * gradient indigo wrap-around dome + 5 broad HDR softboxes producing luminous
+ * satin-titanium reflections and readable charcoal-slate midtones.
  */
 function buildStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
   const envScene = new THREE.Scene();
   const softboxTex = createSoftboxTexture();
+  const domeTex = createStudioDomeTexture();
   const tmpGeoms: THREE.BufferGeometry[] = [];
   const tmpMats: THREE.Material[] = [];
 
   const domeGeom = new THREE.SphereGeometry(14, 24, 16);
   const domeMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.012, 0.016, 0.048),
+    map: domeTex,
     side: THREE.BackSide,
     toneMapped: false,
   });
@@ -164,16 +188,16 @@ function buildStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRende
     envScene.add(mesh);
   };
 
-  // 1. Wide top-front softbox (horizontal sheen on upper visor glass, forehead & chest).
-  addSoftbox([0.0, 3.4, 2.25], [0.0, 1.24, 0.0], 3.4, 0.62, 0.95, 0.97, 1.0, 9.5);
-  // 2. Left cool indigo rim strip.
-  addSoftbox([-2.45, 1.4, -0.42], [0.0, 1.08, 0.0], 0.85, 2.5, 0.48, 0.6, 1.0, 7.5);
-  // 3. Right subtle violet-magenta rim strip.
-  addSoftbox([2.45, 1.28, -0.28], [0.0, 1.05, 0.0], 0.85, 2.5, 0.78, 0.44, 1.0, 7.0);
-  // 4. Back-top crown rim for chimney & roof separation.
-  addSoftbox([0.0, 2.45, -2.75], [0.0, 1.08, 0.0], 2.2, 1.0, 0.7, 0.78, 1.0, 5.5);
-  // 5. Soft front-low fill for gentle under-chin bounce.
-  addSoftbox([0.0, -0.5, 3.6], [0.0, 0.9, 0.0], 3.2, 1.8, 0.18, 0.22, 0.42, 1.3);
+  // 1. Wide top-front softbox (broad horizontal sheen on visor, forehead & chest).
+  addSoftbox([0.0, 3.2, 2.5], [0.0, 1.24, 0.0], 4.6, 1.1, 0.96, 0.98, 1.0, 7.5);
+  // 2. Left broad cool indigo rim strip.
+  addSoftbox([-2.4, 1.35, 0.45], [0.0, 1.08, 0.0], 1.6, 3.2, 0.62, 0.72, 1.0, 6.5);
+  // 3. Right broad violet-indigo rim strip.
+  addSoftbox([2.4, 1.3, 0.45], [0.0, 1.05, 0.0], 1.6, 3.2, 0.84, 0.62, 1.0, 6.2);
+  // 4. Broad front fill eliminating dark midtone dead zones on torso & head.
+  addSoftbox([0.0, 0.85, 3.8], [0.0, 0.95, 0.0], 5.0, 3.0, 0.48, 0.54, 0.78, 2.2);
+  // 5. Back-top crown rim for chimney & roof separation.
+  addSoftbox([0.0, 2.5, -2.5], [0.0, 1.08, 0.0], 2.8, 1.4, 0.75, 0.82, 1.0, 5.0);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
@@ -181,6 +205,7 @@ function buildStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRende
   pmrem.dispose();
 
   softboxTex.dispose();
+  domeTex.dispose();
   for (const g of tmpGeoms) g.dispose();
   for (const m of tmpMats) m.dispose();
 
@@ -386,18 +411,18 @@ function resolvePalette(
 
   if (state === "full_auto") {
     return {
-      center: 0xffc8a8,
-      mid: 0xff6e30,
-      edge: 0xe11d48,
-      earCenter: 0xff9eb0,
+      center: 0xffd4b8,
+      mid: 0xff7847,
+      edge: 0xf43f5e,
+      earCenter: 0xffb3c1,
       earMid: 0xfb7185,
       earEdge: 0xe11d48,
       haloColor: 0xff6a2b,
       earHaloColor: 0xfb7185,
-      visorTint: 0x3b1206,
-      visorOpacity: 0.32,
-      displayStrength: 1.75,
-      earStrength: 1.8,
+      visorTint: 0x05070e,
+      visorOpacity: 0.2,
+      displayStrength: 1.85,
+      earStrength: 1.85,
       haloOpacity: 0.42,
     };
   }
@@ -558,21 +583,21 @@ function resolvePalette(
       haloOpacity: 0.34,
     };
   }
-  // Idle: exact warm honey-gold matching v4/renders/01_portrait_front.png.
+  // Idle: exact luminous honey-gold matching v4/renders/01_portrait_front.png.
   return {
-    center: 0xffe49a,
-    mid: 0xffa928,
-    edge: 0xff5c0a,
-    earCenter: 0xffd27a,
-    earMid: 0xff9822,
-    earEdge: 0xf04808,
-    haloColor: 0xff9f28,
-    earHaloColor: 0xff8c1a,
+    center: 0xfff1b8,
+    mid: 0xffbd4a,
+    edge: 0xff7a14,
+    earCenter: 0xffe098,
+    earMid: 0xffa833,
+    earEdge: 0xf55c0a,
+    haloColor: 0xffa938,
+    earHaloColor: 0xff9422,
     visorTint: 0x05070e,
-    visorOpacity: 0.22,
-    displayStrength: 1.55,
-    earStrength: 1.55,
-    haloOpacity: 0.32,
+    visorOpacity: 0.18,
+    displayStrength: 1.85,
+    earStrength: 1.85,
+    haloOpacity: 0.34,
   };
 }
 
@@ -725,7 +750,7 @@ export function RoomieMascot3D({
     activeRenderer.setClearColor(0x000000, 0);
     activeRenderer.outputColorSpace = THREE.SRGBColorSpace;
     activeRenderer.toneMapping = THREE.AgXToneMapping;
-    activeRenderer.toneMappingExposure = 1.08;
+    activeRenderer.toneMappingExposure = 1.22;
 
     const handleContextLost = (ev: Event) => {
       ev.preventDefault();
@@ -740,24 +765,24 @@ export function RoomieMascot3D({
       (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = 1.0;
     }
 
-    // Subtle real-time diffuse studio lights so non-metallic matte-black parts match Blender.
-    const hemiLight = new THREE.HemisphereLight(0x6d7aa8, 0x12102a, 0.55);
+    // Real-time diffuse studio lights matching Cycles' soft multi-bounce wrap.
+    const hemiLight = new THREE.HemisphereLight(0xb2c0ee, 0x3a3e72, 1.15);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xeef2ff, 1.45);
-    keyLight.position.set(0.0, 3.4, 2.25);
+    const keyLight = new THREE.DirectionalLight(0xf4f7ff, 2.1);
+    keyLight.position.set(0.0, 3.4, 2.4);
     scene.add(keyLight);
 
-    const rimLeft = new THREE.DirectionalLight(0x7c96ff, 1.25);
-    rimLeft.position.set(-2.45, 1.4, -0.42);
+    const rimLeft = new THREE.DirectionalLight(0x8ea4ff, 1.45);
+    rimLeft.position.set(-2.45, 1.4, 0.3);
     scene.add(rimLeft);
 
-    const rimRight = new THREE.DirectionalLight(0xc48aff, 1.15);
-    rimRight.position.set(2.45, 1.28, -0.28);
+    const rimRight = new THREE.DirectionalLight(0xc894ff, 1.35);
+    rimRight.position.set(2.45, 1.28, 0.3);
     scene.add(rimRight);
 
-    const fillFront = new THREE.DirectionalLight(0x9fb0ff, 0.45);
-    fillFront.position.set(0.0, 0.6, 3.3);
+    const fillFront = new THREE.DirectionalLight(0xb2c2ff, 0.95);
+    fillFront.position.set(0.0, 0.65, 3.4);
     scene.add(fillFront);
 
     // Subtle contact shadow / indigo glow disc visible only in full-body framing.
@@ -1013,45 +1038,6 @@ export function RoomieMascot3D({
     heartBadge.position.set(0.0, 1.06, 0.12);
     heartBadge.visible = false;
 
-    // Mandatory high-visibility Full-Auto safety visor strip (AGENTS.md §5).
-    const visorStripMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0xff6a2b,
-        transparent: true,
-        opacity: 0.72,
-        toneMapped: false,
-        depthWrite: false,
-      }),
-    );
-    const visorStripMesh = new THREE.Mesh(
-      trackGeom(new THREE.BoxGeometry(0.76, 0.072, 0.024)),
-      visorStripMat,
-    );
-    visorStripMesh.position.set(0, 1.281 - HEAD_ORIGIN_Y, 0.44);
-    visorStripMesh.visible = false;
-
-    const visorStripGlowMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0xfb7185,
-        transparent: true,
-        opacity: 0.4,
-        toneMapped: false,
-        depthWrite: false,
-      }),
-    );
-    const visorStripTop = new THREE.Mesh(
-      trackGeom(new THREE.BoxGeometry(0.76, 0.014, 0.02)),
-      visorStripGlowMat,
-    );
-    visorStripTop.position.set(0, 1.281 - HEAD_ORIGIN_Y + 0.046, 0.443);
-    visorStripTop.visible = false;
-    const visorStripBot = new THREE.Mesh(
-      trackGeom(new THREE.BoxGeometry(0.76, 0.014, 0.02)),
-      visorStripGlowMat,
-    );
-    visorStripBot.position.set(0, 1.281 - HEAD_ORIGIN_Y - 0.046, 0.443);
-    visorStripBot.visible = false;
-
     // Expression overlay meshes attached to eye/mouth pivots.
     let happyEyeL: THREE.Mesh | null = null;
     let happyEyeR: THREE.Mesh | null = null;
@@ -1218,17 +1204,7 @@ export function RoomieMascot3D({
       }
 
       // Sync subtle right rim light tint when thinking.
-      rimRight.color.setHex(isThinking ? 0xb47bff : 0xc48aff);
-
-      // Visor Full-Auto energy strip.
-      visorStripMesh.visible = isFullAuto;
-      visorStripTop.visible = isFullAuto;
-      visorStripBot.visible = isFullAuto;
-      if (isFullAuto) {
-        visorStripMat.opacity = shouldAnimate
-          ? 0.56 + 0.16 * Math.sin(elapsed * 4.5)
-          : 0.62;
-      }
+      rimRight.color.setHex(isThinking ? 0xb47bff : 0xc894ff);
 
       // Active-only minimal roof badges.
       permissionBadge.visible = isPermission;
@@ -1473,56 +1449,56 @@ export function RoomieMascot3D({
         const cloned = gltf.scene.clone(true);
         modelRoot = cloned;
 
-        // Exact 2-finish Blender v4 materials.
+        // Exact 2-finish Blender v4 materials lifted to match Cycles AgX midtones.
         const titaniumMat = trackMat(
           new THREE.MeshPhysicalMaterial({
-            color: new THREE.Color().setRGB(0.072, 0.076, 0.092, THREE.LinearSRGBColorSpace),
-            metalness: 0.86,
-            roughness: 0.24,
-            clearcoat: 0.14,
+            color: new THREE.Color().setRGB(0.32, 0.34, 0.39, THREE.LinearSRGBColorSpace),
+            metalness: 0.8,
+            roughness: 0.27,
+            clearcoat: 0.16,
             clearcoatRoughness: 0.22,
-            envMapIntensity: 1.35,
+            envMapIntensity: 1.45,
           }),
         );
         const matteBlackMat = trackMat(
           new THREE.MeshPhysicalMaterial({
-            color: new THREE.Color().setRGB(0.009, 0.01, 0.014, THREE.LinearSRGBColorSpace),
+            color: new THREE.Color().setRGB(0.042, 0.046, 0.058, THREE.LinearSRGBColorSpace),
             metalness: 0.0,
-            roughness: 0.76,
-            specularIntensity: 0.14,
-            envMapIntensity: 0.55,
+            roughness: 0.68,
+            specularIntensity: 0.25,
+            envMapIntensity: 0.85,
           }),
         );
         const darkBezelMat = trackMat(
           new THREE.MeshPhysicalMaterial({
-            color: new THREE.Color().setRGB(0.004, 0.005, 0.008, THREE.LinearSRGBColorSpace),
+            color: new THREE.Color().setRGB(0.022, 0.025, 0.034, THREE.LinearSRGBColorSpace),
             metalness: 0.0,
-            roughness: 0.8,
-            specularIntensity: 0.1,
-            envMapIntensity: 0.4,
+            roughness: 0.72,
+            specularIntensity: 0.16,
+            envMapIntensity: 0.65,
           }),
         );
         const screenBackingMat = trackMat(
           new THREE.MeshStandardMaterial({
-            color: new THREE.Color().setRGB(0.0008, 0.001, 0.002, THREE.LinearSRGBColorSpace),
+            color: new THREE.Color().setRGB(0.002, 0.0025, 0.004, THREE.LinearSRGBColorSpace),
             metalness: 0.0,
-            roughness: 0.95,
-            envMapIntensity: 0.1,
+            roughness: 0.94,
+            envMapIntensity: 0.12,
           }),
         );
         visorGlassMat = trackMat(
           new THREE.MeshPhysicalMaterial({
             color: 0x05070e,
             metalness: 0.0,
-            roughness: 0.2,
+            roughness: 0.22,
             clearcoat: 1.0,
-            clearcoatRoughness: 0.18,
+            clearcoatRoughness: 0.16,
             ior: 1.45,
             reflectivity: 0.85,
             transparent: true,
-            opacity: 0.22,
+            opacity: 0.18,
             depthWrite: false,
-            envMapIntensity: 1.55,
+            envMapIntensity: 1.6,
           }),
         );
         displayMat = trackMat(createEmissiveDisplayMaterial(true));
@@ -1564,7 +1540,6 @@ export function RoomieMascot3D({
           headBone.add(earHaloL, earHaloR);
           headBone.add(permissionBadge);
           headBone.add(heartBadge);
-          headBone.add(visorStripMesh, visorStripTop, visorStripBot);
 
           const eyeLMesh = findMeshNode(cloned, "Eye_Left");
           const eyeRMesh = findMeshNode(cloned, "Eye_Right");
