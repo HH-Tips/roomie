@@ -436,6 +436,7 @@ export interface Translations {
       descriptionLabel: string;
       useDefaultOverlaysLabel: string;
       jsonLabel: string;
+      json3dLabel: string;
       save: string;
       saving: string;
       nameRequired: string;
@@ -444,10 +445,18 @@ export interface Translations {
       previewStates: {
         idle: string;
         happy: string;
+        sad: string;
+        cry: string;
+        surprised: string;
+        confused: string;
+        love: string;
         thinking: string;
+        tool_call: string;
+        listening: string;
         permission: string;
         full_auto: string;
-        love: string;
+        done: string;
+        error: string;
       };
     };
     general: {
@@ -1128,9 +1137,9 @@ const en: Translations = {
       badge2d: "2D",
       rescan: "Rescan",
       scanning: "Scanning…",
-      hintTitle: "Create 2D mascots with the agent",
+      hintTitle: "Create 2D & 3D mascot bundles with the agent",
       hintDesc:
-        "Roomie (3D) and Bit (2D) are both built in. Ask the agent in chat (using the built-in mascot-designer skill) to switch between 2D/3D mascots, create a 2D variant of Bit, or design a brand-new pixel-art mascot from scratch.",
+        "Roomie (3D) and Bit (2D) are both built in. Ask the agent in chat (using the built-in mascot-designer skill) to switch mascots, clone Bit as a 2D variant, or build a brand-new 2D or 3D mascot bundle with animations for every roomie emotion and state.",
       dirLabel: "Custom mascots folder",
       activeBadge: "Active",
       customBadge: "Custom",
@@ -1142,7 +1151,8 @@ const en: Translations = {
       nameLabel: "Name",
       descriptionLabel: "Description",
       useDefaultOverlaysLabel: "Keep default status overlays (thinking, permission, sparkles).",
-      jsonLabel: "Pixel-art geometry JSON (gridSize, body, front, eyes)",
+      jsonLabel: "Pixel-art bundle JSON (gridSize, body, front, eyes, animations)",
+      json3dLabel: "3D bundle manifest JSON (model3d, animations3d)",
       save: "Save",
       saving: "Saving…",
       nameRequired: "Name cannot be empty.",
@@ -1151,10 +1161,18 @@ const en: Translations = {
       previewStates: {
         idle: "Idle",
         happy: "Happy",
+        sad: "Sad",
+        cry: "Cry",
+        surprised: "Surprised",
+        confused: "Confused",
+        love: "Love",
         thinking: "Thinking",
+        tool_call: "Tool",
+        listening: "Listening",
         permission: "Permission",
         full_auto: "Full-Auto",
-        love: "Love",
+        done: "Done",
+        error: "Error",
       },
     },
     general: {
@@ -1847,9 +1865,9 @@ const it: Translations = {
       badge2d: "2D",
       rescan: "Ricarica",
       scanning: "Scansione…",
-      hintTitle: "Crea mascotte 2D con l'agente",
+      hintTitle: "Crea bundle mascotte 2D e 3D con l'agente",
       hintDesc:
-        "Roomie (3D) e Bit (2D) sono entrambe integrate. Chiedi all'agente in chat (usando la skill built-in mascot-designer) di passare tra mascotte 2D/3D, creare una variante 2D di Bit o disegnarne una nuova pixel-art da zero.",
+        "Roomie (3D) e Bit (2D) sono entrambe integrate. Chiedi all'agente in chat (usando la skill built-in mascot-designer) di cambiare mascotte, creare una variante 2D di Bit o realizzare un nuovo bundle 2D o 3D con animazioni per ogni emozione e stato di roomie.",
       dirLabel: "Cartella mascotte custom",
       activeBadge: "Attiva",
       customBadge: "Custom",
@@ -1861,7 +1879,8 @@ const it: Translations = {
       nameLabel: "Nome",
       descriptionLabel: "Descrizione",
       useDefaultOverlaysLabel: "Mantieni le micro-icone di stato predefinite (thinking, permesso, sparkle).",
-      jsonLabel: "JSON geometria pixel-art (gridSize, body, front, eyes)",
+      jsonLabel: "JSON bundle pixel-art (gridSize, body, front, eyes, animations)",
+      json3dLabel: "JSON manifest bundle 3D (model3d, animations3d)",
       save: "Salva",
       saving: "Salvataggio…",
       nameRequired: "Il nome non può essere vuoto.",
@@ -1870,10 +1889,18 @@ const it: Translations = {
       previewStates: {
         idle: "Idle",
         happy: "Felice",
+        sad: "Triste",
+        cry: "Piange",
+        surprised: "Sorpreso",
+        confused: "Confuso",
+        love: "Love",
         thinking: "Pensa",
+        tool_call: "Tool",
+        listening: "Ascolta",
         permission: "Permesso",
         full_auto: "Full-Auto",
-        love: "Love",
+        done: "Fatto",
+        error: "Errore",
       },
     },
     general: {

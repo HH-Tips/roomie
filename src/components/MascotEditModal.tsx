@@ -19,6 +19,25 @@ interface MascotEditModalProps {
   onSave: (updated: MascotDefinition) => Promise<void>;
 }
 
+const PREVIEW_MODES = [
+  "idle",
+  "happy",
+  "sad",
+  "cry",
+  "surprised",
+  "confused",
+  "love",
+  "thinking",
+  "tool_call",
+  "listening",
+  "permission",
+  "full_auto",
+  "done",
+  "error",
+] as const;
+
+type PreviewMode = (typeof PREVIEW_MODES)[number];
+
 export function MascotEditModal({
   mascot,
   harnessId,
@@ -27,6 +46,7 @@ export function MascotEditModal({
   onSave,
 }: MascotEditModalProps) {
   const { t } = useI18n();
+  const is3d = mascot.kind === "3d";
   const [name, setName] = useState(mascot.name);
   const [description, setDescription] = useState(mascot.description);
   const [useDefaultOverlays, setUseDefaultOverlays] = useState(
@@ -35,7 +55,7 @@ export function MascotEditModal({
   const [geometryText, setGeometryText] = useState(() =>
     buildEditableGeometryJson(mascot),
   );
-  const [previewMode, setPreviewMode] = useState<string>("idle");
+  const [previewMode, setPreviewMode] = useState<PreviewMode>("idle");
   const [submitError, setSubmitError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
@@ -53,8 +73,11 @@ export function MascotEditModal({
           id: mascot.id,
           name: name.trim() || mascot.name,
           description,
+          kind: mascot.kind,
           gridSize: mascot.gridSize,
           useDefaultOverlays,
+          embeddedClips: mascot.model3d?.embeddedClips,
+          glbHash: mascot.model3d?.glbHash,
         },
         t.settings.mascot.invalidJson,
       ),
@@ -63,6 +86,9 @@ export function MascotEditModal({
       geometryText,
       mascot.gridSize,
       mascot.id,
+      mascot.kind,
+      mascot.model3d?.embeddedClips,
+      mascot.model3d?.glbHash,
       mascot.name,
       name,
       t.settings.mascot.invalidJson,
@@ -71,9 +97,11 @@ export function MascotEditModal({
   );
 
   const previewState: BitMascotState =
+    previewMode === "idle" ||
     previewMode === "thinking" ||
-    previewMode === "permission" ||
+    previewMode === "tool_call" ||
     previewMode === "listening" ||
+    previewMode === "permission" ||
     previewMode === "full_auto" ||
     previewMode === "error" ||
     previewMode === "done"
@@ -153,21 +181,20 @@ export function MascotEditModal({
                   harnessId={harnessId}
                   emotion={previewEmotion}
                   mascot={parsed.def ?? mascot}
+                  animatePreview
                 />
               </div>
               <div className="mascot-preview-pills">
-                {(["idle", "happy", "thinking", "permission", "full_auto", "love"] as const).map(
-                  (mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      className={`mascot-preview-pill${previewMode === mode ? " is-active" : ""}`}
-                      onClick={() => setPreviewMode(mode)}
-                    >
-                      {t.settings.mascot.previewStates[mode]}
-                    </button>
-                  ),
-                )}
+                {PREVIEW_MODES.map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={`mascot-preview-pill${previewMode === mode ? " is-active" : ""}`}
+                    onClick={() => setPreviewMode(mode)}
+                  >
+                    {t.settings.mascot.previewStates[mode]}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -196,19 +223,23 @@ export function MascotEditModal({
                   }}
                 />
               </label>
-              <label className="mascot-checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={useDefaultOverlays}
-                  onChange={(e) => setUseDefaultOverlays(e.target.checked)}
-                />
-                <span>{t.settings.mascot.useDefaultOverlaysLabel}</span>
-              </label>
+              {!is3d && (
+                <label className="mascot-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={useDefaultOverlays}
+                    onChange={(e) => setUseDefaultOverlays(e.target.checked)}
+                  />
+                  <span>{t.settings.mascot.useDefaultOverlaysLabel}</span>
+                </label>
+              )}
             </div>
           </div>
 
           <label className="mascot-field">
-            <span className="mono-muted">{t.settings.mascot.jsonLabel}</span>
+            <span className="mono-muted">
+              {is3d ? t.settings.mascot.json3dLabel : t.settings.mascot.jsonLabel}
+            </span>
             <textarea
               className="mascot-json-editor mono"
               spellCheck={false}

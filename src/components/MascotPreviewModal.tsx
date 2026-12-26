@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RotateCcw, X } from "lucide-react";
 import {
@@ -12,13 +12,31 @@ import { useModalFocusTrap } from "@/hooks/useModalFocusTrap";
 import { useI18n } from "@/lib/i18n";
 import type { MascotDefinition } from "@/types";
 
-type PreviewOverride =
-  | "live"
-  | "happy"
-  | "thinking"
-  | "permission"
-  | "full_auto"
-  | "love";
+const CustomMascot3D = lazy(() =>
+  import("@/components/CustomMascot3D").then((m) => ({
+    default: m.CustomMascot3D,
+  })),
+);
+
+const PREVIEW_OVERRIDES = [
+  "live",
+  "idle",
+  "happy",
+  "sad",
+  "cry",
+  "surprised",
+  "confused",
+  "love",
+  "thinking",
+  "tool_call",
+  "listening",
+  "permission",
+  "full_auto",
+  "done",
+  "error",
+] as const;
+
+type PreviewOverride = (typeof PREVIEW_OVERRIDES)[number];
 
 interface MascotPreviewModalProps {
   name: string;
@@ -49,9 +67,9 @@ export function MascotPreviewModal({
   const [reaction, setReaction] = useState<BitMascotReaction>("none");
   const [resetOrbitTick, setResetOrbitTick] = useState(0);
 
-  const is3DMascot =
-    !mascot || mascot.kind === "3d" || mascot.id === "default";
-  const isCustomMascot = !is3DMascot;
+  const isDefault3D = !mascot || mascot.id === "default";
+  const isCustom3D = Boolean(mascot && mascot.kind === "3d" && mascot.id !== "default");
+  const is3DMascot = isDefault3D || isCustom3D;
 
   useModalFocusTrap(dialogRef, { onEscape: onClose });
 
@@ -84,16 +102,26 @@ export function MascotPreviewModal({
   }, []);
 
   const effectiveState: BitMascotState =
+    previewOverride === "idle" ||
     previewOverride === "thinking" ||
+    previewOverride === "tool_call" ||
+    previewOverride === "listening" ||
     previewOverride === "permission" ||
-    previewOverride === "full_auto"
+    previewOverride === "full_auto" ||
+    previewOverride === "done" ||
+    previewOverride === "error"
       ? previewOverride
       : previewOverride === "live"
         ? state
         : "idle";
 
   const effectiveEmotion: BitMascotEmotion | null =
-    previewOverride === "happy" || previewOverride === "love"
+    previewOverride === "happy" ||
+    previewOverride === "sad" ||
+    previewOverride === "cry" ||
+    previewOverride === "surprised" ||
+    previewOverride === "confused" ||
+    previewOverride === "love"
       ? previewOverride
       : previewOverride === "live"
         ? emotion
@@ -131,7 +159,7 @@ export function MascotPreviewModal({
             {name}
           </h2>
           <div className="mascot-preview-header-actions">
-            {!isCustomMascot && (
+            {is3DMascot && (
               <>
                 <div className="mascot-preview-framing" role="group">
                   <button
@@ -172,16 +200,33 @@ export function MascotPreviewModal({
         </header>
 
         <div className="mascot-preview-stage">
-          {isCustomMascot ? (
+          {!is3DMascot ? (
             <div className="mascot-preview-custom-wrap">
               <BitMascot
                 state={effectiveState}
                 harnessId={harnessId}
                 mascot={mascot}
                 emotion={effectiveEmotion}
+                animatePreview
                 interactive={false}
               />
             </div>
+          ) : isCustom3D && mascot ? (
+            <Suspense fallback={fallback}>
+              <CustomMascot3D
+                mascot={mascot}
+                state={effectiveState}
+                harnessId={harnessId}
+                emotion={effectiveEmotion}
+                reaction={reaction}
+                framing={framing}
+                interactive
+                animatePreview
+                orbitable
+                resetOrbitTick={resetOrbitTick}
+                onInteract={handleInteract}
+              />
+            </Suspense>
           ) : (
             <Suspense fallback={fallback}>
               <RoomieMascot3D
@@ -202,16 +247,7 @@ export function MascotPreviewModal({
 
         <footer className="mascot-preview-footer">
           <div className="mascot-preview-pills">
-            {(
-              [
-                "live",
-                "happy",
-                "thinking",
-                "permission",
-                "full_auto",
-                "love",
-              ] as const
-            ).map((mode) => (
+            {PREVIEW_OVERRIDES.map((mode) => (
               <button
                 key={mode}
                 type="button"
@@ -224,7 +260,7 @@ export function MascotPreviewModal({
               </button>
             ))}
           </div>
-          {!isCustomMascot && (
+          {is3DMascot && (
             <span className="mascot-preview-hint">{t.mascot.previewHint}</span>
           )}
         </footer>

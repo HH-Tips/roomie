@@ -30,6 +30,25 @@ interface MascotSettingsProps {
   onDeleteMascot: (id: string) => Promise<void>;
 }
 
+const PREVIEW_MODES = [
+  "idle",
+  "happy",
+  "sad",
+  "cry",
+  "surprised",
+  "confused",
+  "love",
+  "thinking",
+  "tool_call",
+  "listening",
+  "permission",
+  "full_auto",
+  "done",
+  "error",
+] as const;
+
+type PreviewMode = (typeof PREVIEW_MODES)[number];
+
 export function MascotSettings({
   activeHarnessId,
   mascotsOverview,
@@ -39,9 +58,7 @@ export function MascotSettings({
   onDeleteMascot,
 }: MascotSettingsProps) {
   const { t } = useI18n();
-  const [mascotPreviewMode, setMascotPreviewMode] = useState<
-    "idle" | "happy" | "thinking" | "permission" | "full_auto" | "love"
-  >("idle");
+  const [mascotPreviewMode, setMascotPreviewMode] = useState<PreviewMode>("idle");
   const [refreshingMascots, setRefreshingMascots] = useState(false);
   const [mascotActionError, setMascotActionError] = useState<string | null>(null);
   const [mascotToEdit, setMascotToEdit] = useState<MascotDefinition | null>(null);
@@ -97,13 +114,23 @@ export function MascotSettings({
   };
 
   const previewState: BitMascotState =
+    mascotPreviewMode === "idle" ||
     mascotPreviewMode === "thinking" ||
+    mascotPreviewMode === "tool_call" ||
+    mascotPreviewMode === "listening" ||
     mascotPreviewMode === "permission" ||
-    mascotPreviewMode === "full_auto"
+    mascotPreviewMode === "full_auto" ||
+    mascotPreviewMode === "done" ||
+    mascotPreviewMode === "error"
       ? mascotPreviewMode
       : "idle";
   const previewEmotion: BitMascotEmotion | null =
-    mascotPreviewMode === "happy" || mascotPreviewMode === "love"
+    mascotPreviewMode === "happy" ||
+    mascotPreviewMode === "sad" ||
+    mascotPreviewMode === "cry" ||
+    mascotPreviewMode === "surprised" ||
+    mascotPreviewMode === "confused" ||
+    mascotPreviewMode === "love"
       ? mascotPreviewMode
       : null;
 
@@ -134,7 +161,7 @@ export function MascotSettings({
               emotion={previewEmotion}
               mascot={m}
               framing="portrait"
-              animatePreview={is3d}
+              animatePreview
             />
           </div>
           <div className="mascot-card-meta">
@@ -263,9 +290,7 @@ export function MascotSettings({
               <div className="setting-title">{t.settings.mascot.previewLabel}</div>
             </div>
             <div className="mascot-preview-pills">
-              {(
-                ["idle", "happy", "thinking", "permission", "full_auto", "love"] as const
-              ).map((mode) => (
+              {PREVIEW_MODES.map((mode) => (
                 <button
                   key={mode}
                   type="button"
