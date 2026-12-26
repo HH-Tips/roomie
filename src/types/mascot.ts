@@ -23,13 +23,15 @@ export interface MascotEyes {
 }
 
 export type MascotSource = "builtin" | "custom";
+export type MascotKind = "2d" | "3d";
 
-/** Definizione completa di una mascotte pixel-art. */
+/** Definizione completa di una mascotte (`3d` integrata oppure `2d` pixel-art). */
 export interface MascotDefinition {
   id: string;
   name: string;
   description: string;
   source: MascotSource;
+  kind?: MascotKind;
   gridSize: number;
   body: PixelRect[];
   front: PixelRect[];

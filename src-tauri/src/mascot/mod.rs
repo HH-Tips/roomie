@@ -11,8 +11,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const DEFAULT_MASCOT_ID: &str = "default";
+pub const BIT_MASCOT_ID: &str = "bit";
 pub const MASCOT_SOURCE_BUILTIN: &str = "builtin";
 pub const MASCOT_SOURCE_CUSTOM: &str = "custom";
+pub const MASCOT_KIND_2D: &str = "2d";
+pub const MASCOT_KIND_3D: &str = "3d";
 pub const MASCOTS_UPDATED_EVENT: &str = "roomie://mascots-updated";
 pub const MASCOT_DELETE_REQUEST_EVENT: &str = "roomie://mascot-delete-request";
 
@@ -23,7 +26,7 @@ pub const MAX_MASCOT_FILE_BYTES: u64 = 64 * 1024;
 pub const MAX_RECTS_PER_LAYER: usize = 256;
 pub const MAX_MASCOT_ID_LEN: usize = 48;
 
-const RESERVED_MASCOT_IDS: &[&str] = &[DEFAULT_MASCOT_ID, "bit"];
+const RESERVED_MASCOT_IDS: &[&str] = &[DEFAULT_MASCOT_ID, BIT_MASCOT_ID];
 
 fn default_grid_size() -> u8 {
     DEFAULT_GRID_SIZE
@@ -35,6 +38,10 @@ fn default_true() -> bool {
 
 fn default_source_custom() -> String {
     MASCOT_SOURCE_CUSTOM.to_string()
+}
+
+fn default_kind_2d() -> String {
+    MASCOT_KIND_2D.to_string()
 }
 
 /// Singolo rettangolo pixel-art reso in SVG come `<rect>` (zero SVG grezzo / XSS).
@@ -99,7 +106,7 @@ pub struct MascotEyes {
     pub error: Option<Vec<PixelRect>>,
 }
 
-/// Definizione completa di una mascotte pixel-art.
+/// Definizione completa di una mascotte (`3d` integrata oppure `2d` pixel-art).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MascotDefinition {
@@ -109,6 +116,8 @@ pub struct MascotDefinition {
     pub description: String,
     #[serde(default = "default_source_custom")]
     pub source: String,
+    #[serde(default = "default_kind_2d")]
+    pub kind: String,
     #[serde(default = "default_grid_size")]
     pub grid_size: u8,
     #[serde(default)]
@@ -118,7 +127,6 @@ pub struct MascotDefinition {
     #[serde(default)]
     pub eyes: MascotEyes,
     /// Se true, mantiene le micro-icone di stato di default (thinking, permission, listening, ecc.).
-    /// Nota: la visiera `Full-Auto` resta sempre visibile indipendentemente da questo flag.
     #[serde(default = "default_true")]
     pub use_default_overlays: bool,
 }
@@ -143,8 +151,24 @@ pub struct MascotDeleteRequestPayload {
     pub active: bool,
 }
 
-/// Restituisce la definizione dichiarativa `20×20` della mascotte predefinita **Bit**.
+/// Restituisce la definizione integrata della mascotte 3D predefinita **Roomie**.
 pub fn default_mascot_definition() -> MascotDefinition {
+    MascotDefinition {
+        id: DEFAULT_MASCOT_ID.to_string(),
+        name: "Roomie".to_string(),
+        description: "Mascotte 3D interattiva predefinita di Roomie.".to_string(),
+        source: MASCOT_SOURCE_BUILTIN.to_string(),
+        kind: MASCOT_KIND_3D.to_string(),
+        grid_size: DEFAULT_GRID_SIZE,
+        body: Vec::new(),
+        front: Vec::new(),
+        eyes: MascotEyes::default(),
+        use_default_overlays: true,
+    }
+}
+
+/// Restituisce la definizione dichiarativa `20×20` della mascotte 2D integrata **Bit**.
+pub fn bit_mascot_definition() -> MascotDefinition {
     let body = vec![
         // Antennine pixel
         PixelRect::new(6.0, 4.0, 1.0, 2.0, "#cbd5e1"),
@@ -232,10 +256,11 @@ pub fn default_mascot_definition() -> MascotDefinition {
     };
 
     MascotDefinition {
-        id: DEFAULT_MASCOT_ID.to_string(),
-        name: "Roomie".to_string(),
-        description: "Mascotte 3D predefinita di Roomie.".to_string(),
+        id: BIT_MASCOT_ID.to_string(),
+        name: "Bit".to_string(),
+        description: "Mascotte 2D pixel-art integrata di Roomie.".to_string(),
         source: MASCOT_SOURCE_BUILTIN.to_string(),
+        kind: MASCOT_KIND_2D.to_string(),
         grid_size: DEFAULT_GRID_SIZE,
         body,
         front: Vec::new(),
@@ -429,15 +454,17 @@ fn read_custom_mascot_file(path: &Path) -> Result<MascotDefinition, String> {
     let mut def: MascotDefinition =
         serde_json::from_str(&raw).map_err(|e| format!("JSON mascotte non valido: {e}"))?;
     def.source = MASCOT_SOURCE_CUSTOM.to_string();
+    def.kind = MASCOT_KIND_2D.to_string();
     validate_mascot_definition(&def)?;
     Ok(def)
 }
 
-/// Restituisce tutte le mascotte disponibili (`default` sempre prima + custom valide ordinate).
+/// Restituisce tutte le mascotte disponibili (`default` 3D e `bit` 2D sempre prime + custom 2D ordinate).
 pub fn list_mascots(dir: &Path, active_id: &str) -> MascotsOverview {
-    let mut mascots = vec![default_mascot_definition()];
+    let mut mascots = vec![default_mascot_definition(), bit_mascot_definition()];
     let mut seen_ids = std::collections::HashSet::new();
     seen_ids.insert(DEFAULT_MASCOT_ID.to_string());
+    seen_ids.insert(BIT_MASCOT_ID.to_string());
 
     if !dir.as_os_str().is_empty() && dir.exists() && dir.is_dir() {
         if let (Ok(canonical_root), Ok(entries)) = (dir.canonicalize(), fs::read_dir(dir)) {
@@ -480,11 +507,14 @@ pub fn list_mascots(dir: &Path, active_id: &str) -> MascotsOverview {
     }
 }
 
-/// Recupera la definizione completa di una mascotte (`default` o custom).
+/// Recupera la definizione completa di una mascotte (`default`, `bit` o custom).
 pub fn get_mascot(dir: &Path, raw_id: &str) -> Result<MascotDefinition, String> {
     let id = raw_id.trim();
     if id.eq_ignore_ascii_case(DEFAULT_MASCOT_ID) {
         return Ok(default_mascot_definition());
+    }
+    if id.eq_ignore_ascii_case(BIT_MASCOT_ID) {
+        return Ok(bit_mascot_definition());
     }
     let valid_id = validate_mascot_id(id, false)?;
     if dir.as_os_str().is_empty() {
@@ -519,6 +549,7 @@ pub fn save_mascot(
     def.name = def.name.trim().to_string();
     def.description = def.description.trim().to_string();
     def.source = MASCOT_SOURCE_CUSTOM.to_string();
+    def.kind = MASCOT_KIND_2D.to_string();
     validate_mascot_definition(&def)?;
 
     fs::create_dir_all(dir).map_err(|e| format!("Impossibile creare cartella mascots: {e}"))?;
@@ -576,6 +607,7 @@ pub fn delete_mascot(dir: &Path, raw_id: &str) -> Result<MascotDefinition, Strin
         name: id.clone(),
         description: String::new(),
         source: MASCOT_SOURCE_CUSTOM.to_string(),
+        kind: MASCOT_KIND_2D.to_string(),
         grid_size: DEFAULT_GRID_SIZE,
         body: Vec::new(),
         front: Vec::new(),
@@ -642,6 +674,7 @@ pub fn apply_mascot_patch(base: &mut MascotDefinition, args: &Value) -> Result<(
         }
     }
     base.source = MASCOT_SOURCE_CUSTOM.to_string();
+    base.kind = MASCOT_KIND_2D.to_string();
     Ok(())
 }
 
@@ -662,17 +695,34 @@ mod tests {
     fn default_mascot_serializes_and_is_protected() {
         let dir = temp_mascots_dir("default");
         let default_def = default_mascot_definition();
+        let bit_def = bit_mascot_definition();
         assert_eq!(default_def.id, DEFAULT_MASCOT_ID);
         assert_eq!(default_def.source, MASCOT_SOURCE_BUILTIN);
-        assert!(!default_def.body.is_empty());
+        assert_eq!(default_def.kind, MASCOT_KIND_3D);
+        assert_eq!(bit_def.id, BIT_MASCOT_ID);
+        assert_eq!(bit_def.source, MASCOT_SOURCE_BUILTIN);
+        assert_eq!(bit_def.kind, MASCOT_KIND_2D);
+        assert!(!bit_def.body.is_empty());
 
         let overview = list_mascots(&dir, DEFAULT_MASCOT_ID);
-        assert_eq!(overview.mascots.len(), 1);
+        assert_eq!(overview.mascots.len(), 2);
         assert_eq!(overview.active_id, DEFAULT_MASCOT_ID);
+        assert_eq!(overview.mascots[0].id, DEFAULT_MASCOT_ID);
+        assert_eq!(overview.mascots[1].id, BIT_MASCOT_ID);
+
+        assert_eq!(
+            get_mascot(&dir, DEFAULT_MASCOT_ID).expect("get default").kind,
+            MASCOT_KIND_3D
+        );
+        assert_eq!(
+            get_mascot(&dir, BIT_MASCOT_ID).expect("get bit").kind,
+            MASCOT_KIND_2D
+        );
 
         assert!(save_mascot(&dir, default_def.clone(), false).is_err());
+        assert!(save_mascot(&dir, bit_def.clone(), false).is_err());
         assert!(delete_mascot(&dir, DEFAULT_MASCOT_ID).is_err());
-        assert!(delete_mascot(&dir, "bit").is_err());
+        assert!(delete_mascot(&dir, BIT_MASCOT_ID).is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -680,26 +730,28 @@ mod tests {
     #[test]
     fn custom_mascot_crud_and_validation() {
         let dir = temp_mascots_dir("crud");
-        let mut custom = default_mascot_definition();
+        let mut custom = bit_mascot_definition();
         custom.id = "cat-bot".into();
         custom.name = "Cat Bot".into();
         custom.description = "Variante gatto".into();
 
         let saved = save_mascot(&dir, custom.clone(), true).expect("create custom");
         assert_eq!(saved.source, MASCOT_SOURCE_CUSTOM);
+        assert_eq!(saved.kind, MASCOT_KIND_2D);
         assert!(save_mascot(&dir, custom.clone(), true).is_err());
 
         let loaded = get_mascot(&dir, "cat-bot").expect("get custom");
         assert_eq!(loaded.name, "Cat Bot");
+        assert_eq!(loaded.kind, MASCOT_KIND_2D);
 
         let mut updated = loaded.clone();
         updated.name = "Neo Cat".into();
         save_mascot(&dir, updated, false).expect("update custom");
 
         let overview = list_mascots(&dir, "cat-bot");
-        assert_eq!(overview.mascots.len(), 2);
+        assert_eq!(overview.mascots.len(), 3);
         assert_eq!(overview.active_id, "cat-bot");
-        assert_eq!(overview.mascots[1].name, "Neo Cat");
+        assert_eq!(overview.mascots[2].name, "Neo Cat");
 
         let deleted = delete_mascot(&dir, "cat-bot").expect("delete custom");
         assert_eq!(deleted.id, "cat-bot");
@@ -710,7 +762,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_colors_and_path_traversal() {
-        let mut bad = default_mascot_definition();
+        let mut bad = bit_mascot_definition();
         bad.id = "../evil".into();
         assert!(validate_mascot_definition(&bad).is_err());
 

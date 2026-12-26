@@ -154,9 +154,17 @@ export function BitMascot({
   const targetGazeRef = useRef({ x: 0, y: 0 });
   const currentGazeRef = useRef({ x: 0, y: 0 });
 
-  // Eye-tracking on-demand solo quando interactive è attivo e la pagina è visibile.
+  const is3DMascot =
+    !mascot || mascot.kind === "3d" || mascot.id === "default";
+  const isCustomMascot = !is3DMascot;
+  const hasPixelBody = Boolean(mascot && mascot.body && mascot.body.length > 0);
+  const gridSize = isCustomMascot && mascot ? mascot.gridSize || 20 : 20;
+  const overlayScale = gridSize / 20;
+  const showOverlays = !isCustomMascot || mascot?.useDefaultOverlays !== false;
+
+  // Eye-tracking on-demand solo per mascotte 2D interactive (Roomie 3D lo gestisce in WebGL).
   useEffect(() => {
-    if (!interactive) {
+    if (!interactive || is3DMascot) {
       lastPointerRef.current = null;
       targetGazeRef.current = { x: 0, y: 0 };
       currentGazeRef.current = { x: 0, y: 0 };
@@ -230,11 +238,11 @@ export function BitMascot({
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [interactive]);
+  }, [interactive, is3DMascot]);
 
-  // Battito di ciglia naturale (in pausa quando interactive è false o tab nascosto).
+  // Battito di ciglia naturale (solo per mascotte 2D interactive).
   useEffect(() => {
-    if (!interactive) {
+    if (!interactive || is3DMascot) {
       setIsBlinking(false);
       return;
     }
@@ -261,7 +269,7 @@ export function BitMascot({
       window.clearTimeout(blinkTimer);
       window.clearTimeout(openTimer);
     };
-  }, [interactive]);
+  }, [interactive, is3DMascot]);
 
   const handleInteract = useCallback(() => {
     if (!interactive) return;
@@ -296,13 +304,8 @@ export function BitMascot({
         ? "bit-mascot-wobble"
         : "bit-mascot-breathe";
 
-  const isCustomMascot = Boolean(mascot && mascot.id !== "default");
-  const gridSize = isCustomMascot && mascot ? mascot.gridSize || 20 : 20;
-  const overlayScale = gridSize / 20;
-  const showOverlays = !isCustomMascot || mascot?.useDefaultOverlays !== false;
-
   const customEyeRects = (() => {
-    if (!isCustomMascot || !mascot) return null;
+    if (!isCustomMascot || !mascot || !hasPixelBody) return null;
     const e = mascot.eyes ?? {};
     if (isLove && e.love) return { rects: e.love, track: false };
     if (isCry && e.cry) return { rects: e.cry, track: false };
@@ -316,7 +319,7 @@ export function BitMascot({
     return null;
   })();
 
-  const labelName = isCustomMascot && mascot ? mascot.name : "Roomie";
+  const labelName = mascot ? mascot.name : "Roomie";
   const statusLabel = effectiveEmotion
     ? t.mascot.emotion[effectiveEmotion]
     : t.mascot.status[state];
@@ -502,7 +505,7 @@ export function BitMascot({
           </g>
         )}
 
-        {isCustomMascot && mascot ? (
+        {isCustomMascot && mascot && hasPixelBody ? (
           <>
             <g>{renderPixelRects(mascot.body, harness, "body")}</g>
             {customEyeRects &&

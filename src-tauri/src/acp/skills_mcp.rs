@@ -31,8 +31,8 @@ use crate::acp::types::{McpServerConfig, McpServerTransport, BUILTIN_SCREEN_MCP_
 use crate::error::AppResult;
 use crate::mascot::{
     apply_mascot_patch, validate_mascot_id, MascotDeleteRequestPayload, MascotDefinition,
-    MascotsOverview, DEFAULT_GRID_SIZE, DEFAULT_MASCOT_ID, MASCOT_SOURCE_BUILTIN,
-    MASCOT_SOURCE_CUSTOM,
+    MascotsOverview, BIT_MASCOT_ID, DEFAULT_GRID_SIZE, DEFAULT_MASCOT_ID, MASCOT_KIND_2D,
+    MASCOT_KIND_3D, MASCOT_SOURCE_BUILTIN, MASCOT_SOURCE_CUSTOM,
 };
 
 pub const MCP_SKILLS_SERVER_FLAG: &str = "--mcp-skills-server";
@@ -148,43 +148,55 @@ Use this skill whenever the user asks you to add, edit, enable/disable, or remov
 
 const BUILTIN_SKILL_MASCOT_DESIGNER_MD: &str = r#"---
 name: mascot-designer
-description: Lists, inspects, creates (as variants or from scratch), updates, activates, or deletes custom pixel-art mascots in roomie.
+description: Lists, inspects, activates, creates, updates, or deletes roomie mascots, separating built-in 3D models from customizable 2D pixel-art mascots.
 ---
 
 # Mascot Designer (Roomie)
 
-Use this skill whenever the user asks you to view, customize, create a variant of, design from scratch, activate, update, or delete **roomie**'s mascot.
+Use this skill whenever the user asks you to view, switch, customize, create a variant of, design from scratch, update, or delete **roomie**'s mascot.
+
+## Mascot Categories: 2D vs 3D
+
+Every mascot returned by `list_mascots` has a `kind` field:
+
+- **3D Mascots (`kind: "3d"`):**
+  - Built-in interactive WebGL/GLB models (currently **`default` / Roomie**).
+  - **Read-only:** cannot be created, cloned with `baseId`, edited, or deleted via MCP. You can list them and activate them with `set_active_mascot`.
+- **2D Mascots (`kind: "2d"`):**
+  - Declarative pixel-art SVG mascots on a square grid (`gridSize`: 16–32, default `20`).
+  - Built-in **`bit` / Bit** is read-only, but **can** be cloned as a variant using `"baseId": "bit"`.
+  - Custom 2D mascots can be created from scratch or from a 2D `baseId`, updated, activated, and deleted (with user confirmation modal).
 
 ## Rules
 
-1. **Never modify or delete the default mascot (`default` / Bit):** The built-in mascot (`id: "default"`, `source: "builtin"`, `readOnly: true`) cannot be edited or removed. If the user asks to change it, create a **variant** using `create_mascot` with `"baseId": "default"` instead.
-2. **Inspect first:** Call `list_mascots` (and `get_mascot` when creating a variant or editing) so you avoid ID collisions and know the exact coordinates and colors.
-3. **Valid slug ID:** Use lowercase ASCII letters, digits, `-`, or `_`, starting with a letter or digit (e.g. `cat-bit`, `neon-ghost`, `retro-bot`).
-4. **Safe pixel-art format:** Mascots are declarative JSON rectangles (`PixelRect[]`) on a square grid (`gridSize`: 16–32, default `20`):
+1. **Never modify or delete built-in mascots (`default` / Roomie 3D and `bit` / Bit 2D):** Both are `source: "builtin"`, `readOnly: true`. To customize Bit, create a **2D variant** using `create_mascot` with `"baseId": "bit"`. Never pass `"baseId": "default"` (it is a 3D model without pixel-art rectangles).
+2. **Inspect first:** Call `list_mascots` (and `get_mascot` when creating a 2D variant or editing) so you avoid ID collisions and know the exact `kind`, coordinates, and colors.
+3. **Valid slug ID:** Use lowercase ASCII letters, digits, `-`, or `_`, starting with a letter or digit (e.g. `cat-bit`, `neon-ghost`, `retro-bot`). Cannot be `default` or `bit`.
+4. **Safe 2D pixel-art format:** Custom mascots are always `kind: "2d"` declarative JSON rectangles (`PixelRect[]`):
    - Each rect: `{ "x": number, "y": number, "w": number, "h": number, "fill": string, "opacity"?: number }`
    - Allowed `fill` values: hex colors (`#RGB`, `#RRGGBB`, `#RRGGBBAA`) or dynamic harness tokens **`$accent`** and **`$accentDark`** (automatically adapt to the active harness!).
    - Layers:
      - `body`: base silhouette, face screen, scarf, accessories behind eyes.
      - `eyes`: optional object mapping expression keys (`idle`, `blink`, `happy`, `poke`, `sad`, `cry`, `confused`, `love`, `error`) to `PixelRect[]`. Unspecified keys fall back gracefully to `idle` / default eyes.
      - `front`: optional accessories drawn in front of eyes (glasses, hat brim, bangs, bow).
-     - `useDefaultOverlays` (default `true`): keeps status icons (thinking dots, permission `!`, listening waves, sparkles). Note: the **`Full-Auto`** visor overlay is always displayed for safety.
-5. **Confirmations:** Calling `delete_mascot` always opens a confirmation modal for the user in roomie before deletion. If the deleted mascot was active, roomie falls back to `default`.
+     - `useDefaultOverlays` (default `true`): keeps status icons (thinking dots, permission `!`, listening waves, sparkles).
+5. **Confirmations:** Calling `delete_mascot` always opens a confirmation modal for the user in roomie before deletion. If the deleted mascot was active, roomie falls back to `default` (Roomie 3D).
 
 ## Available Tools
 
-- **`list_mascots`** (`{}`) — lists all mascots (`default` + custom) with `id`, `name`, `description`, `source`, `readOnly`, `active`, `gridSize`.
-- **`get_mascot`** (`{ "id": "<id>" }`) — returns the full JSON definition (`body`, `front`, `eyes`, `useDefaultOverlays`) of a mascot.
-- **`create_mascot`** (`{ "id", "name", "description?", "baseId?", "gridSize?", "body?", "front?", "eyes?", "useDefaultOverlays?", "activate?" }`) — creates a new custom mascot. Pass `"baseId": "default"` (or another custom mascot ID) to clone it and override only the fields you want to customize, or omit `baseId` to design from scratch. Set `"activate": true` to immediately switch to it.
-- **`update_mascot`** (`{ "id", "name?", "description?", "gridSize?", "body?", "front?", "eyes?", "useDefaultOverlays?", "activate?" }`) — updates an existing custom mascot (never `default`).
-- **`set_active_mascot`** (`{ "id" }`) — activates an existing mascot immediately without restarting roomie.
-- **`delete_mascot`** (`{ "id" }`) — requests deletion of a custom mascot (never `default`) with a user confirmation modal.
+- **`list_mascots`** (`{}`) — lists all mascots (`default` 3D Roomie, `bit` 2D Bit, and custom 2D mascots) with `id`, `name`, `description`, `source`, `kind` (`"3d"` / `"2d"`), `readOnly`, `active`, `gridSize`.
+- **`get_mascot`** (`{ "id": "<id>" }`) — returns the JSON definition (`kind`, `body`, `front`, `eyes`, `useDefaultOverlays`) of a mascot.
+- **`create_mascot`** (`{ "id", "name", "description?", "baseId?", "gridSize?", "body?", "front?", "eyes?", "useDefaultOverlays?", "activate?" }`) — creates a new custom **2D** mascot. Pass `"baseId": "bit"` (or another custom 2D mascot ID) to clone it and override only selected fields, or omit `baseId` to design from scratch. Set `"activate": true` to switch immediately.
+- **`update_mascot`** (`{ "id", "name?", "description?", "gridSize?", "body?", "front?", "eyes?", "useDefaultOverlays?", "activate?" }`) — updates an existing custom **2D** mascot (never `default` or `bit`).
+- **`set_active_mascot`** (`{ "id" }`) — activates any existing **2D** or **3D** mascot immediately without restarting roomie.
+- **`delete_mascot`** (`{ "id" }`) — requests deletion of a custom **2D** mascot (never `default` or `bit`) with a user confirmation modal.
 
-## Tips for Good Pixel Art (20×20 grid)
+## Tips for Good 2D Pixel Art (20×20 grid)
 
 - Leave 1–2 px margin around the body (`x: 3..17`, `y: 3..17`) so hats, ears, antennas, and status icons fit cleanly.
 - Keep strong dark outlines (`#1e293b` / `#334155`) for readability in both Dark and Light themes.
 - Use `$accent` / `$accentDark` on at least one small detail (collar, scarf, ear tip, antenna tip, gem) so the mascot still reflects the active harness.
-- After creating or updating a mascot, remind the user they can also preview, edit, select, or delete custom mascots in **Settings → Mascot**.
+- After creating or updating a mascot, remind the user they can preview, edit, select, or delete mascots in **Settings → Mascot** (grouped into **3D** and **2D** sections).
 "#;
 
 const BUILTIN_SKILLS: &[(&str, &str)] = &[
@@ -1492,6 +1504,7 @@ impl BridgeState {
                             "name": m.name,
                             "description": m.description,
                             "source": m.source,
+                            "kind": m.kind,
                             "readOnly": read_only,
                             "active": active,
                             "gridSize": m.grid_size
@@ -1541,8 +1554,14 @@ impl BridgeState {
                     .filter(|s| !s.is_empty());
                 let mut def = if let Some(b_id) = base_id {
                     let mut cloned = (hooks.get)(b_id)?;
+                    if cloned.kind == MASCOT_KIND_3D {
+                        return Err(format!(
+                            "La mascotte '{b_id}' è un modello 3D e non può essere clonata come pixel-art 2D. Usa baseId='bit' o un'altra mascotte 2D, oppure ometti baseId per crearla da zero."
+                        ));
+                    }
                     cloned.id = id.clone();
                     cloned.source = MASCOT_SOURCE_CUSTOM.to_string();
+                    cloned.kind = MASCOT_KIND_2D.to_string();
                     cloned
                 } else {
                     MascotDefinition {
@@ -1550,6 +1569,7 @@ impl BridgeState {
                         name: String::new(),
                         description: String::new(),
                         source: MASCOT_SOURCE_CUSTOM.to_string(),
+                        kind: MASCOT_KIND_2D.to_string(),
                         grid_size: DEFAULT_GRID_SIZE,
                         body: Vec::new(),
                         front: Vec::new(),
@@ -1654,8 +1674,13 @@ impl BridgeState {
                 }
                 if raw_id.eq_ignore_ascii_case(DEFAULT_MASCOT_ID) {
                     return Err(
-                        "La mascotte predefinita 'default' (Roomie) non può essere eliminata."
+                        "La mascotte 3D predefinita 'default' (Roomie) non può essere eliminata."
                             .into(),
+                    );
+                }
+                if raw_id.eq_ignore_ascii_case(BIT_MASCOT_ID) {
+                    return Err(
+                        "La mascotte 2D integrata 'bit' (Bit) non può essere eliminata.".into(),
                     );
                 }
                 let id = validate_mascot_id(raw_id, false)?;
@@ -2484,7 +2509,7 @@ where
                     },
                     {
                         "name": TOOL_LIST_MASCOTS,
-                        "description": "Lists all available mascots in roomie (built-in default 'Bit' plus custom pixel-art mascots) with id, name, description, source, readOnly, active, and gridSize.",
+                        "description": "Lists all available mascots in roomie (built-in 3D 'default'/Roomie, built-in 2D 'bit'/Bit, and custom 2D pixel-art mascots) with id, name, description, source, kind ('3d' | '2d'), readOnly, active, and gridSize.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {},
@@ -2493,13 +2518,13 @@ where
                     },
                     {
                         "name": TOOL_GET_MASCOT,
-                        "description": "Returns the full declarative pixel-art JSON definition (body, front, eyes, useDefaultOverlays) for a mascot ID (including 'default').",
+                        "description": "Returns the JSON definition (kind, body, front, eyes, useDefaultOverlays) for a mascot ID ('default' 3D, 'bit' 2D, or a custom 2D slug).",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
                                 "id": {
                                     "type": "string",
-                                    "description": "Mascot id (e.g. 'default' or a custom mascot slug)."
+                                    "description": "Mascot id (e.g. 'default', 'bit', or a custom 2D mascot slug)."
                                 }
                             },
                             "required": ["id"],
@@ -2508,7 +2533,7 @@ where
                     },
                     {
                         "name": TOOL_CREATE_MASCOT,
-                        "description": "Creates a new custom pixel-art mascot in roomie, either from scratch or as a variant by cloning 'baseId' (e.g. 'default'). Only hex colors and $accent/$accentDark tokens are allowed.",
+                        "description": "Creates a new custom 2D pixel-art mascot in roomie, either from scratch or as a variant by cloning a 2D 'baseId' (e.g. 'bit'). Only hex colors and $accent/$accentDark tokens are allowed.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -2526,7 +2551,7 @@ where
                                 },
                                 "baseId": {
                                     "type": "string",
-                                    "description": "Optional existing mascot id to clone before applying overrides (e.g. 'default')."
+                                    "description": "Optional existing 2D mascot id to clone before applying overrides (e.g. 'bit'). Cannot be a 3D mascot like 'default'."
                                 },
                                 "gridSize": {
                                     "type": "integer",
@@ -2548,7 +2573,7 @@ where
                                 },
                                 "useDefaultOverlays": {
                                     "type": "boolean",
-                                    "description": "Keep default status overlays (default true). Note: Full-Auto visor is always shown."
+                                    "description": "Keep default status overlays (default true)."
                                 },
                                 "activate": {
                                     "type": "boolean",
@@ -2561,7 +2586,7 @@ where
                     },
                     {
                         "name": TOOL_UPDATE_MASCOT,
-                        "description": "Updates an existing custom mascot (never 'default') and refreshes roomie live without restarting.",
+                        "description": "Updates an existing custom 2D mascot (never 'default' or 'bit') and refreshes roomie live without restarting.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -2581,13 +2606,13 @@ where
                     },
                     {
                         "name": TOOL_SET_ACTIVE_MASCOT,
-                        "description": "Selects the active mascot in roomie live without restarting.",
+                        "description": "Selects the active 2D or 3D mascot in roomie live without restarting.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
                                 "id": {
                                     "type": "string",
-                                    "description": "Existing mascot id ('default' or custom slug)."
+                                    "description": "Existing mascot id ('default', 'bit', or a custom 2D slug)."
                                 }
                             },
                             "required": ["id"],
@@ -2596,7 +2621,7 @@ where
                     },
                     {
                         "name": TOOL_DELETE_MASCOT,
-                        "description": "Requests deletion of a custom mascot. roomie prompts the user with a confirmation modal before deleting. Refuses 'default'.",
+                        "description": "Requests deletion of a custom 2D mascot. roomie prompts the user with a confirmation modal before deleting. Refuses 'default' and 'bit'.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {

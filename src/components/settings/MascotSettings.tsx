@@ -107,6 +107,108 @@ export function MascotSettings({
       ? mascotPreviewMode
       : null;
 
+  const is3dMascot = (m: MascotDefinition) =>
+    m.kind === "3d" || m.id === "default";
+  const mascots3d = mascotsOverview.mascots.filter(is3dMascot);
+  const mascots2d = mascotsOverview.mascots.filter((m) => !is3dMascot(m));
+
+  const renderMascotCard = (m: MascotDefinition) => {
+    const isActive = m.id === mascotsOverview.activeId;
+    const isBuiltin =
+      m.source === "builtin" || m.id === "default" || m.id === "bit";
+    const is3d = is3dMascot(m);
+    return (
+      <div
+        key={m.id}
+        className={`mascot-card${isActive ? " is-active" : ""}`}
+      >
+        <button
+          type="button"
+          className="mascot-card-select"
+          onClick={() => void handleSelectMascotClick(m.id)}
+        >
+          <div className="mascot-card-preview">
+            <BitMascot
+              state={previewState}
+              harnessId={activeHarnessId}
+              emotion={previewEmotion}
+              mascot={m}
+              framing="portrait"
+              animatePreview={is3d}
+            />
+          </div>
+          <div className="mascot-card-meta">
+            <div className="mascot-card-title-row">
+              <span className="mascot-card-name">{m.name}</span>
+              <span className="cap-badge">
+                {is3d ? t.settings.mascot.badge3d : t.settings.mascot.badge2d}
+              </span>
+              {isActive && (
+                <span className="cap-badge accent">
+                  <Check size={10} aria-hidden="true" />{" "}
+                  {t.settings.mascot.activeBadge}
+                </span>
+              )}
+              {isBuiltin ? (
+                <span
+                  className="cap-badge"
+                  title={t.settings.mascot.builtinTooltip}
+                >
+                  {t.common.defaultBadge}
+                </span>
+              ) : (
+                <span className="cap-badge">
+                  {t.settings.mascot.customBadge}
+                </span>
+              )}
+            </div>
+            {m.description && (
+              <div className="mascot-card-desc" title={m.description}>
+                {m.description}
+              </div>
+            )}
+          </div>
+        </button>
+        <div className="mascot-card-actions">
+          {!isActive && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => void handleSelectMascotClick(m.id)}
+            >
+              {t.settings.mascot.selectAction}
+            </button>
+          )}
+          {!isBuiltin && (
+            <>
+              <button
+                type="button"
+                className="ctrl-btn icon-only"
+                style={{ width: 28, height: 28 }}
+                aria-label={t.settings.mascot.editAction}
+                title={t.settings.mascot.editAction}
+                onClick={() => setMascotToEdit(m)}
+              >
+                <Pencil size={13} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="ctrl-btn icon-only is-danger"
+                style={{ width: 28, height: 28 }}
+                aria-label={t.settings.mascot.deleteAction}
+                title={t.settings.mascot.deleteAction}
+                disabled={deletingMascotId === m.id}
+                onClick={() => setMascotToDelete(m)}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <>
       <div className="settings-stack">
@@ -185,100 +287,26 @@ export function MascotSettings({
             </div>
           )}
 
-          {mascotsOverview.mascots.length > 0 && (
-            <div className="mascot-grid-wrap">
+          {mascots3d.length > 0 && (
+            <div className="mascot-grid-wrap mascot-category-block">
+              <div className="mascot-category-title">
+                <span>{t.settings.mascot.section3dTitle}</span>
+                <span className="cap-badge">{mascots3d.length}</span>
+              </div>
               <div className="mascot-grid">
-                {mascotsOverview.mascots.map((m) => {
-                  const isActive = m.id === mascotsOverview.activeId;
-                  const isBuiltin = m.source === "builtin" || m.id === "default";
-                  return (
-                    <div
-                      key={m.id}
-                      className={`mascot-card${isActive ? " is-active" : ""}`}
-                    >
-                      <button
-                        type="button"
-                        className="mascot-card-select"
-                        onClick={() => void handleSelectMascotClick(m.id)}
-                      >
-                        <div className="mascot-card-preview">
-                          <BitMascot
-                            state={previewState}
-                            harnessId={activeHarnessId}
-                            emotion={previewEmotion}
-                            mascot={m}
-                            framing="portrait"
-                            animatePreview
-                          />
-                        </div>
-                        <div className="mascot-card-meta">
-                          <div className="mascot-card-title-row">
-                            <span className="mascot-card-name">{m.name}</span>
-                            {isActive && (
-                              <span className="cap-badge accent">
-                                <Check size={10} aria-hidden="true" />{" "}
-                                {t.settings.mascot.activeBadge}
-                              </span>
-                            )}
-                            {isBuiltin ? (
-                              <span
-                                className="cap-badge"
-                                title={t.settings.mascot.builtinTooltip}
-                              >
-                                {t.common.defaultBadge}
-                              </span>
-                            ) : (
-                              <span className="cap-badge">
-                                {t.settings.mascot.customBadge}
-                              </span>
-                            )}
-                          </div>
-                          {m.description && (
-                            <div className="mascot-card-desc" title={m.description}>
-                              {m.description}
-                            </div>
-                          )}
-                        </div>
-                      </button>
-                      <div className="mascot-card-actions">
-                        {!isActive && (
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() => void handleSelectMascotClick(m.id)}
-                          >
-                            {t.settings.mascot.selectAction}
-                          </button>
-                        )}
-                        {!isBuiltin && (
-                          <>
-                            <button
-                              type="button"
-                              className="ctrl-btn icon-only"
-                              style={{ width: 28, height: 28 }}
-                              aria-label={t.settings.mascot.editAction}
-                              title={t.settings.mascot.editAction}
-                              onClick={() => setMascotToEdit(m)}
-                            >
-                              <Pencil size={13} aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              className="ctrl-btn icon-only is-danger"
-                              style={{ width: 28, height: 28 }}
-                              aria-label={t.settings.mascot.deleteAction}
-                              title={t.settings.mascot.deleteAction}
-                              disabled={deletingMascotId === m.id}
-                              onClick={() => setMascotToDelete(m)}
-                            >
-                              <Trash2 size={13} aria-hidden="true" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                {mascots3d.map(renderMascotCard)}
+              </div>
+            </div>
+          )}
+
+          {mascots2d.length > 0 && (
+            <div className="mascot-grid-wrap mascot-category-block">
+              <div className="mascot-category-title">
+                <span>{t.settings.mascot.section2dTitle}</span>
+                <span className="cap-badge">{mascots2d.length}</span>
+              </div>
+              <div className="mascot-grid">
+                {mascots2d.map(renderMascotCard)}
               </div>
             </div>
           )}

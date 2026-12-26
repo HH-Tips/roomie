@@ -153,6 +153,7 @@ export function parseMascotGeometryJson(
       name: base.name.trim(),
       description: base.description.trim(),
       source: "custom",
+      kind: "2d",
       gridSize,
       body: obj.body as PixelRect[],
       front: (obj.front as PixelRect[]) ?? [],

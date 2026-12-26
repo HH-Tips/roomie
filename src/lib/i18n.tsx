@@ -416,6 +416,10 @@ export interface Translations {
     mascot: {
       groupTitle: string;
       groupDesc: string;
+      section3dTitle: string;
+      section2dTitle: string;
+      badge3d: string;
+      badge2d: string;
       rescan: string;
       scanning: string;
       hintTitle: string;
@@ -1118,11 +1122,15 @@ const en: Translations = {
     mascot: {
       groupTitle: "Available mascots",
       groupDesc: "Select the mascot shown in the drawer header, side panel, and empty state.",
+      section3dTitle: "3D Mascots",
+      section2dTitle: "2D Mascots (Pixel-Art)",
+      badge3d: "3D",
+      badge2d: "2D",
       rescan: "Rescan",
       scanning: "Scanning…",
-      hintTitle: "Create mascots with the agent",
+      hintTitle: "Create 2D mascots with the agent",
       hintDesc:
-        "Ask the agent in chat (using the built-in mascot-designer skill) to list mascots, create a custom variant, or design a brand-new pixel-art mascot from scratch.",
+        "Roomie (3D) and Bit (2D) are both built in. Ask the agent in chat (using the built-in mascot-designer skill) to switch between 2D/3D mascots, create a 2D variant of Bit, or design a brand-new pixel-art mascot from scratch.",
       dirLabel: "Custom mascots folder",
       activeBadge: "Active",
       customBadge: "Custom",
@@ -1833,11 +1841,15 @@ const it: Translations = {
     mascot: {
       groupTitle: "Mascotte disponibili",
       groupDesc: "Seleziona la mascotte mostrata nell'header, nel pannello laterale e nello stato vuoto.",
+      section3dTitle: "Mascotte 3D",
+      section2dTitle: "Mascotte 2D (Pixel-Art)",
+      badge3d: "3D",
+      badge2d: "2D",
       rescan: "Ricarica",
       scanning: "Scansione…",
-      hintTitle: "Crea mascotte con l'agente",
+      hintTitle: "Crea mascotte 2D con l'agente",
       hintDesc:
-        "Chiedi all'agente in chat (usando la skill built-in mascot-designer) di elencare le mascotte, creare una variante o disegnarne una nuova pixel-art da zero.",
+        "Roomie (3D) e Bit (2D) sono entrambe integrate. Chiedi all'agente in chat (usando la skill built-in mascot-designer) di passare tra mascotte 2D/3D, creare una variante 2D di Bit o disegnarne una nuova pixel-art da zero.",
       dirLabel: "Cartella mascotte custom",
       activeBadge: "Attiva",
       customBadge: "Custom",

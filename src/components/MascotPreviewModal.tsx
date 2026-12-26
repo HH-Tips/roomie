@@ -49,7 +49,9 @@ export function MascotPreviewModal({
   const [reaction, setReaction] = useState<BitMascotReaction>("none");
   const [resetOrbitTick, setResetOrbitTick] = useState(0);
 
-  const isCustomMascot = Boolean(mascot && mascot.id !== "default");
+  const is3DMascot =
+    !mascot || mascot.kind === "3d" || mascot.id === "default";
+  const isCustomMascot = !is3DMascot;
 
   useModalFocusTrap(dialogRef, { onEscape: onClose });
 
