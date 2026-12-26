@@ -3,7 +3,6 @@
 //! senza toccare API reali, keyring reale o `~/.config/opencode/`.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 
@@ -25,8 +24,11 @@ use serde_json::json;
 
 #[test]
 fn opencode_adapter_enforces_isolated_db_and_env_in_resume() {
+    let cwd = std::env::temp_dir();
+    let db_path = cwd.join("roomie-test").join("opencode-roomie.db");
+    let db_path_str = db_path.to_string_lossy().into_owned();
     let ctx = AdapterContext {
-        opencode_db_path: "/tmp/roomie-test/opencode-roomie.db".into(),
+        opencode_db_path: db_path_str.clone(),
         opencode_config_content: Some(r#"{"provider":{}}"#.into()),
         ephemeral_secret_env: BTreeMap::from([(
             "ROOMIE_PROVIDER_KEY_DEMO".into(),
@@ -35,17 +37,18 @@ fn opencode_adapter_enforces_isolated_db_and_env_in_resume() {
     };
 
     let spec = OpenCodeAdapter
-        .spawn_spec(&ctx, Path::new("/tmp"))
+        .spawn_spec(&ctx, &cwd)
         .expect("spawn spec valido");
     assert_eq!(spec.command, "opencode");
     assert_eq!(spec.args, vec!["acp"]);
     assert_eq!(
         spec.env.get("OPENCODE_DB").map(String::as_str),
-        Some("/tmp/roomie-test/opencode-roomie.db")
+        Some(db_path_str.as_str())
     );
 
     let resume = OpenCodeAdapter.resume_command(&ctx, "sess-42");
-    assert!(resume.contains(r#"OPENCODE_DB="/tmp/roomie-test/opencode-roomie.db""#));
+    assert!(resume.contains("OPENCODE_DB="));
+    assert!(resume.contains(&db_path_str));
     assert!(resume.contains("sess-42"));
 
     let injected: serde_json::Value = serde_json::from_str(
@@ -64,13 +67,15 @@ fn opencode_adapter_enforces_isolated_db_and_env_in_resume() {
 
 #[test]
 fn opencode_adapter_injects_permission_delegation_when_config_is_none() {
+    let cwd = std::env::temp_dir();
+    let db_path = cwd.join("roomie-test").join("opencode-roomie.db");
     let ctx = AdapterContext {
-        opencode_db_path: "/tmp/roomie-test/opencode-roomie.db".into(),
+        opencode_db_path: db_path.to_string_lossy().into_owned(),
         opencode_config_content: None,
         ephemeral_secret_env: BTreeMap::new(),
     };
     let spec = OpenCodeAdapter
-        .spawn_spec(&ctx, Path::new("/tmp"))
+        .spawn_spec(&ctx, &cwd)
         .expect("spawn spec valido");
     let injected: serde_json::Value = serde_json::from_str(
         spec.env
