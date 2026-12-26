@@ -50,6 +50,16 @@ export interface OpencodeFallbackStatus {
   managedProviderIds: string[];
 }
 
+export interface AgenticSmokeTestResult {
+  ok: boolean;
+  providerId: string;
+  modelId: string;
+  supportsToolCalling: boolean;
+  latencyMs: number;
+  toolNameCalled?: string | null;
+  summary: string;
+}
+
 export interface PinnedFavorite {
   id: string;
   label: string;

@@ -19,13 +19,76 @@ use crate::acp::adapters::{resolve_binary, SpawnSpec};
 use crate::acp::types::{
     AcpStreamEvent, AdapterConnectionState, AgentCapabilities, AuthMethod, AvailableCommand,
     ConfigOption, ConfigOptionChoice, ContentBlock, DiffBlock, PermissionDecision,
-    PermissionRequestEvent, ToolCallRecord, ToolCallStatus, ACP_PROTOCOL_VERSION,
+    PermissionRequestEvent, ToolCallRecord, ToolCallStatus, TurnUsage, ACP_PROTOCOL_VERSION,
 };
 use crate::drawer::PermissionProfile;
 use crate::error::{AppError, AppResult};
 
 pub type EventSink = Arc<dyn Fn(AcpStreamEvent) + Send + Sync>;
 pub type PermissionProfileProvider = Arc<dyn Fn() -> PermissionProfile + Send + Sync>;
+
+/// Hook opzionali per persistere e consultare le regole permessi (`Consenti sempre` / `Nega sempre`).
+#[derive(Clone)]
+pub struct PermissionRuleHooks {
+    pub lookup_rule: Arc<dyn Fn(&str, &str) -> Option<PermissionDecision> + Send + Sync>,
+    pub save_rule: Arc<dyn Fn(&str, &str, PermissionDecision) + Send + Sync>,
+    pub list_write_rules: Arc<dyn Fn(&str) -> Vec<(PathBuf, PermissionDecision)> + Send + Sync>,
+}
+
+impl Default for PermissionRuleHooks {
+    fn default() -> Self {
+        Self {
+            lookup_rule: Arc::new(|_, _| None),
+            save_rule: Arc::new(|_, _, _| {}),
+            list_write_rules: Arc::new(|_| Vec::new()),
+        }
+    }
+}
+
+pub fn parse_turn_usage(res: &Value) -> Option<TurnUsage> {
+    let usage_val = res
+        .get("usage")
+        .or_else(|| res.get("meta").and_then(|m| m.get("usage")))
+        .or_else(|| res.get("_meta").and_then(|m| m.get("usage")))?;
+    let get_u64 = |keys: &[&str]| -> Option<u64> {
+        for key in keys {
+            if let Some(v) = usage_val.get(*key).and_then(Value::as_u64) {
+                return Some(v);
+            }
+        }
+        None
+    };
+    let input_tokens = get_u64(&["inputTokens", "input_tokens", "promptTokens", "prompt_tokens"]);
+    let output_tokens = get_u64(&[
+        "outputTokens",
+        "output_tokens",
+        "completionTokens",
+        "completion_tokens",
+    ]);
+    let total_tokens = get_u64(&["totalTokens", "total_tokens"]).or_else(|| {
+        match (input_tokens, output_tokens) {
+            (Some(i), Some(o)) => Some(i.saturating_add(o)),
+            _ => None,
+        }
+    });
+    let context_used = get_u64(&["contextUsed", "context_used", "used"]);
+    let context_limit = get_u64(&["contextLimit", "context_limit", "size", "maxTokens"]);
+    if input_tokens.is_none()
+        && output_tokens.is_none()
+        && total_tokens.is_none()
+        && context_used.is_none()
+        && context_limit.is_none()
+    {
+        return None;
+    }
+    Some(TurnUsage {
+        input_tokens,
+        output_tokens,
+        total_tokens,
+        context_used,
+        context_limit,
+    })
+}
 type PendingRpcSender = mpsc::Sender<Result<Value, (i64, String)>>;
 type PendingRequestMap = Arc<Mutex<HashMap<u64, PendingRpcSender>>>;
 
@@ -61,6 +124,7 @@ struct PermissionOptionInfo {
 enum PendingPermissionKind {
     Standard {
         options: Vec<PermissionOptionInfo>,
+        tool_kind: String,
     },
     FsWriteTextFile {
         path: String,
@@ -183,6 +247,7 @@ pub struct AcpSubprocessClient {
     pub capabilities: Arc<Mutex<AgentCapabilities>>,
     event_sink: EventSink,
     permission_profile_provider: PermissionProfileProvider,
+    permission_rule_hooks: PermissionRuleHooks,
 }
 
 impl AcpSubprocessClient {
@@ -198,6 +263,20 @@ impl AcpSubprocessClient {
         harness_id: impl Into<String>,
         event_sink: EventSink,
         permission_profile_provider: PermissionProfileProvider,
+    ) -> Self {
+        Self::with_hooks_and_rules(
+            harness_id,
+            event_sink,
+            permission_profile_provider,
+            PermissionRuleHooks::default(),
+        )
+    }
+
+    pub fn with_hooks_and_rules(
+        harness_id: impl Into<String>,
+        event_sink: EventSink,
+        permission_profile_provider: PermissionProfileProvider,
+        permission_rule_hooks: PermissionRuleHooks,
     ) -> Self {
         Self {
             harness_id: harness_id.into(),
@@ -216,6 +295,19 @@ impl AcpSubprocessClient {
             capabilities: Arc::new(Mutex::new(AgentCapabilities::default())),
             event_sink,
             permission_profile_provider,
+            permission_rule_hooks,
+        }
+    }
+
+    pub fn revoke_allowed_write_dir(&self, dir: &Path) {
+        if let Ok(mut allowed) = self.allowed_write_dirs.lock() {
+            allowed.remove(dir);
+        }
+    }
+
+    pub fn clear_allowed_write_dirs(&self) {
+        if let Ok(mut allowed) = self.allowed_write_dirs.lock() {
+            allowed.clear();
         }
     }
 
@@ -354,6 +446,8 @@ impl AcpSubprocessClient {
         let state = Arc::clone(&self.state);
         let event_sink = Arc::clone(&self.event_sink);
         let perm_provider = Arc::clone(&self.permission_profile_provider);
+        let rule_hooks_reader = self.permission_rule_hooks.clone();
+        let harness_for_reader = self.harness_id.clone();
 
         thread::spawn(move || {
             let reader = BufReader::new(stdout);
@@ -382,6 +476,8 @@ impl AcpSubprocessClient {
                             &allowed_write_dirs,
                             &event_sink,
                             &perm_provider,
+                            &rule_hooks_reader,
+                            &harness_for_reader,
                         );
                     } else {
                         handle_notification(
@@ -768,7 +864,17 @@ impl AcpSubprocessClient {
         };
 
         match pending.kind {
-            PendingPermissionKind::Standard { options } => {
+            PendingPermissionKind::Standard { options, tool_kind } => {
+                if matches!(
+                    decision,
+                    PermissionDecision::AllowAlways | PermissionDecision::RejectAlways
+                ) {
+                    (self.permission_rule_hooks.save_rule)(
+                        &self.harness_id,
+                        &tool_kind,
+                        decision,
+                    );
+                }
                 let outcome = match select_permission_option(&options, decision) {
                     Some(option_id) => json!({
                         "outcome": "selected",
@@ -801,13 +907,39 @@ impl AcpSubprocessClient {
                 PermissionDecision::AllowAlways => {
                     if let Some(dir) = allowlist_dir {
                         if let Ok(mut allowed) = self.allowed_write_dirs.lock() {
-                            allowed.insert(dir);
+                            allowed.insert(dir.clone());
                         }
+                        (self.permission_rule_hooks.save_rule)(
+                            &self.harness_id,
+                            &format!("external_write:{}", dir.display()),
+                            decision,
+                        );
                     }
                     execute_fs_write_text_file(&self.stdin, &pending.rpc_id, &path, &content);
                     Ok(())
                 }
-                PermissionDecision::RejectOnce | PermissionDecision::RejectAlways => {
+                PermissionDecision::RejectOnce => {
+                    write_json_reply(
+                        &self.stdin,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": pending.rpc_id,
+                            "error": {
+                                "code": -32003,
+                                "message": "Scrittura file negata dall'utente: percorso fuori dalla cwd della sessione"
+                            }
+                        }),
+                    );
+                    Ok(())
+                }
+                PermissionDecision::RejectAlways => {
+                    if let Some(dir) = allowlist_dir {
+                        (self.permission_rule_hooks.save_rule)(
+                            &self.harness_id,
+                            &format!("external_write:{}", dir.display()),
+                            decision,
+                        );
+                    }
                     write_json_reply(
                         &self.stdin,
                         &json!({
@@ -869,12 +1001,12 @@ impl AcpSubprocessClient {
     }
 
     /// Invia un prompt testuale/multimodale: gli update vengono emessi in streaming su `event_sink`
-    /// e al termine viene restituito `(testo_raccolto, stop_reason)`.
-    pub fn send_prompt_blocks(
+    /// e al termine viene restituito `(testo_raccolto, stop_reason, usage)`.
+    pub fn send_prompt_blocks_with_usage(
         &self,
         session_id: &str,
         blocks: Vec<ContentBlock>,
-    ) -> AppResult<(String, String)> {
+    ) -> AppResult<(String, String, Option<TurnUsage>)> {
         {
             let mut collectors = self
                 .active_collectors
@@ -909,14 +1041,26 @@ impl AcpSubprocessClient {
                     .and_then(Value::as_str)
                     .unwrap_or("end_turn")
                     .to_string();
+                let usage = parse_turn_usage(&res);
                 (self.event_sink)(AcpStreamEvent::PromptCompleted {
                     session_id: session_id.to_string(),
                     stop_reason: stop_reason.clone(),
+                    usage: usage.clone(),
                 });
-                Ok((collected, stop_reason))
+                Ok((collected, stop_reason, usage))
             }
             Err(err) => Err(err),
         }
+    }
+
+    /// Invia un prompt testuale/multimodale restituendo `(testo_raccolto, stop_reason)`.
+    pub fn send_prompt_blocks(
+        &self,
+        session_id: &str,
+        blocks: Vec<ContentBlock>,
+    ) -> AppResult<(String, String)> {
+        let (text, stop_reason, _) = self.send_prompt_blocks_with_usage(session_id, blocks)?;
+        Ok((text, stop_reason))
     }
 
     /// Helper di compatibilità per inviare un prompt raw `Value`.
@@ -1123,6 +1267,8 @@ fn handle_agent_request(
     allowed_write_dirs: &Arc<Mutex<HashSet<PathBuf>>>,
     event_sink: &EventSink,
     perm_provider: &PermissionProfileProvider,
+    rule_hooks: &PermissionRuleHooks,
+    harness_id: &str,
 ) {
     match method {
         "session/request_permission" => {
@@ -1174,7 +1320,13 @@ fn handle_agent_request(
                 .unwrap_or_default();
 
             let profile = (perm_provider)();
-            if let Some(decision) = evaluate_permission_policy(profile, &kind) {
+            let policy_or_rule = if profile == PermissionProfile::FullAuto {
+                Some(PermissionDecision::AllowOnce)
+            } else {
+                (rule_hooks.lookup_rule)(harness_id, &kind)
+                    .or_else(|| evaluate_permission_policy(profile, &kind))
+            };
+            if let Some(decision) = policy_or_rule {
                 let outcome = match select_permission_option(&options, decision) {
                     Some(option_id) => json!({
                         "outcome": "selected",
@@ -1204,7 +1356,10 @@ fn handle_agent_request(
                     PendingPermission {
                         rpc_id,
                         session_id: session_id.clone(),
-                        kind: PendingPermissionKind::Standard { options },
+                        kind: PendingPermissionKind::Standard {
+                            options,
+                            tool_kind: kind.clone(),
+                        },
                     },
                 );
             }
@@ -1332,11 +1487,34 @@ fn handle_agent_request(
                 .lock()
                 .ok()
                 .is_some_and(|dirs| dirs.iter().any(|dir| is_path_within_cwd(target_path, dir)));
+            let persisted_write_rules = (rule_hooks.list_write_rules)(harness_id);
+            let persisted_allowed = persisted_write_rules.iter().any(|(dir, dec)| {
+                matches!(dec, PermissionDecision::AllowAlways | PermissionDecision::AllowOnce)
+                    && is_path_within_cwd(target_path, dir)
+            });
+            let persisted_rejected = persisted_write_rules.iter().any(|(dir, dec)| {
+                matches!(dec, PermissionDecision::RejectAlways | PermissionDecision::RejectOnce)
+                    && is_path_within_cwd(target_path, dir)
+            });
             let profile_auto_allows =
                 evaluate_permission_policy((perm_provider)(), "external_write").is_some();
 
-            if inside_cwd || in_allowlist || profile_auto_allows {
+            if inside_cwd || in_allowlist || persisted_allowed || profile_auto_allows {
                 execute_fs_write_text_file(stdin, &rpc_id, path, content);
+                return;
+            }
+            if persisted_rejected {
+                write_json_reply(
+                    stdin,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "error": {
+                            "code": -32003,
+                            "message": "Scrittura file negata dalla regola permessi salvata"
+                        }
+                    }),
+                );
                 return;
             }
 

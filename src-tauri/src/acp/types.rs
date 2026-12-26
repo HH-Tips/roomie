@@ -511,6 +511,21 @@ impl McpServerConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnUsage {
+    #[serde(default)]
+    pub input_tokens: Option<u64>,
+    #[serde(default)]
+    pub output_tokens: Option<u64>,
+    #[serde(default)]
+    pub total_tokens: Option<u64>,
+    #[serde(default)]
+    pub context_used: Option<u64>,
+    #[serde(default)]
+    pub context_limit: Option<u64>,
+}
+
 /// Evento normalizzato emesso dal backend verso il frontend React.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -553,6 +568,8 @@ pub enum AcpStreamEvent {
     PromptCompleted {
         session_id: String,
         stop_reason: String,
+        #[serde(default)]
+        usage: Option<TurnUsage>,
     },
     #[serde(rename_all = "camelCase")]
     AdapterStateChanged {

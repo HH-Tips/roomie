@@ -97,6 +97,18 @@ pub struct OpencodeFallbackStatus {
     pub managed_provider_ids: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgenticSmokeTestResult {
+    pub ok: bool,
+    pub provider_id: String,
+    pub model_id: String,
+    pub supports_tool_calling: bool,
+    pub latency_ms: u64,
+    pub tool_name_called: Option<String>,
+    pub summary: String,
+}
+
 /// Valida un `CustomProviderConfig` secondo le regole ACP / OpenCode.
 pub fn validate_provider(provider: &CustomProviderConfig) -> AppResult<()> {
     let id = provider.id.trim();
@@ -658,6 +670,164 @@ pub fn remove_opencode_managed_fallback_at(
     })
 }
 
+/// Esegue un test agentico read-only leggero per verificare che un modello API custom
+/// supporti il tool calling senza alcun effetto collaterale e senza loggare API key.
+pub fn run_agentic_smoke_test(
+    provider: &CustomProviderConfig,
+    model_id: &str,
+    api_key: Option<&str>,
+) -> AppResult<AgenticSmokeTestResult> {
+    validate_provider(provider)?;
+    let trimmed_model = model_id.trim();
+    if trimmed_model.is_empty() {
+        return Err(AppError::Validation(
+            "Seleziona o configura almeno un modello per il test agentico.".into(),
+        ));
+    }
+
+    let base = provider.base_url.trim().trim_end_matches('/');
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(15))
+        .timeout_write(Duration::from_secs(5))
+        .build();
+    let cleaned_key = api_key.map(str::trim).filter(|s| !s.is_empty());
+    let started = std::time::Instant::now();
+
+    let (tool_name_called, summary) = match provider.protocol {
+        ProviderProtocol::OpenaiCompatible => {
+            let url = format!("{base}/chat/completions");
+            let mut req = agent.post(&url).set("Content-Type", "application/json");
+            if let Some(key) = cleaned_key {
+                req = req.set("Authorization", &format!("Bearer {key}"));
+            }
+            let payload = json!({
+                "model": trimmed_model,
+                "max_tokens": 128,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "Call the read-only tool get_roomie_status with {\"ping\":\"ok\"}. Do not explain."
+                    }
+                ],
+                "tools": [
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "get_roomie_status",
+                            "description": "Read-only smoke test tool.",
+                            "parameters": {
+                                "type": "object",
+                                "properties": {
+                                    "ping": { "type": "string" }
+                                },
+                                "required": ["ping"]
+                            }
+                        }
+                    }
+                ],
+                "tool_choice": "auto"
+            });
+            let resp = req
+                .send_json(payload)
+                .map_err(|e| AppError::Provider(format!("test agentico fallito su {url}: {e}")))?;
+            let body: Value = resp
+                .into_json()
+                .map_err(|e| AppError::Provider(format!("risposta JSON non valida: {e}")))?;
+            let msg = body
+                .get("choices")
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.first())
+                .and_then(|c| c.get("message"));
+            let called = msg
+                .and_then(|m| m.get("tool_calls"))
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.first())
+                .and_then(|tc| tc.get("function"))
+                .and_then(|f| f.get("name"))
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    msg.and_then(|m| m.get("function_call"))
+                        .and_then(|f| f.get("name"))
+                        .and_then(Value::as_str)
+                })
+                .map(str::to_string);
+            let info = match called {
+                Some(ref name) => format!("Tool calling OK ({name})"),
+                None => "Il modello ha risposto ma non ha invocato il tool read-only.".into(),
+            };
+            (called, info)
+        }
+        ProviderProtocol::AnthropicCompatible => {
+            let url = format!("{base}/messages");
+            let mut req = agent
+                .post(&url)
+                .set("Content-Type", "application/json")
+                .set("anthropic-version", "2023-06-01");
+            if let Some(key) = cleaned_key {
+                req = req.set("x-api-key", key);
+            }
+            let payload = json!({
+                "model": trimmed_model,
+                "max_tokens": 128,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "Call the read-only tool get_roomie_status with {\"ping\":\"ok\"}."
+                    }
+                ],
+                "tools": [
+                    {
+                        "name": "get_roomie_status",
+                        "description": "Read-only smoke test tool.",
+                        "input_schema": {
+                            "type": "object",
+                            "properties": {
+                                "ping": { "type": "string" }
+                            },
+                            "required": ["ping"]
+                        }
+                    }
+                ]
+            });
+            let resp = req
+                .send_json(payload)
+                .map_err(|e| AppError::Provider(format!("test agentico fallito su {url}: {e}")))?;
+            let body: Value = resp
+                .into_json()
+                .map_err(|e| AppError::Provider(format!("risposta JSON non valida: {e}")))?;
+            let called = body
+                .get("content")
+                .and_then(Value::as_array)
+                .and_then(|arr| {
+                    arr.iter().find(|block| {
+                        block.get("type").and_then(Value::as_str) == Some("tool_use")
+                    })
+                })
+                .and_then(|block| block.get("name"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let info = match called {
+                Some(ref name) => format!("Tool calling OK ({name})"),
+                None => "Il modello ha risposto ma non ha invocato il tool read-only.".into(),
+            };
+            (called, info)
+        }
+    };
+
+    let latency_ms = started.elapsed().as_millis() as u64;
+    let supports_tool_calling = tool_name_called.is_some();
+    Ok(AgenticSmokeTestResult {
+        ok: supports_tool_calling,
+        provider_id: provider.id.clone(),
+        model_id: trimmed_model.to_string(),
+        supports_tool_calling,
+        latency_ms,
+        tool_name_called,
+        summary,
+    })
+}
+
 /// Endpoint locali noti per auto-discovery opzionale non bloccante.
 pub fn known_local_candidates() -> Vec<LocalDiscoveryCandidate> {
     vec![
@@ -924,5 +1094,57 @@ mod tests {
         assert!(parsed["provider"].get("user-own").is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_agentic_smoke_test_supports_openai_and_anthropic_tool_calls() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
+        let addr = listener.local_addr().expect("addr");
+        let handle = thread::spawn(move || {
+            for idx in 0..2 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let body = if idx == 0 {
+                    r#"{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"get_roomie_status","arguments":"{\"ping\":\"ok\"}"}}]}}]}"#
+                } else {
+                    r#"{"content":[{"type":"tool_use","id":"tu_1","name":"get_roomie_status","input":{"ping":"ok"}}]}"#
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let openai = CustomProviderConfig {
+            id: "oa".into(),
+            display_name: "OA".into(),
+            protocol: ProviderProtocol::OpenaiCompatible,
+            base_url: format!("http://{addr}/v1"),
+            models: vec![],
+            secret_ref: "provider:oa".into(),
+        };
+        let r1 = run_agentic_smoke_test(&openai, "gpt-test", Some("tok")).expect("oa ok");
+        assert!(r1.ok);
+        assert!(r1.supports_tool_calling);
+        assert_eq!(r1.tool_name_called.as_deref(), Some("get_roomie_status"));
+
+        let anth = CustomProviderConfig {
+            id: "an".into(),
+            display_name: "AN".into(),
+            protocol: ProviderProtocol::AnthropicCompatible,
+            base_url: format!("http://{addr}/v1"),
+            models: vec![],
+            secret_ref: "provider:an".into(),
+        };
+        let r2 = run_agentic_smoke_test(&anth, "claude-test", Some("tok")).expect("an ok");
+        assert!(r2.ok);
+        assert!(r2.supports_tool_calling);
+        assert_eq!(r2.tool_name_called.as_deref(), Some("get_roomie_status"));
+
+        handle.join().expect("thread ok");
     }
 }

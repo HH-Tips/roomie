@@ -16,6 +16,7 @@ export type {
   McpServerTransport,
   PermissionDecision,
   PermissionRequestItem,
+  PermissionRuleEntry,
   RuntimeInfo,
   SessionCapabilities,
   SkillEntry,
@@ -23,6 +24,7 @@ export type {
   SkillsOverview,
   ToolCallRecord,
   ToolCallStatus,
+  TurnUsage,
   UserQuestionAnswer,
   UserQuestionItem,
   UserQuestionOption,
@@ -32,6 +34,7 @@ export type {
 
 export type {
   AttachedFileItem,
+  GitCwdStatus,
   ImageFileData,
   PathMatch,
   RecentCwdEntry,
@@ -57,10 +60,12 @@ export type {
   QueuedPrompt,
   ReplyQuote,
   ThemeMode,
+  TurnTelemetry,
   WindowMode,
 } from "./drawer";
 
 export type {
+  AgenticSmokeTestResult,
   BootstrapCheckResult,
   CustomModelConfig,
   CustomProviderConfig,

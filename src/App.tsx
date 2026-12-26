@@ -128,6 +128,7 @@ import type {
   DrawerSettings,
   DrawerState,
   DrawerTab,
+  GitCwdStatus,
   HandoffPlan,
   HarnessDescriptor,
   HistoryItem,
@@ -137,6 +138,7 @@ import type {
   OpencodeFallbackStatus,
   PathMatch,
   PermissionProfile,
+  PermissionRuleEntry,
   PinnedFavorite,
   PromptSnippet,
   RecentCwdEntry,
@@ -213,6 +215,8 @@ export function App() {
   const [recentCwds, setRecentCwds] = useState<RecentCwdEntry[]>([]);
   const [favorites, setFavorites] = useState<PinnedFavorite[]>([]);
   const [snippets, setSnippets] = useState<PromptSnippet[]>([]);
+  const [permissionRules, setPermissionRules] = useState<PermissionRuleEntry[]>([]);
+  const [gitStatus, setGitStatus] = useState<GitCwdStatus | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [isCapturingRegion, setIsCapturingRegion] = useState(false);
   const [pendingSecretGuard, setPendingSecretGuard] = useState<{
@@ -663,6 +667,26 @@ export function App() {
   }, [activeThread.cwd, settings.defaultCwd]);
 
   useEffect(() => {
+    const cwd = activeThread.cwd || settings.defaultCwd || "";
+    if (!tauriConnected || !cwd) {
+      setGitStatus(null);
+      return;
+    }
+    let cancelled = false;
+    void ipc
+      .getGitStatus(cwd)
+      .then((status) => {
+        if (!cancelled) setGitStatus(status);
+      })
+      .catch(() => {
+        if (!cancelled) setGitStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tauriConnected, activeThread.cwd, settings.defaultCwd, activeThread.isRunning]);
+
+  useEffect(() => {
     historyRef.current = history;
   }, [history]);
 
@@ -720,6 +744,7 @@ export function App() {
     let unlistenFocusComposer: (() => void) | undefined;
     let unlistenOpenSettings: (() => void) | undefined;
     let unlistenOpenSession: (() => void) | undefined;
+    let unlistenPermissionRules: (() => void) | undefined;
     let unlistenSettingsUpdated: (() => void) | undefined;
 
     Promise.all([
@@ -730,6 +755,7 @@ export function App() {
       ipc.listCustomAdapters().catch(() => []),
       ipc.listFavorites().catch(() => []),
       ipc.listSnippets().catch(() => []),
+      ipc.listPermissionRules().catch(() => []),
       ipc.listProviders(),
       ipc.getOpencodeFallbackStatus().catch(() => ({
         active: false,
@@ -753,6 +779,7 @@ export function App() {
           loadedCustomAdapters,
           loadedFavorites,
           loadedSnippets,
+          loadedPermissionRules,
           loadedProviders,
           loadedFallbackStatus,
           loadedRecentCwds,
@@ -782,6 +809,7 @@ export function App() {
           setCustomAdapters(loadedCustomAdapters);
           setFavorites(loadedFavorites);
           setSnippets(loadedSnippets);
+          setPermissionRules(loadedPermissionRules);
           setProviders(loadedProviders);
           setOpencodeFallbackStatus(loadedFallbackStatus);
           setRecentCwds(loadedRecentCwds);
@@ -1122,6 +1150,21 @@ export function App() {
       .catch(() => undefined);
 
     ipc
+      .onPermissionRulesUpdated((rules) => {
+        if (mounted) {
+          setPermissionRules(rules);
+        }
+      })
+      .then((fn) => {
+        if (!mounted) {
+          fn();
+        } else {
+          unlistenPermissionRules = fn;
+        }
+      })
+      .catch(() => undefined);
+
+    ipc
       .onSettingsUpdated((next) => {
         if (!mounted) return;
         const clamped: DrawerSettings = {
@@ -1156,6 +1199,7 @@ export function App() {
       unlistenFocusComposer?.();
       unlistenOpenSettings?.();
       unlistenOpenSession?.();
+      unlistenPermissionRules?.();
       unlistenSettingsUpdated?.();
     };
   }, [tauriConnected]);
@@ -2147,6 +2191,19 @@ export function App() {
     setSnippets(updated);
   };
 
+  const handleDeletePermissionRule = async (
+    harnessId: string,
+    toolKind: string,
+  ) => {
+    const updated = await ipc.deletePermissionRule(harnessId, toolKind);
+    setPermissionRules(updated);
+  };
+
+  const handleClearPermissionRules = async () => {
+    const updated = await ipc.clearPermissionRules();
+    setPermissionRules(updated);
+  };
+
   const getCurrentReasoningValue = (): string | undefined => {
     const opt = (activeThread.configOptions ?? []).find(
       (o) =>
@@ -2879,6 +2936,7 @@ export function App() {
                 cwd={activeThread.cwd || settings.defaultCwd || ""}
                 cwdCopied={cwdCopied}
                 cwdChangeDisabled={activeThread.isRunning || isPickingCwd}
+                gitStatus={gitStatus}
                 recentCwds={recentCwds}
                 favorites={favorites}
                 onApplyFavorite={applyFavoritePreset}
@@ -3939,6 +3997,7 @@ export function App() {
               mcpServers={mcpServers}
               skillsOverview={skillsOverview}
               snippets={snippets}
+              permissionRules={permissionRules}
               mascotsOverview={mascotsOverview}
               isNormalWindow={isNormalWindow}
               supportsAnchoredDrawer={Boolean(drawerState.supportsAnchoredDrawer)}
@@ -3965,6 +4024,8 @@ export function App() {
               onDeleteSkill={handleDeleteSkill}
               onSaveSnippet={handleSaveSnippet}
               onDeleteSnippet={handleDeleteSnippet}
+              onDeletePermissionRule={handleDeletePermissionRule}
+              onClearPermissionRules={handleClearPermissionRules}
               onRefreshMascots={handleRefreshMascots}
               onSelectMascot={handleSelectMascot}
               onSaveMascot={handleSaveMascot}

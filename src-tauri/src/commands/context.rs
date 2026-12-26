@@ -6,8 +6,9 @@ use base64::Engine as _;
 use tauri::{State, WebviewWindow};
 
 use crate::context::{
-    default_cwd, read_image_file, resolve_file_in_cwd, scan_secrets, search_paths_in_cwd,
-    validate_absolute_cwd, ImageFileData, PathMatch, SecretFinding,
+    default_cwd, inspect_git_status, read_image_file, resolve_file_in_cwd, scan_secrets,
+    search_paths_in_cwd, validate_absolute_cwd, GitCwdStatus, ImageFileData, PathMatch,
+    SecretFinding,
 };
 use crate::drawer::AppState;
 use crate::error::{AppError, AppResult};
@@ -181,4 +182,15 @@ pub fn context_read_image_file(path: String) -> AppResult<ImageFileData> {
 #[tauri::command]
 pub fn context_scan_secrets(text: String) -> Vec<SecretFinding> {
     scan_secrets(&text)
+}
+
+#[tauri::command]
+pub async fn context_git_status(cwd: String) -> AppResult<Option<GitCwdStatus>> {
+    let trimmed = cwd.trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    tauri::async_runtime::spawn_blocking(move || inspect_git_status(Path::new(&trimmed)))
+        .await
+        .map_err(|e| AppError::Context(format!("task stato git fallito: {e}")))
 }

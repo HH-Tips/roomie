@@ -10,8 +10,9 @@ use crate::platform::current_keyring;
 use crate::providers::{
     apply_opencode_managed_fallback_at, default_opencode_global_config_path,
     discover_local_candidates, fetch_remote_models, merge_remote_models,
-    opencode_fallback_status_at, remove_opencode_managed_fallback_at, validate_provider,
-    CustomProviderConfig, CustomProviderView, LocalDiscoveryCandidate, OpencodeFallbackStatus,
+    opencode_fallback_status_at, remove_opencode_managed_fallback_at, run_agentic_smoke_test,
+    validate_provider, AgenticSmokeTestResult, CustomProviderConfig, CustomProviderView,
+    LocalDiscoveryCandidate, OpencodeFallbackStatus,
 };
 use crate::storage::StoragePaths;
 
@@ -243,5 +244,43 @@ pub fn providers_remove_opencode_fallback(
     let status = remove_opencode_managed_fallback_at(&config_path, &state_file)?;
     acp.invalidate_adapter("opencode");
     Ok(status)
+}
+
+#[tauri::command]
+pub async fn providers_test_agentic(
+    state: State<'_, Arc<AppState>>,
+    provider_id: String,
+    model_id: Option<String>,
+) -> AppResult<AgenticSmokeTestResult> {
+    let provider = state
+        .list_custom_providers()?
+        .into_iter()
+        .find(|p| p.id == provider_id)
+        .ok_or_else(|| AppError::NotFound(format!("provider remoto non trovato: {provider_id}")))?;
+    let target_model = model_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            provider
+                .models
+                .iter()
+                .find(|m| m.enabled)
+                .or_else(|| provider.models.first())
+                .map(|m| m.id.clone())
+        })
+        .ok_or_else(|| {
+            AppError::Validation("Nessun modello disponibile per eseguire il test agentico.".into())
+        })?;
+    let api_key = current_keyring()
+        .get_secret(&provider.secret_ref)
+        .ok()
+        .flatten();
+    tauri::async_runtime::spawn_blocking(move || {
+        run_agentic_smoke_test(&provider, &target_model, api_key.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::Provider(format!("errore task test agentico: {e}")))?
 }
 

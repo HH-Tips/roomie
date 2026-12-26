@@ -6,6 +6,7 @@ import {
   Download,
   FolderOpen,
   FolderSearch,
+  GitBranch,
   GitFork,
   History,
   Pencil,
@@ -28,6 +29,7 @@ import {
 } from "@/lib/history";
 import { formatMessage, useI18n } from "@/lib/i18n";
 import type {
+  GitCwdStatus,
   HarnessDescriptor,
   HistoryItem,
   HistorySearchHit,
@@ -57,6 +59,7 @@ interface WorkspaceSidebarProps {
   cwd: string;
   cwdCopied: boolean;
   cwdChangeDisabled?: boolean;
+  gitStatus?: GitCwdStatus | null;
   recentCwds?: RecentCwdEntry[];
   favorites?: PinnedFavorite[];
   onApplyFavorite?: (fav: PinnedFavorite) => void;
@@ -103,6 +106,7 @@ export function WorkspaceSidebar({
   cwd,
   cwdCopied,
   cwdChangeDisabled = false,
+  gitStatus = null,
   recentCwds = [],
   favorites = [],
   onApplyFavorite,
@@ -500,6 +504,22 @@ export function WorkspaceSidebar({
                     {cwdCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                   </button>
                 </div>
+                {gitStatus && (
+                  <div
+                    className={`cwd-git-badge${gitStatus.dirty ? " is-dirty" : ""}`}
+                    title={
+                      gitStatus.dirty
+                        ? `${gitStatus.branch} (dirty)`
+                        : gitStatus.branch
+                    }
+                  >
+                    <GitBranch size={10} aria-hidden="true" />
+                    <span className="cwd-git-branch">{gitStatus.branch}</span>
+                    {gitStatus.dirty && (
+                      <span className="cwd-git-dirty-dot" aria-hidden="true" />
+                    )}
+                  </div>
+                )}
 
                 {cwdPopoverOpen && (
                   <div

@@ -13,6 +13,7 @@ import {
   FileCode2,
   Plug,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Smile,
   Sparkles,
@@ -31,6 +32,7 @@ import {
 } from "@/components/settings/SettingsPrimitives";
 import { SkillsSettings } from "@/components/settings/SkillsSettings";
 import { SnippetsSettings } from "@/components/settings/SnippetsSettings";
+import { PermissionsSettings } from "@/components/settings/PermissionsSettings";
 import { useI18n } from "@/lib/i18n";
 import { formatIpcError } from "@/lib/ipc";
 import type {
@@ -43,6 +45,7 @@ import type {
   MascotsOverview,
   McpServerConfig,
   OpencodeFallbackStatus,
+  PermissionRuleEntry,
   PromptSnippet,
   SaveProviderResponse,
   SkillsOverview,
@@ -74,6 +77,7 @@ interface SettingsPanelProps {
   mcpServers: McpServerConfig[];
   skillsOverview: SkillsOverview;
   snippets: PromptSnippet[];
+  permissionRules: PermissionRuleEntry[];
   mascotsOverview: MascotsOverview;
   isNormalWindow: boolean;
   supportsAnchoredDrawer: boolean;
@@ -107,6 +111,8 @@ interface SettingsPanelProps {
   onDeleteSkill: (id: string) => Promise<void>;
   onSaveSnippet: (snippet: PromptSnippet) => Promise<void>;
   onDeleteSnippet: (id: string) => Promise<void>;
+  onDeletePermissionRule: (harnessId: string, toolKind: string) => Promise<void>;
+  onClearPermissionRules: () => Promise<void>;
   onRefreshMascots: () => Promise<void>;
   onSelectMascot: (id: string) => Promise<void>;
   onSaveMascot: (mascot: MascotDefinition) => Promise<void>;
@@ -130,6 +136,7 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       mcpServers,
       skillsOverview,
       snippets,
+      permissionRules,
       mascotsOverview,
       isNormalWindow,
       supportsAnchoredDrawer,
@@ -156,6 +163,8 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       onDeleteSkill,
       onSaveSnippet,
       onDeleteSnippet,
+      onDeletePermissionRule,
+      onClearPermissionRules,
       onRefreshMascots,
       onSelectMascot,
       onSaveMascot,
@@ -177,6 +186,7 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       { id: "mcp", label: t.settings.sections.mcp, icon: Plug },
       { id: "skills", label: t.settings.sections.skills, icon: BookOpen },
       { id: "snippets", label: t.settings.sections.snippets, icon: FileCode2 },
+      { id: "permissions", label: t.settings.sections.permissions, icon: ShieldCheck },
       { id: "mascot", label: t.settings.sections.mascot, icon: Smile },
     ];
 
@@ -339,6 +349,9 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       if (id === "snippets") {
         return snippets.length > 0 ? snippets.length : null;
       }
+      if (id === "permissions") {
+        return permissionRules.length > 0 ? permissionRules.length : null;
+      }
       if (id === "mascot") {
         return mascotsOverview.mascots.length > 1 ? mascotsOverview.mascots.length : null;
       }
@@ -466,6 +479,14 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
                 snippets={snippets}
                 onSaveSnippet={onSaveSnippet}
                 onDeleteSnippet={onDeleteSnippet}
+              />
+            )}
+
+            {section === "permissions" && (
+              <PermissionsSettings
+                rules={permissionRules}
+                onDeleteRule={onDeletePermissionRule}
+                onClearRules={onClearPermissionRules}
               />
             )}
 

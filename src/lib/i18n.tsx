@@ -372,7 +372,20 @@ export interface Translations {
       mcp: string;
       skills: string;
       snippets: string;
+      permissions: string;
       mascot: string;
+    };
+    permissions: {
+      intro: string;
+      advisoryTitle: string;
+      advisoryDesc: string;
+      rulesGroupTitle: string;
+      clearAll: string;
+      empty: string;
+      externalWriteLabel: string;
+      allowAlwaysBadge: string;
+      denyAlwaysBadge: string;
+      revoke: string;
     };
     snippets: {
       intro: string;
@@ -584,6 +597,9 @@ export interface Translations {
       savedWithWarning: string;
       savedAndImported: string;
       refreshedModels: string;
+      testAgentic: string;
+      testingAgentic: string;
+      testAgenticTitle: string;
     };
     mcp: {
       introPrefix: string;
@@ -1051,7 +1067,20 @@ const en: Translations = {
       mcp: "MCP",
       skills: "Skills",
       snippets: "Snippets",
+      permissions: "Permissions",
       mascot: "Mascot",
+    },
+    permissions: {
+      intro: "Inspect and revoke persistent Allow Always / Deny Always rules, including external write directory allowlists.",
+      advisoryTitle: "Cooperative protocol notice",
+      advisoryDesc: "ACP v1 is a cooperative protocol, not an OS sandbox. Agents run with your user privileges; permission rules are advisory.",
+      rulesGroupTitle: "Saved rules",
+      clearAll: "Clear all",
+      empty: "No saved permission rules yet.",
+      externalWriteLabel: "External file write",
+      allowAlwaysBadge: "Allow always",
+      denyAlwaysBadge: "Deny always",
+      revoke: "Revoke",
     },
     snippets: {
       intro: "Create reusable prompt templates invoked with custom / commands or shown in the empty state.",
@@ -1276,6 +1305,9 @@ const en: Translations = {
       savedWithWarning: "Provider '{id}' saved ({envHint}). {warning}",
       savedAndImported: "Provider '{id}' saved: {count} models imported from /models and injected into OpenCode ({envHint}).",
       refreshedModels: "Provider '{id}' updated: {count} models available from /models.",
+      testAgentic: "Test agentic",
+      testingAgentic: "Testing…",
+      testAgenticTitle: "Run a read-only smoke test for tool calling",
     },
     mcp: {
       introPrefix: "Model Context Protocol servers exposed to ACP v1 sessions and OpenCode. Default servers are managed by roomie; user servers are saved in",
@@ -1743,7 +1775,20 @@ const it: Translations = {
       mcp: "MCP",
       skills: "Skills",
       snippets: "Snippet",
+      permissions: "Permessi",
       mascot: "Mascotte",
+    },
+    permissions: {
+      intro: "Ispeziona e revoca le regole persistenti Consenti sempre / Nega sempre, inclusa l'allowlist directory per scritture esterne.",
+      advisoryTitle: "Nota sul protocollo cooperativo",
+      advisoryDesc: "ACP v1 è un protocollo cooperativo e non una sandbox OS. Gli agenti girano con i privilegi dell'utente; le regole hanno natura advisory.",
+      rulesGroupTitle: "Regole salvate",
+      clearAll: "Cancella tutto",
+      empty: "Nessuna regola permessi salvata.",
+      externalWriteLabel: "Scrittura file esterna",
+      allowAlwaysBadge: "Consenti sempre",
+      denyAlwaysBadge: "Nega sempre",
+      revoke: "Revoca",
     },
     snippets: {
       intro: "Crea template riutilizzabili richiamabili con comandi / personalizzati o dalle card nello stato vuoto.",
@@ -1968,6 +2013,9 @@ const it: Translations = {
       savedWithWarning: "Provider '{id}' salvato ({envHint}). {warning}",
       savedAndImported: "Provider '{id}' salvato: {count} modelli importati da /models e iniettati in OpenCode ({envHint}).",
       refreshedModels: "Provider '{id}' aggiornato: {count} modelli disponibili da /models.",
+      testAgentic: "Test agentico",
+      testingAgentic: "Test…",
+      testAgenticTitle: "Esegue uno smoke test read-only per il tool calling",
     },
     mcp: {
       introPrefix: "Server Model Context Protocol esposti alle sessioni ACP v1 e a OpenCode. I server predefiniti sono gestiti da roomie; i server utente sono salvati in",

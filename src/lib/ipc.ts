@@ -3,12 +3,14 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type {
   AcpStreamEvent,
+  AgenticSmokeTestResult,
   ContentBlock,
   CreateSessionResponse,
   CustomAdapterConfig,
   CustomProviderConfig,
   DrawerSettings,
   DrawerState,
+  GitCwdStatus,
   HandoffPlan,
   HarnessDescriptor,
   HistoryItem,
@@ -25,6 +27,7 @@ import type {
   PathMatch,
   PermissionDecision,
   PermissionProfile,
+  PermissionRuleEntry,
   PinnedFavorite,
   PromptSnippet,
   RecentCwdEntry,
@@ -35,6 +38,7 @@ import type {
   SkillsOverview,
   SttConfig,
   TranscriptionResult,
+  TurnUsage,
   UserQuestionRequest,
   UserQuestionResponse,
 } from "@/types";
@@ -316,13 +320,16 @@ export const ipc = {
     harnessId: string,
     sessionId: string,
     prompt: ContentBlock[],
-  ): Promise<{ text: string; stopReason: string }> {
+  ): Promise<{ text: string; stopReason: string; usage?: TurnUsage }> {
     requireTauri();
-    return invoke<{ text: string; stopReason: string }>("acp_send_prompt", {
-      harnessId,
-      sessionId,
-      prompt,
-    });
+    return invoke<{ text: string; stopReason: string; usage?: TurnUsage }>(
+      "acp_send_prompt",
+      {
+        harnessId,
+        sessionId,
+        prompt,
+      },
+    );
   },
 
   async setAcpConfigOption(
@@ -424,6 +431,27 @@ export const ipc = {
     return invoke<PromptSnippet[]>("snippets_delete", { id });
   },
 
+  async listPermissionRules(): Promise<PermissionRuleEntry[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<PermissionRuleEntry[]>("permissions_list_rules");
+  },
+
+  async deletePermissionRule(
+    harnessId: string,
+    toolKind: string,
+  ): Promise<PermissionRuleEntry[]> {
+    requireTauri();
+    return invoke<PermissionRuleEntry[]>("permissions_delete_rule", {
+      harnessId,
+      toolKind,
+    });
+  },
+
+  async clearPermissionRules(): Promise<PermissionRuleEntry[]> {
+    requireTauri();
+    return invoke<PermissionRuleEntry[]>("permissions_clear_rules");
+  },
+
   async listProviders(): Promise<CustomProviderConfig[]> {
     requireTauri();
     return invoke<CustomProviderConfig[]>("providers_list");
@@ -495,6 +523,22 @@ export const ipc = {
   async removeOpencodeFallback(): Promise<OpencodeFallbackStatus> {
     requireTauri();
     return invoke<OpencodeFallbackStatus>("providers_remove_opencode_fallback");
+  },
+
+  async testProviderAgentic(
+    providerId: string,
+    modelId?: string,
+  ): Promise<AgenticSmokeTestResult> {
+    requireTauri();
+    return invoke<AgenticSmokeTestResult>("providers_test_agentic", {
+      providerId,
+      modelId: modelId && modelId.trim() ? modelId.trim() : null,
+    });
+  },
+
+  async getGitStatus(cwd: string): Promise<GitCwdStatus | null> {
+    if (!isTauriRuntime() || !cwd.trim()) return null;
+    return invoke<GitCwdStatus | null>("context_git_status", { cwd });
   },
 
   async getDefaultCwd(): Promise<string> {
@@ -883,6 +927,20 @@ export const ipc = {
     return listen<DrawerSettings>("roomie://settings-updated", (event) => {
       handler(event.payload);
     });
+  },
+
+  async onPermissionRulesUpdated(
+    handler: (rules: PermissionRuleEntry[]) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<PermissionRuleEntry[]>(
+      "roomie://permission-rules-updated",
+      (event) => {
+        handler(event.payload);
+      },
+    );
   },
 
   async onAdaptersRestarted(handler: () => void): Promise<UnlistenFn> {

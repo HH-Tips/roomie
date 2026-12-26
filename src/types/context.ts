@@ -11,6 +11,11 @@ export interface RecentCwdEntry {
   pinned: boolean;
 }
 
+export interface GitCwdStatus {
+  branch: string;
+  dirty: boolean;
+}
+
 export interface SecretFinding {
   rule: string;
   preview: string;

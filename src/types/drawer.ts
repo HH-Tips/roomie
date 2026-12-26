@@ -3,6 +3,7 @@ import type {
   ConfigOption,
   PermissionRequestItem,
   ToolCallRecord,
+  TurnUsage,
   UserQuestionRequest,
 } from "./acp";
 
@@ -94,6 +95,13 @@ export interface MessageAttachment {
   previewDataUrl?: string;
 }
 
+/** Riepilogo compatto telemetria a fine turno. */
+export interface TurnTelemetry {
+  durationMs?: number;
+  toolCallsCount?: number;
+  usage?: TurnUsage;
+}
+
 /** Messaggio arricchito nella chat con tool call, diff e richieste permessi ACP v1. */
 export interface ChatMessage {
   id: string;
@@ -112,6 +120,7 @@ export interface ChatMessage {
   permissionRequest?: PermissionRequestItem;
   questionRequest?: UserQuestionRequest;
   attachments?: Array<MessageAttachment | string>;
+  telemetry?: TurnTelemetry;
 }
 
 /** Prompt accodato mentre un turno è in corso. */

@@ -16,6 +16,7 @@ export type SettingsSection =
   | "mcp"
   | "skills"
   | "snippets"
+  | "permissions"
   | "mascot";
 
 export interface GeneralDraft {

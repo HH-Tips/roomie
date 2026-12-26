@@ -15,6 +15,7 @@ use crate::acp::{
     AcpManager, ContentBlock, CreateSessionResponse, HarnessDescriptor, PermissionDecision,
     SessionInfo,
 };
+use crate::acp::types::TurnUsage;
 use crate::context::{default_cwd, validate_absolute_cwd};
 use crate::drawer::AppState;
 use crate::error::{AppError, AppResult};
@@ -26,6 +27,8 @@ use crate::providers::build_opencode_injection;
 pub struct AcpPromptResponse {
     pub text: String,
     pub stop_reason: String,
+    #[serde(default)]
+    pub usage: Option<TurnUsage>,
 }
 
 fn build_adapter_context(
@@ -266,7 +269,7 @@ pub async fn acp_send_prompt(
     prompt: Vec<ContentBlock>,
 ) -> AppResult<AcpPromptResponse> {
     let acp_arc = Arc::clone(&acp);
-    let (response_text, stop_reason) = tauri::async_runtime::spawn_blocking(move || {
+    let (response_text, stop_reason, usage) = tauri::async_runtime::spawn_blocking(move || {
         acp_arc.send_prompt_blocks(&harness_id, &session_id, prompt)
     })
     .await
@@ -275,6 +278,7 @@ pub async fn acp_send_prompt(
     Ok(AcpPromptResponse {
         text: response_text,
         stop_reason,
+        usage,
     })
 }
 

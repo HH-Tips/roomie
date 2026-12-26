@@ -599,6 +599,11 @@
 }
 
 /* Message Footer & Hover Actions */
+.msg-telemetry {
+  font-size: 10.5px;
+  opacity: 0.78;
+}
+
 .msg-footer-row {
   display: flex;
   align-items: center;
@@ -606,7 +611,12 @@
   min-height: 20px;
 }
 
-.msg-row.user .msg-footer-row {
+.msg-row.user .msg-telemetry {
+  font-size: 10.5px;
+  opacity: 0.78;
+}
+
+.msg-footer-row {
   flex-direction: row-reverse;
 }
 

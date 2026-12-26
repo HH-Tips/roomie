@@ -886,6 +886,39 @@ export const MessageItem = memo(function MessageItem({
                 {message.streaming ? t.message.streamingSuffix : ""}
               </span>
             )}
+            {!message.streaming && message.telemetry && (() => {
+              const parts: string[] = [];
+              if (
+                typeof message.telemetry.durationMs === "number" &&
+                message.telemetry.durationMs > 0
+              ) {
+                parts.push(
+                  message.telemetry.durationMs >= 1000
+                    ? `${(message.telemetry.durationMs / 1000).toFixed(1)}s`
+                    : `${message.telemetry.durationMs}ms`,
+                );
+              }
+              if (
+                typeof message.telemetry.toolCallsCount === "number" &&
+                message.telemetry.toolCallsCount > 0
+              ) {
+                parts.push(`${message.telemetry.toolCallsCount} tools`);
+              }
+              const tok =
+                message.telemetry.usage?.totalTokens ??
+                message.telemetry.usage?.contextUsed;
+              if (typeof tok === "number" && tok > 0) {
+                parts.push(
+                  tok >= 1000 ? `${(tok / 1000).toFixed(1)}k tok` : `${tok} tok`,
+                );
+              }
+              if (parts.length === 0) return null;
+              return (
+                <span className="msg-telemetry mono-muted">
+                  {parts.join(" · ")}
+                </span>
+              );
+            })()}
             {!message.streaming &&
               (Boolean(displayContent) ||
                 (Boolean(onReply) && resolvedAttachments.length > 0)) && (

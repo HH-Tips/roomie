@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronUp,
   Eye,
+  FlaskConical,
   KeyRound,
   Plus,
   RefreshCw,
@@ -17,9 +18,10 @@ import {
   Toggle,
 } from "@/components/settings/SettingsPrimitives";
 import { formatMessage, useI18n } from "@/lib/i18n";
-import { formatIpcError } from "@/lib/ipc";
+import { formatIpcError, ipc, isTauriRuntime } from "@/lib/ipc";
 import { buildProviderEnvVarName, validateProviderBaseUrl } from "@/lib/security";
 import type {
+  AgenticSmokeTestResult,
   CustomProviderConfig,
   ProviderProtocol,
   SaveProviderResponse,
@@ -58,6 +60,10 @@ export function ProvidersSettings({
   const [pNotice, setPNotice] = useState<string | null>(null);
   const [savingProvider, setSavingProvider] = useState(false);
   const [refreshingProviderId, setRefreshingProviderId] = useState<string | null>(null);
+  const [testingAgenticId, setTestingAgenticId] = useState<string | null>(null);
+  const [agenticResultByProvider, setAgenticResultByProvider] = useState<
+    Record<string, AgenticSmokeTestResult | { error: string }>
+  >({});
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({});
   const [providerModelFilter, setProviderModelFilter] = useState<Record<string, string>>({});
 
@@ -166,6 +172,21 @@ export function ProvidersSettings({
     }
   };
 
+  const handleTestAgentic = async (providerId: string, modelId?: string) => {
+    setTestingAgenticId(providerId);
+    try {
+      const res = await ipc.testProviderAgentic(providerId, modelId);
+      setAgenticResultByProvider((prev) => ({ ...prev, [providerId]: res }));
+    } catch (err) {
+      setAgenticResultByProvider((prev) => ({
+        ...prev,
+        [providerId]: { error: formatIpcError(err) },
+      }));
+    } finally {
+      setTestingAgenticId(null);
+    }
+  };
+
   return (
     <div className="settings-stack">
       <header className="settings-section-header">
@@ -217,6 +238,22 @@ export function ProvidersSettings({
                         ? t.settings.providers.keySaved
                         : t.settings.providers.noKey}
                     </span>
+                    {isTauriRuntime() && totalCount > 0 && (
+                      <button
+                        type="button"
+                        className="btn-secondary is-compact"
+                        disabled={testingAgenticId === p.id}
+                        title={t.settings.providers.testAgenticTitle}
+                        onClick={() => void handleTestAgentic(p.id)}
+                      >
+                        <FlaskConical size={12} aria-hidden="true" />
+                        <span>
+                          {testingAgenticId === p.id
+                            ? t.settings.providers.testingAgentic
+                            : t.settings.providers.testAgentic}
+                        </span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="ctrl-btn icon-only"
@@ -280,6 +317,23 @@ export function ProvidersSettings({
                     </button>
                   </div>
                 </div>
+
+                {agenticResultByProvider[p.id] && (() => {
+                  const res = agenticResultByProvider[p.id];
+                  if ("error" in res) {
+                    return (
+                      <div className="inline-error" role="alert">
+                        <ShieldAlert size={12} aria-hidden="true" />
+                        <span>{res.error}</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className={res.ok ? "inline-ok" : "setting-desc"}>
+                      {res.summary} · <code>{res.modelId}</code> · {res.latencyMs}ms
+                    </div>
+                  );
+                })()}
 
                 {isExpanded && totalCount > 0 && (
                   <div className="provider-models-panel">

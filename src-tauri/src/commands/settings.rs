@@ -10,6 +10,7 @@ use crate::drawer::{AppState, DrawerSettings};
 use crate::error::AppResult;
 use crate::mascot::{MascotDefinition, MascotsOverview, MASCOTS_UPDATED_EVENT};
 use crate::platform::{current_autostart, parse_hotkey_spec, GlobalHotkeyBackend, PlatformOverlay};
+use crate::storage::db::PermissionRuleEntry;
 use crate::storage::{PinnedFavorite, PromptSnippet};
 
 #[tauri::command]
@@ -328,4 +329,34 @@ pub fn snippets_delete(
     id: String,
 ) -> AppResult<Vec<PromptSnippet>> {
     state.delete_prompt_snippet(&id)
+}
+
+#[tauri::command]
+pub fn permissions_list_rules(
+    state: State<'_, Arc<AppState>>,
+) -> AppResult<Vec<PermissionRuleEntry>> {
+    state.list_permission_rules()
+}
+
+#[tauri::command]
+pub fn permissions_delete_rule(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    harness_id: String,
+    tool_kind: String,
+) -> AppResult<Vec<PermissionRuleEntry>> {
+    if let Some(dir_str) = tool_kind.strip_prefix("external_write:") {
+        acp.revoke_write_allowlist_dir(&harness_id, std::path::Path::new(dir_str));
+    }
+    state.delete_permission_rule(&harness_id, &tool_kind)
+}
+
+#[tauri::command]
+pub fn permissions_clear_rules(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+) -> AppResult<Vec<PermissionRuleEntry>> {
+    state.clear_permission_rules()?;
+    acp.clear_all_write_allowlists();
+    Ok(Vec::new())
 }

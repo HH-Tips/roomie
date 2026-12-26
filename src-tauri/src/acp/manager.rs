@@ -8,13 +8,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::acp::adapters::{build_default_registry, resolve_binary, AdapterContext, HarnessAdapter};
 use crate::acp::client::{
     normalize_available_commands, normalize_config_options, AcpSubprocessClient, EventSink,
-    PermissionProfileProvider,
+    PermissionProfileProvider, PermissionRuleHooks,
 };
 use crate::acp::screen_mcp::ScreenCaptureBridge;
 use crate::acp::skills_mcp::SkillsMcpBridge;
 use crate::acp::types::{
     AcpStreamEvent, AdapterConnectionState, ContentBlock, CreateSessionResponse,
     CustomAdapterConfig, HarnessDescriptor, McpServerConfig, PermissionDecision, SessionInfo,
+    TurnUsage,
 };
 use crate::context::validate_absolute_cwd;
 use crate::drawer::PermissionProfile;
@@ -75,6 +76,7 @@ pub struct AcpManager {
     user_mcp_servers: Mutex<Vec<McpServerConfig>>,
     event_sink: Mutex<EventSink>,
     permission_profile_provider: Mutex<PermissionProfileProvider>,
+    permission_rule_hooks: Mutex<PermissionRuleHooks>,
     screen_bridge: Mutex<Option<Arc<ScreenCaptureBridge>>>,
     skills_bridge: Mutex<Option<Arc<SkillsMcpBridge>>>,
 }
@@ -99,6 +101,7 @@ impl AcpManager {
             user_mcp_servers: Mutex::new(Vec::new()),
             event_sink: Mutex::new(Arc::new(|_| {})),
             permission_profile_provider: Mutex::new(Arc::new(|| PermissionProfile::Ask)),
+            permission_rule_hooks: Mutex::new(PermissionRuleHooks::default()),
             screen_bridge: Mutex::new(None),
             skills_bridge: Mutex::new(None),
         }
@@ -211,6 +214,28 @@ impl AcpManager {
         }
     }
 
+    pub fn set_permission_rule_hooks(&self, hooks: PermissionRuleHooks) {
+        if let Ok(mut guard) = self.permission_rule_hooks.lock() {
+            *guard = hooks;
+        }
+    }
+
+    pub fn revoke_write_allowlist_dir(&self, harness_id: &str, dir: &Path) {
+        if let Ok(clients) = self.clients.lock() {
+            if let Some(client) = clients.get(harness_id) {
+                client.revoke_allowed_write_dir(dir);
+            }
+        }
+    }
+
+    pub fn clear_all_write_allowlists(&self) {
+        if let Ok(clients) = self.clients.lock() {
+            for client in clients.values() {
+                client.clear_allowed_write_dirs();
+            }
+        }
+    }
+
     fn current_hooks(&self) -> (EventSink, PermissionProfileProvider) {
         let sink = self
             .event_sink
@@ -223,6 +248,13 @@ impl AcpManager {
             .map(|g| Arc::clone(&g))
             .unwrap_or_else(|_| Arc::new(|| PermissionProfile::Ask));
         (sink, perm)
+    }
+
+    fn current_rule_hooks(&self) -> PermissionRuleHooks {
+        self.permission_rule_hooks
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
     }
 
     pub fn list_harnesses(&self) -> AppResult<Vec<HarnessDescriptor>> {
@@ -465,10 +497,12 @@ impl AcpManager {
         let adapter = self.find_adapter(harness_id)?;
         let spec = adapter.spawn_spec(ctx, cwd)?;
         let (sink, perm_provider) = self.current_hooks();
-        let client = Arc::new(AcpSubprocessClient::with_hooks(
+        let rule_hooks = self.current_rule_hooks();
+        let client = Arc::new(AcpSubprocessClient::with_hooks_and_rules(
             harness_id,
             sink,
             perm_provider,
+            rule_hooks,
         ));
         client.spawn_and_initialize(&spec)?;
 
@@ -905,7 +939,7 @@ impl AcpManager {
         harness_id: &str,
         session_id: &str,
         blocks: Vec<ContentBlock>,
-    ) -> AppResult<(String, String)> {
+    ) -> AppResult<(String, String, Option<TurnUsage>)> {
         {
             let mut running = self
                 .running_sessions
@@ -1001,7 +1035,7 @@ impl AcpManager {
             false
         };
 
-        let result = client.send_prompt_blocks(session_id, blocks);
+        let result = client.send_prompt_blocks_with_usage(session_id, blocks);
 
         if result.is_err() && injected_formatting_hint {
             if let Ok(mut meta) = self.session_meta.lock() {
@@ -1044,13 +1078,14 @@ impl AcpManager {
         session_id: &str,
         text: &str,
     ) -> AppResult<(String, String)> {
-        self.send_prompt_blocks(
+        let (text, stop_reason, _) = self.send_prompt_blocks(
             harness_id,
             session_id,
             vec![ContentBlock::Text {
                 text: text.to_string(),
             }],
-        )
+        )?;
+        Ok((text, stop_reason))
     }
 
     pub fn set_config_option(

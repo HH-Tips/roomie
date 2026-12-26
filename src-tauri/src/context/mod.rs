@@ -34,13 +34,74 @@ pub struct PathMatch {
     pub is_dir: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretFinding {
     pub rule: String,
     pub preview: String,
     pub start: usize,
     pub end: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCwdStatus {
+    pub branch: String,
+    pub dirty: bool,
+}
+
+/// Ispeziona in sola lettura il branch Git corrente e lo stato dirty della `cwd`.
+/// Restituisce `None` se `git` non è disponibile o la directory non è un repository Git.
+pub fn inspect_git_status(cwd: &Path) -> Option<GitCwdStatus> {
+    if !cwd.exists() || !cwd.is_dir() {
+        return None;
+    }
+    let mut branch_cmd = std::process::Command::new("git");
+    crate::platform::hide_console_window(&mut branch_cmd);
+    let branch_out = branch_cmd
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .ok()?;
+    if !branch_out.status.success() {
+        return None;
+    }
+    let mut branch = String::from_utf8_lossy(&branch_out.stdout)
+        .trim()
+        .to_string();
+    if branch.is_empty() {
+        return None;
+    }
+    if branch == "HEAD" {
+        let mut sha_cmd = std::process::Command::new("git");
+        crate::platform::hide_console_window(&mut sha_cmd);
+        if let Ok(sha_out) = sha_cmd
+            .arg("-C")
+            .arg(cwd)
+            .args(["rev-parse", "--short", "HEAD"])
+            .output()
+        {
+            if sha_out.status.success() {
+                let sha = String::from_utf8_lossy(&sha_out.stdout).trim().to_string();
+                if !sha.is_empty() {
+                    branch = format!("@{sha}");
+                }
+            }
+        }
+    }
+
+    let mut status_cmd = std::process::Command::new("git");
+    crate::platform::hide_console_window(&mut status_cmd);
+    let dirty = status_cmd
+        .arg("-C")
+        .arg(cwd)
+        .args(["status", "--porcelain", "--untracked-files=normal"])
+        .output()
+        .ok()
+        .is_some_and(|out| out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty());
+
+    Some(GitCwdStatus { branch, dirty })
 }
 
 /// Restituisce la directory home di default (`$HOME` su Linux, `%USERPROFILE%` su Windows).
@@ -816,6 +877,13 @@ mod tests {
         assert!(read_image_file(&txt_path).is_err());
         assert!(read_image_file(Path::new("relative/sample.png")).is_err());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inspect_git_status_returns_none_for_non_git_dir() {
+        let dir = make_temp_dir("non-git");
+        assert!(inspect_git_status(&dir).is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 }

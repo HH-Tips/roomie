@@ -548,6 +548,65 @@ impl AppState {
         Ok(updated)
     }
 
+    pub fn list_permission_rules(&self) -> AppResult<Vec<crate::storage::db::PermissionRuleEntry>> {
+        let _io_guard = self
+            .history_io_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        let Some(ref db_path) = self.roomie_db else {
+            return Ok(Vec::new());
+        };
+        crate::storage::db::list_permission_rules_sqlite(db_path)
+    }
+
+    pub fn upsert_permission_rule(
+        &self,
+        harness_id: &str,
+        tool_kind: &str,
+        decision: &str,
+    ) -> AppResult<Vec<crate::storage::db::PermissionRuleEntry>> {
+        let _io_guard = self
+            .history_io_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        let Some(ref db_path) = self.roomie_db else {
+            return Ok(Vec::new());
+        };
+        let now_ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        crate::storage::db::upsert_permission_rule_sqlite(
+            db_path, harness_id, tool_kind, decision, now_ts,
+        )
+    }
+
+    pub fn delete_permission_rule(
+        &self,
+        harness_id: &str,
+        tool_kind: &str,
+    ) -> AppResult<Vec<crate::storage::db::PermissionRuleEntry>> {
+        let _io_guard = self
+            .history_io_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        let Some(ref db_path) = self.roomie_db else {
+            return Ok(Vec::new());
+        };
+        crate::storage::db::delete_permission_rule_sqlite(db_path, harness_id, tool_kind)
+    }
+
+    pub fn clear_permission_rules(&self) -> AppResult<()> {
+        let _io_guard = self
+            .history_io_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        let Some(ref db_path) = self.roomie_db else {
+            return Ok(());
+        };
+        crate::storage::db::clear_permission_rules_sqlite(db_path)
+    }
+
     pub fn list_custom_providers(&self) -> AppResult<Vec<CustomProviderConfig>> {
         self.custom_providers
             .lock()

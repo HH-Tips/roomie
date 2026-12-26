@@ -1439,8 +1439,9 @@ export function useAcpSessions({
     };
 
     const snapshotAttachments = [...activeAttachments];
+    const turnStartedAt = Date.now();
 
-    const nowMs = Date.now();
+    const nowMs = turnStartedAt;
     setHistory((prev) =>
       prev.map((item) =>
         item.id === threadId
@@ -1691,9 +1692,16 @@ export function useAcpSessions({
 
         const response = await ipc.sendAcpPrompt(harnessId, liveSessionId, blocks);
 
+        const turnDurationMs = Math.max(1, Date.now() - turnStartedAt);
         setHistory((prev) =>
           prev.map((item) => {
             if (item.id !== threadId) return item;
+            const totalToolCallsInTurn = item.messages.reduce((acc, m) => {
+              if (m.id === placeholderId || (m.role === "assistant" && m.streaming)) {
+                return acc + (m.toolCalls?.length ?? 0);
+              }
+              return acc;
+            }, 0);
             return {
               ...item,
               isRunning: false,
@@ -1725,6 +1733,11 @@ export function useAcpSessions({
                   content: finalContent,
                   streaming: false,
                   loadingLabel: undefined,
+                  telemetry: {
+                    durationMs: turnDurationMs,
+                    toolCallsCount: totalToolCallsInTurn,
+                    ...(response.usage ? { usage: response.usage } : {}),
+                  },
                 };
               }),
             };

@@ -234,20 +234,20 @@ roomie/
 │   └── screenshots/            # Italian screenshots used in the Italian README section
 │       └── en/                 # English screenshots used in the English README section
 ├── src/                        # React + TypeScript + Vite frontend
-│   ├── components/             # BitMascot, CollapsedHandle, ContextMenu, CustomSelect,
-│   │   │                       # HandoffModal, MascotDeleteModal, MascotEditModal,
+│   ├── components/             # BitMascot, CollapsedHandle, CommandPaletteModal, ContextMenu,
+│   │   │                       # CustomSelect, HandoffModal, MascotDeleteModal, MascotEditModal,
 │   │   │                       # McpDeleteModal, McpSaveModal, MessageAttachments,
 │   │   │                       # MessageItem, RichMessageContent, SettingsPanel,
 │   │   │                       # SkillDeleteModal, TooltipOverlay, UnsavedSettingsModal,
 │   │   │                       # WorkspaceSidebar
 │   │   └── settings/           # GeneralSettings, HarnessesSettings, ProvidersSettings,
-│   │                           # McpSettings, SkillsSettings, MascotSettings,
-│   │                           # SettingsPrimitives
+│   │                           # McpSettings, SkillsSettings, SnippetsSettings,
+│   │                           # PermissionsSettings, MascotSettings, SettingsPrimitives
 │   ├── hooks/                  # useAcpSessions, useContextMenu, useDrawerLifecycle,
 │   │                           # useModalFocusTrap
-│   ├── lib/                    # attachments, commandArgs, composerList, history, i18n (en/it),
-│   │                           # ipc (single Tauri wrapper), mascotEmotion, mascotValidation,
-│   │                           # security (+ Vitest *.test.ts unit tests)
+│   ├── lib/                    # attachments, commandArgs, composerList, diff, exportMarkdown,
+│   │                           # history, i18n (en/it), ipc (single Tauri wrapper),
+│   │                           # mascotEmotion, mascotValidation, security (+ Vitest *.test.ts)
 │   ├── styles/                 # Modular CSS (tokens, shell, chat, settings, overlays)
 │   ├── types/                  # TS types mirrored with Rust (drawer, acp, providers, context, mascot)
 │   ├── App.tsx                 # Drawer shell + lazy modals/settings orchestration

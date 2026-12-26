@@ -99,6 +99,21 @@ export interface PermissionRequestItem {
   resolved?: PermissionDecision;
 }
 
+export interface PermissionRuleEntry {
+  harnessId: string;
+  toolKind: string;
+  decision: string;
+  updatedAt: number;
+}
+
+export interface TurnUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  contextUsed?: number;
+  contextLimit?: number;
+}
+
 export interface HarnessDescriptor {
   id: string;
   displayName: string;
@@ -140,7 +155,12 @@ export type AcpStreamEvent =
     }
   | { kind: "session_info_updated"; sessionId: string; title: string }
   | { kind: "permission_requested"; request: PermissionRequestItem }
-  | { kind: "prompt_completed"; sessionId: string; stopReason: string }
+  | {
+      kind: "prompt_completed";
+      sessionId: string;
+      stopReason: string;
+      usage?: TurnUsage;
+    }
   | {
       kind: "adapter_state_changed";
       harnessId: string;

@@ -28,6 +28,16 @@ pub struct RecentCwdEntry {
     pub pinned: bool,
 }
 
+/// Regola permesso persistita per `(harness_id, tool_kind)` in `roomie.db`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionRuleEntry {
+    pub harness_id: String,
+    pub tool_kind: String,
+    pub decision: String,
+    pub updated_at: i64,
+}
+
 /// Schema DDL canonico per `roomie.db`.
 pub const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS sessions (
@@ -764,6 +774,106 @@ pub fn remove_recent_cwd_sqlite(_db_path: &Path, _path: &str) -> AppResult<Vec<R
     Ok(Vec::new())
 }
 
+#[cfg(feature = "sqlite")]
+pub fn list_permission_rules_sqlite(db_path: &Path) -> AppResult<Vec<PermissionRuleEntry>> {
+    let conn = initialize_db(db_path)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT harness_id, tool_kind, decision, updated_at FROM permission_rules \
+             ORDER BY updated_at DESC",
+        )
+        .map_err(|e| crate::error::AppError::Storage(format!("query permission_rules fallita: {e}")))?;
+    let iter = stmt
+        .query_map([], |row| {
+            Ok(PermissionRuleEntry {
+                harness_id: row.get(0)?,
+                tool_kind: row.get(1)?,
+                decision: row.get(2)?,
+                updated_at: row.get(3)?,
+            })
+        })
+        .map_err(|e| crate::error::AppError::Storage(format!("lettura permission_rules fallita: {e}")))?;
+    let mut out = Vec::new();
+    for row in iter {
+        out.push(row.map_err(|e| {
+            crate::error::AppError::Storage(format!("decodifica permission_rules fallita: {e}"))
+        })?);
+    }
+    Ok(out)
+}
+
+#[cfg(feature = "sqlite")]
+pub fn upsert_permission_rule_sqlite(
+    db_path: &Path,
+    harness_id: &str,
+    tool_kind: &str,
+    decision: &str,
+    now_ts: i64,
+) -> AppResult<Vec<PermissionRuleEntry>> {
+    let conn = initialize_db(db_path)?;
+    conn.execute(
+        "INSERT INTO permission_rules (harness_id, tool_kind, decision, updated_at) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(harness_id, tool_kind) DO UPDATE SET decision = excluded.decision, updated_at = excluded.updated_at",
+        rusqlite::params![harness_id, tool_kind, decision, now_ts],
+    )
+    .map_err(|e| crate::error::AppError::Storage(format!("salvataggio permission_rules fallito: {e}")))?;
+    list_permission_rules_sqlite(db_path)
+}
+
+#[cfg(feature = "sqlite")]
+pub fn delete_permission_rule_sqlite(
+    db_path: &Path,
+    harness_id: &str,
+    tool_kind: &str,
+) -> AppResult<Vec<PermissionRuleEntry>> {
+    let conn = initialize_db(db_path)?;
+    conn.execute(
+        "DELETE FROM permission_rules WHERE harness_id = ?1 AND tool_kind = ?2",
+        rusqlite::params![harness_id, tool_kind],
+    )
+    .map_err(|e| crate::error::AppError::Storage(format!("rimozione permission_rules fallita: {e}")))?;
+    list_permission_rules_sqlite(db_path)
+}
+
+#[cfg(feature = "sqlite")]
+pub fn clear_permission_rules_sqlite(db_path: &Path) -> AppResult<()> {
+    let conn = initialize_db(db_path)?;
+    conn.execute("DELETE FROM permission_rules", [])
+        .map_err(|e| crate::error::AppError::Storage(format!("pulizia permission_rules fallita: {e}")))?;
+    Ok(())
+}
+
+#[cfg(not(feature = "sqlite"))]
+pub fn list_permission_rules_sqlite(_db_path: &Path) -> AppResult<Vec<PermissionRuleEntry>> {
+    Ok(Vec::new())
+}
+
+#[cfg(not(feature = "sqlite"))]
+pub fn upsert_permission_rule_sqlite(
+    _db_path: &Path,
+    _harness_id: &str,
+    _tool_kind: &str,
+    _decision: &str,
+    _now_ts: i64,
+) -> AppResult<Vec<PermissionRuleEntry>> {
+    Ok(Vec::new())
+}
+
+#[cfg(not(feature = "sqlite"))]
+pub fn delete_permission_rule_sqlite(
+    _db_path: &Path,
+    _harness_id: &str,
+    _tool_kind: &str,
+) -> AppResult<Vec<PermissionRuleEntry>> {
+    Ok(Vec::new())
+}
+
+#[cfg(not(feature = "sqlite"))]
+pub fn clear_permission_rules_sqlite(_db_path: &Path) -> AppResult<()> {
+    Ok(())
+}
+
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use super::*;
@@ -921,6 +1031,44 @@ mod tests {
 
         let after_rm = remove_recent_cwd_sqlite(&db_path, "/tmp/c").expect("remove c");
         assert_eq!(after_rm.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn permission_rules_roundtrip_update_delete_and_clear() {
+        let dir = std::env::temp_dir().join(format!(
+            "roomie-sqlite-perms-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let db_path = dir.join("roomie.db");
+
+        upsert_permission_rule_sqlite(&db_path, "opencode", "shell", "allow_always", 100)
+            .expect("insert shell");
+        upsert_permission_rule_sqlite(
+            &db_path,
+            "opencode",
+            "external_write:/tmp/out",
+            "reject_always",
+            200,
+        )
+        .expect("insert write");
+        let updated =
+            upsert_permission_rule_sqlite(&db_path, "opencode", "shell", "reject_always", 300)
+                .expect("update shell");
+        assert_eq!(updated.len(), 2);
+        assert_eq!(updated[0].tool_kind, "shell");
+        assert_eq!(updated[0].decision, "reject_always");
+
+        let after_del =
+            delete_permission_rule_sqlite(&db_path, "opencode", "shell").expect("delete shell");
+        assert_eq!(after_del.len(), 1);
+        assert_eq!(after_del[0].tool_kind, "external_write:/tmp/out");
+
+        clear_permission_rules_sqlite(&db_path).expect("clear");
+        assert!(list_permission_rules_sqlite(&db_path)
+            .expect("list empty")
+            .is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

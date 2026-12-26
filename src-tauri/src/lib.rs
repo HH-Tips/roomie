@@ -30,6 +30,7 @@ pub const FOCUS_COMPOSER_EVENT: &str = "roomie://focus-composer";
 pub const OPEN_SETTINGS_EVENT: &str = "roomie://open-settings";
 pub const OPEN_SESSION_EVENT: &str = "roomie://open-session";
 pub const SETTINGS_UPDATED_EVENT: &str = "roomie://settings-updated";
+pub const PERMISSION_RULES_UPDATED_EVENT: &str = "roomie://permission-rules-updated";
 pub const ADAPTERS_RESTARTED_EVENT: &str = "roomie://adapters-restarted";
 
 pub struct TrayMenuHandles {
@@ -312,6 +313,58 @@ pub fn run() {
             let acp_for_notify = Arc::clone(&acp_for_setup);
             let overlay_for_notify = Arc::clone(&overlay_for_setup);
 
+            let state_lookup = Arc::clone(&state_for_setup);
+            let state_save_rule = Arc::clone(&state_for_setup);
+            let state_list_write = Arc::clone(&state_for_setup);
+            let app_for_rules = app.handle().clone();
+            let parse_rule_decision = |raw: &str| match raw {
+                "allow_always" => Some(crate::acp::PermissionDecision::AllowAlways),
+                "reject_always" => Some(crate::acp::PermissionDecision::RejectAlways),
+                _ => None,
+            };
+            acp_for_setup.set_permission_rule_hooks(crate::acp::client::PermissionRuleHooks {
+                lookup_rule: Arc::new(move |harness_id, tool_kind| {
+                    state_lookup
+                        .list_permission_rules()
+                        .ok()
+                        .and_then(|rules| {
+                            rules
+                                .into_iter()
+                                .find(|r| r.harness_id == harness_id && r.tool_kind == tool_kind)
+                        })
+                        .and_then(|r| parse_rule_decision(&r.decision))
+                }),
+                save_rule: Arc::new(move |harness_id, tool_kind, decision| {
+                    let dec_str = match decision {
+                        crate::acp::PermissionDecision::AllowAlways => "allow_always",
+                        crate::acp::PermissionDecision::RejectAlways => "reject_always",
+                        _ => return,
+                    };
+                    if let Ok(updated) =
+                        state_save_rule.upsert_permission_rule(harness_id, tool_kind, dec_str)
+                    {
+                        let _ = app_for_rules.emit(PERMISSION_RULES_UPDATED_EVENT, &updated);
+                    }
+                }),
+                list_write_rules: Arc::new(move |harness_id| {
+                    state_list_write
+                        .list_permission_rules()
+                        .ok()
+                        .map(|rules| {
+                            rules
+                                .into_iter()
+                                .filter(|r| r.harness_id == harness_id)
+                                .filter_map(|r| {
+                                    let dir_str = r.tool_kind.strip_prefix("external_write:")?;
+                                    let dec = parse_rule_decision(&r.decision)?;
+                                    Some((std::path::PathBuf::from(dir_str), dec))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                }),
+            });
+
             acp_for_setup.set_event_sink(Arc::new(move |event: AcpStreamEvent| {
                 let _ = app_handle.emit(ACP_STREAM_EVENT, &event);
 
@@ -325,6 +378,7 @@ pub fn run() {
                     AcpStreamEvent::PromptCompleted {
                         session_id,
                         stop_reason,
+                        ..
                     } if stop_reason != "cancelled" => (
                         Some(NotificationEventKind::TaskCompleted),
                         String::new(),
@@ -982,6 +1036,9 @@ pub fn run() {
             commands::settings::snippets_list,
             commands::settings::snippets_save,
             commands::settings::snippets_delete,
+            commands::settings::permissions_list_rules,
+            commands::settings::permissions_delete_rule,
+            commands::settings::permissions_clear_rules,
             commands::acp::acp_list_harnesses,
             commands::acp::acp_list_sessions,
             commands::acp::acp_close_session,
@@ -1009,6 +1066,7 @@ pub fn run() {
             commands::providers::providers_opencode_fallback_status,
             commands::providers::providers_apply_opencode_fallback,
             commands::providers::providers_remove_opencode_fallback,
+            commands::providers::providers_test_agentic,
             commands::context::context_default_cwd,
             commands::context::context_pick_directory,
             commands::context::context_capture_region,
@@ -1020,6 +1078,7 @@ pub fn run() {
             commands::context::context_resolve_file_in_cwd,
             commands::context::context_read_image_file,
             commands::context::context_scan_secrets,
+            commands::context::context_git_status,
             commands::handoff::handoff_preview,
             commands::handoff::handoff_open_terminal,
             commands::handoff::handoff_open_ide,

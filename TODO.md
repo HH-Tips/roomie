@@ -4,12 +4,14 @@ Backlog di miglioramenti, roadmap delle prossime feature e attività completate 
 
 ## Roadmap — Prossime feature
 
-### Sicurezza, trasparenza e controllo operativo
-- [ ] **Regole permessi persistenti e gestione allowlist** (`src-tauri/src/storage/db.rs`, `src-tauri/src/acp/client.rs`, `src/components/SettingsPanel.tsx`): persistere in `permission_rules` le scelte *Consenti sempre / Nega sempre* (inclusa allowlist directory per `fs/write_text_file`) con vista in Impostazioni per ispezionarle e revocarle.
-- [ ] **Smoke test agentico read-only per Provider Remoti** (`src-tauri/src/providers/mod.rs`, `src/components/settings/ProvidersSettings.tsx`): pulsante **Test agentico** per verificare il tool calling read-only sui modelli API custom.
-- [ ] **Badge branch Git sulla `cwd` e telemetria di turno** (`src-tauri/src/context/mod.rs`, `src/components/WorkspaceSidebar.tsx`, `src/components/MessageItem.tsx`): indicatore passivo del branch Git corrente (e stato dirty) nella pillola `cwd`, più riepilogo compatto a fine turno (durata, numero tool call e uso contesto/token quando esposto dall'harness).
+Tutti gli item pianificati nella roadmap sono stati completati.
 
 ## Completati
+
+### Sicurezza, trasparenza e controllo operativo
+- [x] **Regole permessi persistenti e gestione allowlist** (`src-tauri/src/storage/db.rs`, `src-tauri/src/drawer/mod.rs`, `src-tauri/src/acp/client.rs`, `src-tauri/src/acp/manager.rs`, `src-tauri/src/commands/settings.rs`, `src/components/settings/PermissionsSettings.tsx`, `src/components/SettingsPanel.tsx`, `src/App.tsx`): persistite in SQLite `permission_rules` le scelte *Consenti sempre / Nega sempre* (incluse directory `external_write:` per `fs/write_text_file`) con tab Impostazioni *Permessi* per ispezionarle e revocarle.
+- [x] **Smoke test agentico read-only per Provider Remoti** (`src-tauri/src/providers/mod.rs`, `src-tauri/src/commands/providers.rs`, `src/components/settings/ProvidersSettings.tsx`): aggiunto pulsante **Test agentico** per verificare in sola lettura il tool calling su endpoint OpenAI- e Anthropic-compatibili con latenza e test mock `TcpListener`.
+- [x] **Badge branch Git sulla `cwd` e telemetria di turno** (`src-tauri/src/context/mod.rs`, `src-tauri/src/commands/context.rs`, `src-tauri/src/acp/types.rs`, `src-tauri/src/acp/client.rs`, `src/hooks/useAcpSessions.ts`, `src/components/WorkspaceSidebar.tsx`, `src/components/MessageItem.tsx`): indicatore passivo branch Git + pallino dirty sotto la pillola `cwd` e riepilogo compatto a fine turno (durata, numero tool call e token/contesto quando esposti dall'harness).
 
 ### Produttività e UX
 - [x] **Coda messaggi durante turno attivo (Prompt Queue)** (`src/types/drawer.ts`, `src/hooks/useAcpSessions.ts`, `src/App.tsx`, `src/styles/chat.css`): accodamento automatico di follow-up durante lo streaming con chip modificabili/eliminabili sopra il composer e invio automatico alla conclusione del turno (non su `cancelled` o errore).
