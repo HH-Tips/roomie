@@ -62,6 +62,11 @@ pub fn context_untrack_temp_cwd(state: State<'_, Arc<AppState>>, path: String) -
 }
 
 #[tauri::command]
+pub fn context_check_temp_cwds_exist(paths: Vec<String>) -> Vec<String> {
+    crate::context::filter_existing_temp_chat_dirs(&paths)
+}
+
+#[tauri::command]
 pub async fn context_pick_directory(
     window: WebviewWindow,
     state: State<'_, Arc<AppState>>,

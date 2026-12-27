@@ -98,6 +98,7 @@ import {
   findLastStreamingIndex,
   nowTime,
   sanitizeHistoryForPersistence,
+  sanitizeTempHistoryForPersistence,
   sortHarnessesByOrder,
 } from "@/lib/history";
 import {
@@ -298,6 +299,8 @@ export function App() {
     }
   }, [sidebarWidth]);
   const [searchFocusTick, setSearchFocusTick] = useState(0);
+  const [sidebarHistoryView, setSidebarHistoryView] = useState<"saved" | "temporary">("saved");
+  const lastSavedTempJsonRef = useRef<string | null>(null);
   const [historyQuery, setHistoryQuery] = useState("");
   const [historySearchHits, setHistorySearchHits] = useState<
     Record<string, HistorySearchHit> | undefined
@@ -496,6 +499,8 @@ export function App() {
     handleNewChat,
     handleNewTemporaryChat,
     handleSaveTemporarySession,
+    handleClearTemporarySessions,
+    pruneMissingTempSessions,
     handleSelectSession,
     handleSelectHarness,
     handlePreconnectSession,
@@ -811,9 +816,23 @@ export function App() {
       void ipc
         .saveHistory(sanitizeHistoryForPersistence(history))
         .catch(() => undefined);
+      const tempSnapshot = sanitizeTempHistoryForPersistence(history);
+      const tempJson = JSON.stringify(tempSnapshot);
+      if (tempJson !== lastSavedTempJsonRef.current) {
+        lastSavedTempJsonRef.current = tempJson;
+        void ipc.saveTempHistory(tempSnapshot).catch(() => undefined);
+      }
     }, 350);
     return () => window.clearTimeout(timer);
   }, [history, tauriConnected]);
+
+  useEffect(() => {
+    if (!tauriConnected || !historyHydratedRef.current) return;
+    if (drawerState.isOpen || sidebarHistoryView === "temporary") {
+      void pruneMissingTempSessions();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tauriConnected, drawerState.isOpen, sidebarHistoryView]);
 
   useEffect(() => {
     if (!tauriConnected) {
@@ -859,6 +878,7 @@ export function App() {
       ipc.listSkills(),
       ipc.listMascots(),
       ipc.loadHistory(),
+      ipc.loadTempHistory().catch(() => []),
       ipc.getSttConfig().catch(() => null),
       ipc.hasSttApiKey().catch(() => false),
     ])
@@ -879,6 +899,7 @@ export function App() {
           loadedSkills,
           loadedMascots,
           loadedHistory,
+          loadedTempHistory,
           loadedSttConfig,
           loadedSttHasKey,
         ]) => {
@@ -960,14 +981,26 @@ export function App() {
                   item.messages.length > 0,
               )
             : [];
+          const validLoadedTempHistory = Array.isArray(loadedTempHistory)
+            ? loadedTempHistory.filter(
+                (item): item is HistoryItem =>
+                  Boolean(item) &&
+                  typeof item.id === "string" &&
+                  Boolean(item.temporary) &&
+                  Array.isArray(item.messages) &&
+                  item.messages.length > 0,
+              )
+            : [];
+          const restoredTemp = sanitizeTempHistoryForPersistence(validLoadedTempHistory);
+          lastSavedTempJsonRef.current = JSON.stringify(restoredTemp);
 
           if (validLoadedHistory.length > 0) {
             const restored = sanitizeHistoryForPersistence(validLoadedHistory);
-            setHistory(restored);
+            setHistory([...restored, ...restoredTemp]);
             setActiveHistoryId(restored[0].id);
           } else {
-            setHistory((prev) =>
-              prev.map((item, idx) =>
+            setHistory((prev) => {
+              const initial = prev.map((item, idx) =>
                 idx === 0 && item.messages.length === 0
                   ? (() => {
                       const nextHarnessId = preferred ? preferred.id : item.harnessId;
@@ -985,8 +1018,9 @@ export function App() {
                       };
                     })()
                   : item,
-              ),
-            );
+              );
+              return restoredTemp.length > 0 ? [...initial, ...restoredTemp] : initial;
+            });
           }
           historyHydratedRef.current = true;
         },
@@ -1225,6 +1259,7 @@ export function App() {
         );
         if (found) {
           setActiveHistoryId(found.id);
+          setSidebarHistoryView(found.temporary ? "temporary" : "saved");
           setHistory((prev) =>
             prev.map((s) => (s.id === found.id ? { ...s, unread: false } : s)),
           );
@@ -1611,10 +1646,14 @@ export function App() {
       }
       if (mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
-        if (activeTab === "settings" && settingsPanelRef.current) {
-          settingsPanelRef.current.requestLeave(() => void handleNewTemporaryChat());
-        } else {
+        const runNewTemp = () => {
+          setSidebarHistoryView("temporary");
           void handleNewTemporaryChat();
+        };
+        if (activeTab === "settings" && settingsPanelRef.current) {
+          settingsPanelRef.current.requestLeave(runNewTemp);
+        } else {
+          runNewTemp();
         }
         return;
       }
@@ -1654,10 +1693,14 @@ export function App() {
         }
         if (lower === "n") {
           e.preventDefault();
-          if (activeTab === "settings" && settingsPanelRef.current) {
-            settingsPanelRef.current.requestLeave(() => handleNewChat());
-          } else {
+          const runNew = () => {
+            setSidebarHistoryView("saved");
             handleNewChat();
+          };
+          if (activeTab === "settings" && settingsPanelRef.current) {
+            settingsPanelRef.current.requestLeave(runNew);
+          } else {
+            runNew();
           }
           return;
         }
@@ -2698,14 +2741,20 @@ export function App() {
         group: t.palette.groups.actions,
         title: t.app.newChat,
         shortcut: "Ctrl+N",
-        onSelect: () => handleNewChat(),
+        onSelect: () => {
+          setSidebarHistoryView("saved");
+          handleNewChat();
+        },
       },
       {
         id: "act-new-temp-chat",
         group: t.palette.groups.actions,
         title: t.app.temporaryChatTitle,
         shortcut: "Ctrl+Shift+N",
-        onSelect: () => void handleNewTemporaryChat(),
+        onSelect: () => {
+          setSidebarHistoryView("temporary");
+          void handleNewTemporaryChat();
+        },
       },
       {
         id: "act-settings",
@@ -2741,7 +2790,10 @@ export function App() {
           group: t.palette.groups.actions,
           title: t.app.temporarySaveBtn,
           subtitle: t.app.temporarySaveTitle,
-          onSelect: () => handleSaveTemporarySession(activeThread.id),
+          onSelect: () => {
+            handleSaveTemporarySession(activeThread.id);
+            setSidebarHistoryView("saved");
+          },
         });
       }
       list.push({
@@ -2812,11 +2864,12 @@ export function App() {
       if (chat.messages.length === 0) continue;
       list.push({
         id: `chat-${chat.id}`,
-        group: t.palette.groups.chats,
+        group: chat.temporary ? t.history.groupTemporary : t.palette.groups.chats,
         title: chat.title,
-        subtitle: `${chat.temporary ? `${t.app.temporaryBadge} · ` : ""}${chat.harnessId} · ${chat.cwd}`,
+        subtitle: `${chat.harnessId} · ${chat.cwd}`,
         onSelect: () => {
           setActiveHistoryId(chat.id);
+          setSidebarHistoryView(chat.temporary ? "temporary" : "saved");
           setActiveTab("chat");
         },
       });
@@ -3177,8 +3230,17 @@ export function App() {
                 }}
                 onChangeCwd={() => void handleChangeCwd()}
                 onSelectHarness={(harnessId) => handleSelectHarness(harnessId)}
-                onNewChat={() => handleNewChat()}
-                onNewTemporaryChat={() => void handleNewTemporaryChat()}
+                onNewChat={() => {
+                  setSidebarHistoryView("saved");
+                  handleNewChat();
+                }}
+                onNewTemporaryChat={() => {
+                  setSidebarHistoryView("temporary");
+                  void handleNewTemporaryChat();
+                }}
+                historyView={sidebarHistoryView}
+                onHistoryViewChange={setSidebarHistoryView}
+                onClearTemporaryChats={handleClearTemporarySessions}
                 items={history}
                 activeId={activeThread.id}
                 query={historyQuery}
@@ -3188,7 +3250,10 @@ export function App() {
                 onSelect={handleSelectSession}
                 onRename={handleRenameSession}
                 onTogglePinChat={handleTogglePinSession}
-                onSaveTemporaryChat={handleSaveTemporarySession}
+                onSaveTemporaryChat={(id) => {
+                  handleSaveTemporarySession(id);
+                  setSidebarHistoryView("saved");
+                }}
                 onForkChat={(id) => void handleForkSession(id)}
                 canForkHarness={(hid) =>
                   Boolean(
@@ -3216,7 +3281,10 @@ export function App() {
                         type="button"
                         className="temp-chat-banner-btn is-save"
                         title={t.app.temporarySaveTitle}
-                        onClick={() => handleSaveTemporarySession(activeThread.id)}
+                        onClick={() => {
+                          handleSaveTemporarySession(activeThread.id);
+                          setSidebarHistoryView("saved");
+                        }}
                       >
                         <BookmarkPlus size={12} aria-hidden="true" />
                         <span>{t.app.temporarySaveBtn}</span>

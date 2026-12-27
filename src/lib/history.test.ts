@@ -5,6 +5,7 @@ import {
   classifyHistoryGroup,
   createEmptySession,
   sanitizeHistoryForPersistence,
+  sanitizeTempHistoryForPersistence,
   sortHarnessesByOrder,
   summarizeTitle,
 } from "@/lib/history";
@@ -143,10 +144,10 @@ describe("history helpers", () => {
     expect(classifyHistoryGroup({ ...base, updatedAt: now - day }, now)).toBe("yesterday");
     expect(classifyHistoryGroup({ ...base, updatedAt: now - 4 * day }, now)).toBe("last7Days");
     expect(classifyHistoryGroup({ ...base, updatedAt: now - 14 * day }, now)).toBe("older");
-    expect(classifyHistoryGroup({ ...base, temporary: true, pinned: true, updatedAt: now }, now)).toBe("temporary");
+    expect(classifyHistoryGroup({ ...base, temporary: true, pinned: true, updatedAt: now }, now)).toBe("today");
   });
 
-  it("excludes temporary chats from persistence and creates them with tempCwd", () => {
+  it("separates regular and temporary chats for persistence and preserves tempCwd", () => {
     const temp = createEmptySession("opencode", "/tmp/roomie-temp/chat-abcd", "en", {
       temporary: true,
       tempCwd: "/tmp/roomie-temp/chat-abcd",
@@ -163,12 +164,33 @@ describe("history helpers", () => {
     };
     const tempWithMsg: HistoryItem = {
       ...temp,
-      messages: [{ id: "m2", role: "user", content: "drop me", timestamp: "10:01" }],
+      pinned: true,
+      isRunning: true,
+      messages: [
+        {
+          id: "m2",
+          role: "user",
+          content: "temp msg",
+          timestamp: "10:01",
+          streaming: true,
+          loadingLabel: "working",
+        },
+      ],
     };
-    const sanitized = sanitizeHistoryForPersistence([persistent, tempWithMsg]);
-    expect(sanitized).toHaveLength(1);
-    expect(sanitized[0].id).toBe("persist-1");
-    expect("temporary" in sanitized[0]).toBe(false);
-    expect("tempCwd" in sanitized[0]).toBe(false);
+    const regularSanitized = sanitizeHistoryForPersistence([persistent, tempWithMsg]);
+    expect(regularSanitized).toHaveLength(1);
+    expect(regularSanitized[0].id).toBe("persist-1");
+    expect("temporary" in regularSanitized[0]).toBe(false);
+    expect("tempCwd" in regularSanitized[0]).toBe(false);
+
+    const tempSanitized = sanitizeTempHistoryForPersistence([persistent, temp, tempWithMsg]);
+    expect(tempSanitized).toHaveLength(1);
+    expect(tempSanitized[0].id).toBe(temp.id);
+    expect(tempSanitized[0].temporary).toBe(true);
+    expect(tempSanitized[0].tempCwd).toBe("/tmp/roomie-temp/chat-abcd");
+    expect(tempSanitized[0].pinned).toBe(false);
+    expect(tempSanitized[0].isRunning).toBe(false);
+    expect(tempSanitized[0].messages[0].streaming).toBe(false);
+    expect(tempSanitized[0].messages[0].loadingLabel).toBeUndefined();
   });
 });

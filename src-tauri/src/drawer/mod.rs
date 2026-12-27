@@ -268,6 +268,7 @@ pub struct AppState {
     skills_dir: Option<PathBuf>,
     mascots_dir: Option<PathBuf>,
     history_file: Option<PathBuf>,
+    temp_history_file: Option<PathBuf>,
     roomie_db: Option<PathBuf>,
     whisper_dir: Option<PathBuf>,
     pub opencode_db_path: Option<PathBuf>,
@@ -311,6 +312,7 @@ impl AppState {
             skills_dir: Some(paths.skills_dir),
             mascots_dir: Some(paths.mascots_dir),
             history_file: Some(paths.history_file),
+            temp_history_file: Some(crate::context::temp_history_file_path()),
             roomie_db: Some(paths.roomie_db),
             whisper_dir: Some(paths.whisper_dir),
             opencode_db_path: Some(paths.opencode_db),
@@ -392,7 +394,94 @@ impl AppState {
         Ok(())
     }
 
-    pub fn cleanup_all_temp_chat_dirs(&self) {
+    fn temp_history_path(&self) -> PathBuf {
+        self.temp_history_file
+            .clone()
+            .unwrap_or_else(crate::context::temp_history_file_path)
+    }
+
+    fn extract_temp_chat_dir(item: &serde_json::Value) -> Option<&str> {
+        item.get("tempCwd")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                item.get("cwd")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+            })
+    }
+
+    fn filter_valid_temp_history_items(items: &[serde_json::Value]) -> Vec<serde_json::Value> {
+        items
+            .iter()
+            .filter(|item| {
+                let is_temp =
+                    item.get("temporary").and_then(serde_json::Value::as_bool) == Some(true);
+                let has_messages = item
+                    .get("messages")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|m| !m.is_empty());
+                let dir_exists = Self::extract_temp_chat_dir(item).is_some_and(|raw| {
+                    crate::context::is_valid_existing_temp_chat_dir(std::path::Path::new(raw))
+                });
+                is_temp && has_messages && dir_exists
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn load_temp_history(&self) -> AppResult<Vec<serde_json::Value>> {
+        let _io_guard = self
+            .history_io_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        let path = self.temp_history_path();
+        let raw = crate::storage::load_history_json(&path)?;
+        let valid = Self::filter_valid_temp_history_items(&raw);
+        if valid.len() != raw.len() {
+            if valid.is_empty() {
+                let _ = std::fs::remove_file(&path);
+            } else {
+                let _ = crate::storage::save_history_json(&path, &valid);
+            }
+        }
+        Ok(valid)
+    }
+
+    pub fn save_temp_history(&self, items: &[serde_json::Value]) -> AppResult<()> {
+        let _io_guard = self
+            .history_io_lock
+            .lock()
+            .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        let valid = Self::filter_valid_temp_history_items(items);
+        let path = self.temp_history_path();
+        if valid.is_empty() {
+            if path.exists() {
+                let _ = std::fs::remove_file(&path);
+            }
+            return Ok(());
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+            crate::platform::restrict_private_dir_permissions(parent);
+        }
+        crate::storage::save_history_json(&path, &valid)
+    }
+
+    pub fn cleanup_unused_temp_chat_dirs(&self) {
+        let mut active_dirs = std::collections::BTreeSet::new();
+        if let Ok(saved_temp) = self.load_temp_history() {
+            for item in &saved_temp {
+                if let Some(raw) = Self::extract_temp_chat_dir(item) {
+                    let p = PathBuf::from(raw);
+                    if let Ok(canon) = p.canonicalize() {
+                        active_dirs.insert(canon);
+                    }
+                    active_dirs.insert(p);
+                }
+            }
+        }
+
         let dirs: Vec<PathBuf> = {
             let Ok(mut guard) = self.temp_chat_dirs.lock() else {
                 return;
@@ -400,7 +489,12 @@ impl AppState {
             std::mem::take(&mut *guard).into_iter().collect()
         };
         for dir in dirs {
-            let _ = crate::context::cleanup_temp_chat_dir(&dir);
+            let canon = dir.canonicalize().ok();
+            let is_referenced = active_dirs.contains(&dir)
+                || canon.as_ref().is_some_and(|c| active_dirs.contains(c));
+            if !is_referenced {
+                let _ = crate::context::cleanup_temp_chat_dir(&dir);
+            }
         }
     }
 
@@ -1341,21 +1435,117 @@ mod tests {
     }
 
     #[test]
-    fn temp_chat_dirs_track_untrack_and_cleanup_all() {
-        let state = AppState::default();
-        let kept = state.create_temp_chat_dir().expect("create kept temp dir");
-        let removed = state.create_temp_chat_dir().expect("create removed temp dir");
-        let kept_path = PathBuf::from(&kept);
-        let removed_path = PathBuf::from(&removed);
-        assert!(kept_path.is_dir());
-        assert!(removed_path.is_dir());
+    fn temp_chat_dirs_track_untrack_and_cleanup_unused() {
+        let base = std::env::temp_dir().join(format!(
+            "roomie-temp-hist-cleanup-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&base).expect("mkdir test base");
+        let temp_history_file = base.join("history.json");
+        let state = AppState {
+            temp_history_file: Some(temp_history_file.clone()),
+            ..AppState::default()
+        };
 
-        state.untrack_temp_chat_dir(&kept).expect("untrack kept");
-        state.cleanup_all_temp_chat_dirs();
-        assert!(kept_path.is_dir(), "untracked dir must survive cleanup_all");
-        assert!(!removed_path.exists(), "tracked dir must be deleted on cleanup_all");
+        let untracked = state.create_temp_chat_dir().expect("create untracked");
+        let saved_active = state.create_temp_chat_dir().expect("create saved active");
+        let unused_empty = state.create_temp_chat_dir().expect("create unused empty");
+        let untracked_path = PathBuf::from(&untracked);
+        let saved_active_path = PathBuf::from(&saved_active);
+        let unused_empty_path = PathBuf::from(&unused_empty);
 
-        let _ = crate::context::cleanup_temp_chat_dir(&kept_path);
+        state
+            .save_temp_history(&[serde_json::json!({
+                "id": "temp-active",
+                "title": "Saved temp chat",
+                "temporary": true,
+                "tempCwd": saved_active,
+                "cwd": saved_active,
+                "messages": [{ "id": "m1", "role": "user", "content": "hi" }]
+            })])
+            .expect("save temp history");
+
+        state.untrack_temp_chat_dir(&untracked).expect("untrack");
+        state.cleanup_unused_temp_chat_dirs();
+
+        assert!(untracked_path.is_dir(), "untracked dir must survive");
+        assert!(saved_active_path.is_dir(), "saved temp chat dir must survive");
+        assert!(!unused_empty_path.exists(), "unused empty dir must be cleaned up");
+
+        let _ = crate::context::cleanup_temp_chat_dir(&untracked_path);
+        let _ = crate::context::cleanup_temp_chat_dir(&saved_active_path);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn temp_history_roundtrip_and_prunes_missing_folders() {
+        let base = std::env::temp_dir().join(format!(
+            "roomie-temp-hist-prune-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&base).expect("mkdir test base");
+        let temp_history_file = base.join("history.json");
+        let state = AppState {
+            temp_history_file: Some(temp_history_file.clone()),
+            ..AppState::default()
+        };
+
+        let dir1 = state.create_temp_chat_dir().expect("create dir1");
+        let dir2 = state.create_temp_chat_dir().expect("create dir2");
+        let dir1_path = PathBuf::from(&dir1);
+        let dir2_path = PathBuf::from(&dir2);
+
+        state
+            .save_temp_history(&[
+                serde_json::json!({
+                    "id": "t1",
+                    "temporary": true,
+                    "tempCwd": dir1,
+                    "cwd": dir1,
+                    "messages": [{ "id": "m1", "role": "user", "content": "one" }]
+                }),
+                serde_json::json!({
+                    "id": "t2",
+                    "temporary": true,
+                    "tempCwd": dir2,
+                    "cwd": dir2,
+                    "messages": [{ "id": "m2", "role": "user", "content": "two" }]
+                }),
+                serde_json::json!({
+                    "id": "t-empty",
+                    "temporary": true,
+                    "tempCwd": dir1,
+                    "cwd": dir1,
+                    "messages": []
+                }),
+                serde_json::json!({
+                    "id": "regular",
+                    "temporary": false,
+                    "cwd": dir1,
+                    "messages": [{ "id": "m3", "role": "user", "content": "three" }]
+                }),
+            ])
+            .expect("save temp history");
+
+        let loaded = state.load_temp_history().expect("load temp history");
+        assert_eq!(loaded.len(), 2);
+
+        // Remove dir1 externally -> load_temp_history drops t1 and rewrites file.
+        crate::context::cleanup_temp_chat_dir(&dir1_path).expect("remove dir1");
+        let loaded_after_one = state.load_temp_history().expect("load after removing dir1");
+        assert_eq!(loaded_after_one.len(), 1);
+        assert_eq!(
+            loaded_after_one[0].get("id").and_then(|v| v.as_str()),
+            Some("t2")
+        );
+
+        // Remove dir2 externally -> load_temp_history returns empty and removes file.
+        crate::context::cleanup_temp_chat_dir(&dir2_path).expect("remove dir2");
+        let loaded_after_two = state.load_temp_history().expect("load after removing dir2");
+        assert!(loaded_after_two.is_empty());
+        assert!(!temp_history_file.exists());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

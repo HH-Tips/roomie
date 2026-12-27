@@ -238,6 +238,12 @@ export interface Translations {
     closeAriaLabel: string;
     searchPlaceholder: string;
     searchAriaLabel: string;
+    tabSaved: string;
+    tabTemporary: string;
+    temporaryHint: string;
+    clearTemporary: string;
+    clearTemporaryTitle: string;
+    emptyTemporary: string;
     groupTemporary: string;
     groupPinned: string;
     groupToday: string;
@@ -800,15 +806,15 @@ const en: Translations = {
     openInTitle: "Close ACP and open in external terminal or IDE",
     newChat: "New",
     newTemporaryChat: "Temp",
-    newTemporaryChatTitle: "New temporary chat (uses a tmp folder, not saved to history — Ctrl+Shift+N)",
+    newTemporaryChatTitle: "New temporary chat (separate history, kept while tmp folder exists — Ctrl+Shift+N)",
     temporaryChatTitle: "Temporary chat",
     temporaryBadge: "Temp",
-    temporaryBannerText: "Temporary chat — not saved to history; uses a managed tmp folder.",
-    temporaryEmptyDescPrefix: "Temporary chat (not saved to history). Working directory:",
+    temporaryBannerText: "Temporary chat — separate history, kept while its tmp folder exists.",
+    temporaryEmptyDescPrefix: "Temporary chat (separate history, kept while folder exists). Working directory:",
     temporarySaveBtn: "Save",
-    temporarySaveTitle: "Keep this conversation in history and preserve its folder",
+    temporarySaveTitle: "Move this conversation to regular history and keep its folder",
     temporaryDiscardBtn: "Discard",
-    temporaryDiscardTitle: "Close this temporary chat and clean up its tmp folder",
+    temporaryDiscardTitle: "Delete this temporary chat and remove its tmp folder",
     temporaryChatSavedNotice: "Temporary chat saved to history.",
     openHistoryAriaLabel: "Open chat history",
     historyTitle: "Chat history",
@@ -1022,6 +1028,12 @@ const en: Translations = {
     closeAriaLabel: "Close history",
     searchPlaceholder: "Search chats...",
     searchAriaLabel: "Search history",
+    tabSaved: "History",
+    tabTemporary: "Temporary",
+    temporaryHint: "Kept while folder exists in tmp",
+    clearTemporary: "Clear",
+    clearTemporaryTitle: "Discard all temporary chats and remove their tmp folders",
+    emptyTemporary: "No temporary chats.",
     groupTemporary: "Temporary",
     groupPinned: "Pinned",
     groupToday: "Today",
@@ -1601,15 +1613,15 @@ const it: Translations = {
     openInTitle: "Chiudi ACP e apri in terminale o IDE esterno",
     newChat: "Nuova",
     newTemporaryChat: "Temp",
-    newTemporaryChatTitle: "Nuova chat temporanea (usa una cartella in tmp, non salvata in cronologia — Ctrl+Shift+N)",
+    newTemporaryChatTitle: "Nuova chat temporanea (cronologia separata, resta finché la cartella è in tmp — Ctrl+Shift+N)",
     temporaryChatTitle: "Chat temporanea",
     temporaryBadge: "Temp",
-    temporaryBannerText: "Chat temporanea — non salvata in cronologia; usa una cartella gestita in tmp.",
-    temporaryEmptyDescPrefix: "Chat temporanea (non salvata in cronologia). Working directory:",
+    temporaryBannerText: "Chat temporanea — cronologia separata, resta finché la cartella è in tmp.",
+    temporaryEmptyDescPrefix: "Chat temporanea (cronologia separata, resta finché la cartella esiste). Working directory:",
     temporarySaveBtn: "Salva",
-    temporarySaveTitle: "Mantieni questa conversazione in cronologia e conserva la cartella",
+    temporarySaveTitle: "Sposta questa conversazione nella cronologia normale e conserva la cartella",
     temporaryDiscardBtn: "Elimina",
-    temporaryDiscardTitle: "Chiudi la chat temporanea e pulisci la cartella in tmp",
+    temporaryDiscardTitle: "Elimina la chat temporanea e rimuovi la cartella in tmp",
     temporaryChatSavedNotice: "Chat temporanea salvata in cronologia.",
     openHistoryAriaLabel: "Apri cronologia chat",
     historyTitle: "Cronologia chat",
@@ -1823,6 +1835,12 @@ const it: Translations = {
     closeAriaLabel: "Chiudi cronologia",
     searchPlaceholder: "Cerca chat...",
     searchAriaLabel: "Cerca nella cronologia",
+    tabSaved: "Cronologia",
+    tabTemporary: "Temporanee",
+    temporaryHint: "Attive finché la cartella è in tmp",
+    clearTemporary: "Svuota",
+    clearTemporaryTitle: "Elimina tutte le chat temporanee e rimuovi le cartelle in tmp",
+    emptyTemporary: "Nessuna chat temporanea.",
     groupTemporary: "Temporanee",
     groupPinned: "Fissate",
     groupToday: "Oggi",

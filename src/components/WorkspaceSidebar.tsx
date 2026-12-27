@@ -75,6 +75,9 @@ interface WorkspaceSidebarProps {
   onSelectHarness: (harnessId: string) => void;
   onNewChat: () => void;
   onNewTemporaryChat: () => void;
+  historyView: "saved" | "temporary";
+  onHistoryViewChange: (view: "saved" | "temporary") => void;
+  onClearTemporaryChats?: () => void;
   items: HistoryItem[];
   activeId: string;
   query: string;
@@ -125,6 +128,9 @@ export function WorkspaceSidebar({
   onSelectHarness,
   onNewChat,
   onNewTemporaryChat,
+  historyView,
+  onHistoryViewChange,
+  onClearTemporaryChats,
   items,
   activeId,
   query,
@@ -304,9 +310,26 @@ export function WorkspaceSidebar({
     }
   };
 
-  const savedItems = useMemo(
-    () => items.filter((item) => item.messages.length > 0),
+  const regularSavedItems = useMemo(
+    () => items.filter((item) => !item.temporary && item.messages.length > 0),
     [items],
+  );
+  const tempSavedItems = useMemo(
+    () => items.filter((item) => Boolean(item.temporary) && item.messages.length > 0),
+    [items],
+  );
+  const savedItems = historyView === "temporary" ? tempSavedItems : regularSavedItems;
+  const hasUnreadRegular = useMemo(
+    () => regularSavedItems.some((item) => item.unread && item.id !== activeId),
+    [regularSavedItems, activeId],
+  );
+  const hasUnreadTemp = useMemo(
+    () => tempSavedItems.some((item) => item.unread && item.id !== activeId),
+    [tempSavedItems, activeId],
+  );
+  const hasClearableTemp = useMemo(
+    () => tempSavedItems.some((item) => !item.isRunning),
+    [tempSavedItems],
   );
   const availableFilterHarnesses = useMemo(() => {
     const ids = new Set<string>();
@@ -328,7 +351,8 @@ export function WorkspaceSidebar({
       if (
         item.title.toLowerCase().includes(normalized) ||
         item.harnessId.toLowerCase().includes(normalized) ||
-        item.modelId.toLowerCase().includes(normalized)
+        item.modelId.toLowerCase().includes(normalized) ||
+        (item.temporary && item.cwd.toLowerCase().includes(normalized))
       ) {
         return true;
       }
@@ -347,18 +371,12 @@ export function WorkspaceSidebar({
   );
   const remainingCount = Math.max(0, filtered.length - pagedFiltered.length);
 
-  const groups: HistoryTimeGroup[] = [
-    "temporary",
-    "pinned",
-    "today",
-    "yesterday",
-    "last7Days",
-    "older",
-  ];
+  const groups: HistoryTimeGroup[] =
+    historyView === "temporary"
+      ? ["today", "yesterday", "last7Days", "older"]
+      : ["pinned", "today", "yesterday", "last7Days", "older"];
   const groupLabel = (group: HistoryTimeGroup) => {
     switch (group) {
-      case "temporary":
-        return t.history.groupTemporary;
       case "pinned":
         return t.history.groupPinned;
       case "today":
@@ -738,6 +756,58 @@ export function WorkspaceSidebar({
               </button>
             </div>
 
+            <div className="sidebar-history-tabs" role="tablist" aria-label={t.history.title}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={historyView === "saved"}
+                className={`sidebar-history-tab${historyView === "saved" ? " is-active" : ""}`}
+                onClick={() => onHistoryViewChange("saved")}
+              >
+                <History size={12} aria-hidden="true" />
+                <span>{t.history.tabSaved}</span>
+                {hasUnreadRegular && (
+                  <span className="sidebar-tab-unread-dot" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={historyView === "temporary"}
+                className={`sidebar-history-tab is-temporary${historyView === "temporary" ? " is-active" : ""}`}
+                onClick={() => onHistoryViewChange("temporary")}
+              >
+                <MessageSquareDashed size={12} aria-hidden="true" />
+                <span>{t.history.tabTemporary}</span>
+                {tempSavedItems.length > 0 && (
+                  <span className="sidebar-tab-count">{tempSavedItems.length}</span>
+                )}
+                {hasUnreadTemp && (
+                  <span className="sidebar-tab-unread-dot" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+
+            {historyView === "temporary" && (
+              <div className="sidebar-temp-bar">
+                <span className="sidebar-temp-hint" title={t.history.temporaryHint}>
+                  {t.history.temporaryHint}
+                </span>
+                {hasClearableTemp && onClearTemporaryChats && (
+                  <button
+                    type="button"
+                    className="sidebar-temp-clear-btn"
+                    title={t.history.clearTemporaryTitle}
+                    aria-label={t.history.clearTemporaryTitle}
+                    onClick={onClearTemporaryChats}
+                  >
+                    <Trash2 size={10} aria-hidden="true" />
+                    <span>{t.history.clearTemporary}</span>
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="sidebar-search-wrap">
               <Search
                 size={13}
@@ -1034,8 +1104,17 @@ export function WorkspaceSidebar({
             )}
             {filtered.length === 0 && (
               <div className="sidebar-history-empty">
-                <History size={16} aria-hidden="true" />
-                <span>{t.history.empty}</span>
+                {historyView === "temporary" ? (
+                  <>
+                    <MessageSquareDashed size={16} aria-hidden="true" />
+                    <span>{t.history.emptyTemporary}</span>
+                  </>
+                ) : (
+                  <>
+                    <History size={16} aria-hidden="true" />
+                    <span>{t.history.empty}</span>
+                  </>
+                )}
               </div>
             )}
           </div>

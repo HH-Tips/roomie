@@ -106,6 +106,21 @@ pub fn drawer_save_history(
 }
 
 #[tauri::command]
+pub fn drawer_load_temp_history(
+    state: State<'_, Arc<AppState>>,
+) -> AppResult<Vec<serde_json::Value>> {
+    state.load_temp_history()
+}
+
+#[tauri::command]
+pub fn drawer_save_temp_history(
+    state: State<'_, Arc<AppState>>,
+    items: Vec<serde_json::Value>,
+) -> AppResult<()> {
+    state.save_temp_history(&items)
+}
+
+#[tauri::command]
 pub fn drawer_search_history(
     state: State<'_, Arc<AppState>>,
     query: String,

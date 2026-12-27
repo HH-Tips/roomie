@@ -106,11 +106,49 @@ pub fn inspect_git_status(cwd: &Path) -> Option<GitCwdStatus> {
 
 /// Nome della directory radice sotto `std::env::temp_dir()` usata per le chat temporanee.
 pub const TEMP_CHAT_ROOT_DIR_NAME: &str = "roomie-temp";
+/// Nome del file JSON separato che conserva la cronologia delle chat temporanee finché la loro cartella esiste in `tmp`.
+pub const TEMP_HISTORY_FILE_NAME: &str = "history.json";
 const TEMP_CHAT_DIR_PREFIX: &str = "chat-";
 
 /// Restituisce la directory radice per le working directory delle chat temporanee.
 pub fn temp_chats_root_dir() -> PathBuf {
     std::env::temp_dir().join(TEMP_CHAT_ROOT_DIR_NAME)
+}
+
+/// Restituisce il percorso del file separato di cronologia delle chat temporanee (`<temp>/roomie-temp/history.json`).
+pub fn temp_history_file_path() -> PathBuf {
+    temp_chats_root_dir().join(TEMP_HISTORY_FILE_NAME)
+}
+
+/// Verifica se `path` è una directory temporanea gestita esistente (non symlink) sotto `<temp>/roomie-temp/chat-*`.
+pub fn is_valid_existing_temp_chat_dir(path: &Path) -> bool {
+    if !path.is_absolute() {
+        return false;
+    }
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return false;
+    }
+    let (Ok(root), Ok(target)) = (temp_chats_root_dir().canonicalize(), path.canonicalize()) else {
+        return false;
+    };
+    let valid_parent = target.parent() == Some(root.as_path());
+    let valid_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with(TEMP_CHAT_DIR_PREFIX));
+    valid_parent && valid_name
+}
+
+/// Filtra un elenco di percorsi mantenendo solo le cartelle temporanee gestite ancora esistenti in `tmp`.
+pub fn filter_existing_temp_chat_dirs(paths: &[String]) -> Vec<String> {
+    paths
+        .iter()
+        .filter(|raw| is_valid_existing_temp_chat_dir(Path::new(raw)))
+        .cloned()
+        .collect()
 }
 
 /// Crea una nuova directory temporanea dedicata sotto `<temp>/roomie-temp/chat-<id>`.
@@ -1184,12 +1222,26 @@ mod tests {
         assert!(name.starts_with(TEMP_CHAT_DIR_PREFIX), "unexpected name: {name}");
 
         // Non-empty directory cleanup succeeds and is idempotent.
+        assert!(is_valid_existing_temp_chat_dir(&dir));
+        let dir_str = dir.to_string_lossy().into_owned();
+        let outside_probe = make_temp_dir("filter-outside-temp-chat");
+        let outside_str = outside_probe.to_string_lossy().into_owned();
+        assert_eq!(
+            filter_existing_temp_chat_dirs(&[dir_str.clone(), outside_str.clone()]),
+            vec![dir_str.clone()]
+        );
+        let _ = fs::remove_dir_all(&outside_probe);
+
         fs::write(dir.join("scratch.txt"), "hello").expect("write scratch");
         cleanup_temp_chat_dir(&dir).expect("cleanup created temp dir");
         assert!(!dir.exists());
+        assert!(!is_valid_existing_temp_chat_dir(&dir));
+        assert!(filter_existing_temp_chat_dirs(&[dir_str]).is_empty());
         cleanup_temp_chat_dir(&dir).expect("idempotent cleanup on missing dir");
 
         // Rejects temp_dir(), root, relative paths, and outside dirs.
+        assert!(!is_valid_existing_temp_chat_dir(&std::env::temp_dir()));
+        assert!(!is_valid_existing_temp_chat_dir(&root));
         assert!(cleanup_temp_chat_dir(&std::env::temp_dir()).is_err());
         assert!(cleanup_temp_chat_dir(&root).is_err());
         assert!(cleanup_temp_chat_dir(Path::new("relative/chat-1234")).is_err());

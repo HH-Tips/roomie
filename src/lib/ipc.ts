@@ -169,6 +169,18 @@ export const ipc = {
     await invoke<void>("drawer_save_history", { items });
   },
 
+  async loadTempHistory(): Promise<HistoryItem[]> {
+    if (!isTauriRuntime()) {
+      return [];
+    }
+    return invoke<HistoryItem[]>("drawer_load_temp_history");
+  },
+
+  async saveTempHistory(items: HistoryItem[]): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke<void>("drawer_save_temp_history", { items });
+  },
+
   async searchHistory(query: string): Promise<HistorySearchHit[]> {
     if (!isTauriRuntime()) {
       return [];
@@ -564,6 +576,11 @@ export const ipc = {
   async untrackTempCwd(path: string): Promise<void> {
     if (!isTauriRuntime() || !path.trim()) return;
     await invoke<void>("context_untrack_temp_cwd", { path });
+  },
+
+  async checkTempCwdsExist(paths: string[]): Promise<string[]> {
+    if (!isTauriRuntime() || paths.length === 0) return paths;
+    return invoke<string[]>("context_check_temp_cwds_exist", { paths });
   },
 
   async pickDirectory(

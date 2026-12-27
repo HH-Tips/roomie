@@ -887,6 +887,104 @@ export function useAcpSessions({
     }
   };
 
+  const removeTemporaryThreads = (toRemove: HistoryItem[], cleanupDirs: boolean) => {
+    if (toRemove.length === 0) return;
+    const removeIds = new Set(toRemove.map((s) => s.id));
+    const remaining = historyRef.current.filter((s) => !removeIds.has(s.id));
+
+    for (const s of toRemove) {
+      const liveId = acpSessionIdsRef.current[s.id];
+      if (liveId && tauriConnected) {
+        void ipc.closeSession(liveId).catch(() => undefined);
+        delete liveToThreadRef.current[liveId];
+      }
+      delete acpSessionIdsRef.current[s.id];
+      delete scrollStateByThreadRef.current[s.id];
+      if (cleanupDirs) {
+        cleanupTempDirIfUnused(s.tempCwd, remaining);
+      }
+    }
+
+    setQueuedPromptsByThread((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of removeIds) {
+        if (id in next) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      if (changed) {
+        queuedPromptsByThreadRef.current = next;
+        return next;
+      }
+      return prev;
+    });
+    setVisibleMsgCountByThread((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of removeIds) {
+        if (id in next) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+
+    setHistory((prev) => {
+      const next = prev.filter((s) => !removeIds.has(s.id));
+      if (next.length === 0) {
+        const fallbackCwd =
+          latestSettingsRef.current.defaultCwd || defaultCwdRef.current || "";
+        const fresh = createEmptySession(
+          activeThread.harnessId || "opencode",
+          fallbackCwd,
+          languageRef.current,
+        );
+        setActiveHistoryId(fresh.id);
+        return [fresh];
+      }
+      if (removeIds.has(activeHistoryIdRef.current) && next[0]) {
+        setActiveHistoryId(next[0].id);
+      }
+      return next;
+    });
+  };
+
+  const handleClearTemporarySessions = () => {
+    const removable = historyRef.current.filter((s) => s.temporary && !s.isRunning);
+    if (removable.length === 0) return;
+    removeTemporaryThreads(removable, true);
+  };
+
+  const pruneMissingTempSessions = async () => {
+    if (!tauriConnected) return;
+    const candidates = historyRef.current.filter(
+      (s) => Boolean(s.temporary) && Boolean(s.tempCwd) && !s.isRunning,
+    );
+    if (candidates.length === 0) return;
+    const uniquePaths = Array.from(
+      new Set(candidates.map((s) => s.tempCwd).filter((p): p is string => Boolean(p))),
+    );
+    try {
+      const existingList = await ipc.checkTempCwdsExist(uniquePaths);
+      const existingSet = new Set(existingList);
+      const missing = historyRef.current.filter(
+        (s) =>
+          Boolean(s.temporary) &&
+          Boolean(s.tempCwd) &&
+          !s.isRunning &&
+          !existingSet.has(s.tempCwd as string),
+      );
+      if (missing.length > 0) {
+        removeTemporaryThreads(missing, false);
+      }
+    } catch {
+      // Ignore transient check errors
+    }
+  };
+
   const handleSelectHarness = (harnessId: string) => {
     const tr = getTranslations(languageRef.current);
     if (activeThread.harnessId === harnessId) return;
@@ -2040,6 +2138,8 @@ export function useAcpSessions({
     handleNewChat,
     handleNewTemporaryChat,
     handleSaveTemporarySession,
+    handleClearTemporarySessions,
+    pruneMissingTempSessions,
     handleSelectSession,
     handleSelectHarness,
     handlePreconnectSession,

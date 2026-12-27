@@ -1219,6 +1219,8 @@ pub fn run() {
             commands::drawer::drawer_open_local_path,
             commands::drawer::drawer_load_history,
             commands::drawer::drawer_save_history,
+            commands::drawer::drawer_load_temp_history,
+            commands::drawer::drawer_save_temp_history,
             commands::drawer::drawer_search_history,
             commands::settings::settings_get,
             commands::settings::settings_update,
@@ -1286,6 +1288,7 @@ pub fn run() {
             commands::context::context_create_temp_cwd,
             commands::context::context_cleanup_temp_cwd,
             commands::context::context_untrack_temp_cwd,
+            commands::context::context_check_temp_cwds_exist,
             commands::context::context_pick_directory,
             commands::context::context_capture_region,
             commands::context::context_list_recent_cwds,
@@ -1337,7 +1340,7 @@ pub fn run() {
                 acp.shutdown_all();
             }
             if let Some(state) = handle.try_state::<Arc<AppState>>() {
-                state.cleanup_all_temp_chat_dirs();
+                state.cleanup_unused_temp_chat_dirs();
             }
             if let Some(monitor) = handle.try_state::<FullscreenMonitorStop>() {
                 let (lock, cvar) = &*monitor.stop;

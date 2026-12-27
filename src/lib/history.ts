@@ -30,7 +30,6 @@ export function nowTime(language: Language = DEFAULT_LANGUAGE): string {
 }
 
 export type HistoryTimeGroup =
-  | "temporary"
   | "pinned"
   | "today"
   | "yesterday"
@@ -48,8 +47,7 @@ export function classifyHistoryGroup(
   item: HistoryItem,
   nowMs: number = Date.now(),
 ): HistoryTimeGroup {
-  if (item.temporary) return "temporary";
-  if (item.pinned) return "pinned";
+  if (!item.temporary && item.pinned) return "pinned";
   const ts =
     item.updatedAt ?? item.createdAt ?? extractTimestampFromSessionId(item.id);
   if (!ts) {
@@ -322,4 +320,38 @@ export function sanitizeHistoryForPersistence(
         })),
       };
     });
+}
+
+export function sanitizeTempHistoryForPersistence(
+  items: HistoryItem[],
+): HistoryItem[] {
+  return items
+    .filter((item) => Boolean(item.temporary) && item.messages.length > 0)
+    .map((item) => ({
+      ...item,
+      temporary: true,
+      pinned: false,
+      isRunning: false,
+      configOptions: undefined,
+      messages: item.messages.map((msg) => ({
+        ...msg,
+        streaming: false,
+        loadingLabel: undefined,
+        ...(msg.attachments && msg.attachments.length > 0
+          ? {
+              attachments: msg.attachments.map((att) => {
+                if (typeof att === "string") return att;
+                if (
+                  att.previewDataUrl &&
+                  att.previewDataUrl.length > MAX_PERSISTED_PREVIEW_CHARS
+                ) {
+                  const { previewDataUrl: _drop, ...rest } = att;
+                  return rest;
+                }
+                return att;
+              }),
+            }
+          : {}),
+      })),
+    }));
 }
