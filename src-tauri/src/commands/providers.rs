@@ -41,6 +41,22 @@ pub fn providers_list(state: State<'_, Arc<AppState>>) -> AppResult<Vec<CustomPr
     Ok(to_provider_views(providers))
 }
 
+fn validate_keyring_account(account: &str) -> AppResult<&str> {
+    let trimmed = account.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || !(trimmed.starts_with("provider:") || trimmed.starts_with("stt:"))
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_'))
+    {
+        return Err(AppError::Validation(
+            "account keyring non valido".into(),
+        ));
+    }
+    Ok(trimmed)
+}
+
 #[tauri::command]
 pub async fn providers_save(
     state: State<'_, Arc<AppState>>,
@@ -57,17 +73,12 @@ pub async fn providers_save(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    if let Some(ref secret) = provided_secret {
-        let kr = current_keyring();
-        kr.set_secret(&provider.secret_ref, secret)?;
-    }
-
     let mut imported_count = 0usize;
     let mut fetch_warning: Option<String> = None;
 
     if auto_fetch_models.unwrap_or(true) {
         let effective_key = match provided_secret {
-            Some(s) => Some(s),
+            Some(ref s) => Some(s.clone()),
             None => current_keyring().get_secret(&provider.secret_ref).ok().flatten(),
         };
         let protocol = provider.protocol;
@@ -104,8 +115,13 @@ pub async fn providers_save(
         }
     }
 
+    let secret_ref = provider.secret_ref.clone();
     let updated = state.upsert_custom_provider(provider)?;
-    acp.invalidate_adapter("opencode");
+    if let Some(ref secret) = provided_secret {
+        let kr = current_keyring();
+        kr.set_secret(&secret_ref, secret)?;
+    }
+    acp.invalidate_adapter_when_idle("opencode");
     Ok(SaveProviderResponse {
         providers: to_provider_views(updated),
         imported_count,
@@ -147,7 +163,7 @@ pub async fn providers_refresh_models(
     };
 
     let updated = state.upsert_custom_provider(provider)?;
-    acp.invalidate_adapter("opencode");
+    acp.invalidate_adapter_when_idle("opencode");
     Ok(SaveProviderResponse {
         providers: to_provider_views(updated),
         imported_count,
@@ -164,7 +180,7 @@ pub fn providers_set_models_enabled(
     enabled: bool,
 ) -> AppResult<Vec<CustomProviderView>> {
     let updated = state.set_custom_provider_models_enabled(&provider_id, &model_ids, enabled)?;
-    acp.invalidate_adapter("opencode");
+    acp.invalidate_adapter_when_idle("opencode");
     Ok(to_provider_views(updated))
 }
 
@@ -175,10 +191,20 @@ pub fn providers_delete(
     provider_id: String,
     secret_ref: String,
 ) -> AppResult<Vec<CustomProviderView>> {
-    let kr = current_keyring();
-    let _ = kr.delete_secret(&secret_ref);
+    let resolved_ref = state
+        .list_custom_providers()?
+        .into_iter()
+        .find(|p| p.id == provider_id)
+        .map(|p| p.secret_ref)
+        .unwrap_or(secret_ref);
+    if let Ok(valid_ref) = validate_keyring_account(&resolved_ref) {
+        if valid_ref.starts_with("provider:") {
+            let kr = current_keyring();
+            let _ = kr.delete_secret(valid_ref);
+        }
+    }
     let updated = state.delete_custom_provider(&provider_id)?;
-    acp.invalidate_adapter("opencode");
+    acp.invalidate_adapter_when_idle("opencode");
     Ok(to_provider_views(updated))
 }
 
@@ -189,20 +215,23 @@ pub fn providers_validate(provider: CustomProviderConfig) -> AppResult<()> {
 
 #[tauri::command]
 pub fn providers_set_secret(account: String, secret: String) -> AppResult<()> {
+    let valid = validate_keyring_account(&account)?;
     let kr = current_keyring();
-    kr.set_secret(&account, &secret)
+    kr.set_secret(valid, &secret)
 }
 
 #[tauri::command]
 pub fn providers_has_secret(account: String) -> AppResult<bool> {
+    let valid = validate_keyring_account(&account)?;
     let kr = current_keyring();
-    kr.has_secret(&account)
+    kr.has_secret(valid)
 }
 
 #[tauri::command]
 pub fn providers_delete_secret(account: String) -> AppResult<()> {
+    let valid = validate_keyring_account(&account)?;
     let kr = current_keyring();
-    kr.delete_secret(&account)
+    kr.delete_secret(valid)
 }
 
 #[tauri::command]
@@ -232,7 +261,7 @@ pub fn providers_apply_opencode_fallback(
     let (config_path, state_file) = fallback_paths()?;
     let providers = state.list_custom_providers()?;
     let status = apply_opencode_managed_fallback_at(&config_path, &state_file, &providers)?;
-    acp.invalidate_adapter("opencode");
+    acp.invalidate_adapter_when_idle("opencode");
     Ok(status)
 }
 
@@ -242,7 +271,7 @@ pub fn providers_remove_opencode_fallback(
 ) -> AppResult<OpencodeFallbackStatus> {
     let (config_path, state_file) = fallback_paths()?;
     let status = remove_opencode_managed_fallback_at(&config_path, &state_file)?;
-    acp.invalidate_adapter("opencode");
+    acp.invalidate_adapter_when_idle("opencode");
     Ok(status)
 }
 

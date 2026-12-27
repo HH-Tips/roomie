@@ -48,9 +48,22 @@ export function insertTextIntoInputElement(
   }
   el.dispatchEvent(new Event("input", { bubbles: true }));
   const caret = start + text.length;
-  el.setSelectionRange(caret, caret);
+  try {
+    el.setSelectionRange(caret, caret);
+  } catch {
+    // Alcuni input type non supportano setSelectionRange.
+  }
   el.focus();
 }
+
+const EDITABLE_INPUT_TYPES = new Set([
+  "text",
+  "search",
+  "url",
+  "tel",
+  "password",
+  "email",
+]);
 
 interface UseContextMenuParams {
   drawerState: DrawerState;
@@ -103,7 +116,9 @@ export function useContextMenu({
       const items: ContextMenuEntry[] = [];
 
       const editable =
-        target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+        target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLInputElement &&
+          EDITABLE_INPUT_TYPES.has((target.type || "text").toLowerCase()))
           ? target
           : null;
 

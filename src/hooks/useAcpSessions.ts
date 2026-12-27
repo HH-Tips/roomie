@@ -170,6 +170,19 @@ export function useAcpSessions({
   const pendingAvailableCommandsRef = useRef<Record<string, AvailableCommand[]>>({});
   const preconnectAttemptedRef = useRef<Set<string>>(new Set());
   const creatingTempChatRef = useRef(false);
+  const pendingSessionPromisesRef = useRef<
+    Record<string, Promise<CreateSessionResponse>>
+  >({});
+  const submitPromptRef = useRef<
+    | ((override?: {
+        text?: string;
+        attachments?: AttachedFileItem[];
+        targetThreadId?: string;
+        replyTo?: ReplyQuote | null;
+        skipComposerReset?: boolean;
+      }) => void)
+    | null
+  >(null);
 
   const clearCompletedGlobalTimer = () => {
     if (completedTimerRef.current !== null) {
@@ -223,10 +236,32 @@ export function useAcpSessions({
               }
             }
             setHistory((prev) =>
-              prev.some((item) => item.harnessId === event.harnessId && !item.disconnected)
+              prev.some(
+                (item) =>
+                  item.harnessId === event.harnessId &&
+                  (!item.disconnected ||
+                    item.isRunning ||
+                    item.messages.some((m) => m.streaming || m.loadingLabel)),
+              )
                 ? prev.map((item) =>
                     item.harnessId === event.harnessId
-                      ? { ...item, disconnected: true, isRunning: false }
+                      ? {
+                          ...item,
+                          disconnected: true,
+                          isRunning: false,
+                          messages: item.messages.some((m) => m.streaming || m.loadingLabel)
+                            ? item.messages.map((m) =>
+                                m.streaming || m.loadingLabel
+                                  ? {
+                                      ...m,
+                                      streaming: false,
+                                      loadingLabel: undefined,
+                                      retryStatus: undefined,
+                                    }
+                                  : m,
+                              )
+                            : item.messages,
+                        }
                       : item,
                   )
                 : prev,
@@ -932,24 +967,24 @@ export function useAcpSessions({
       return changed ? next : prev;
     });
 
-    setHistory((prev) => {
-      const next = prev.filter((s) => !removeIds.has(s.id));
-      if (next.length === 0) {
-        const fallbackCwd =
-          latestSettingsRef.current.defaultCwd || defaultCwdRef.current || "";
-        const fresh = createEmptySession(
-          activeThread.harnessId || "opencode",
-          fallbackCwd,
-          languageRef.current,
-        );
-        setActiveHistoryId(fresh.id);
-        return [fresh];
+    const currentHistory = historyRef.current;
+    const nextHistory = currentHistory.filter((s) => !removeIds.has(s.id));
+    if (nextHistory.length === 0) {
+      const fallbackCwd =
+        latestSettingsRef.current.defaultCwd || defaultCwdRef.current || "";
+      const fresh = createEmptySession(
+        activeThread.harnessId || "opencode",
+        fallbackCwd,
+        languageRef.current,
+      );
+      setHistory([fresh]);
+      setActiveHistoryId(fresh.id);
+    } else {
+      setHistory(nextHistory);
+      if (removeIds.has(activeHistoryIdRef.current) && nextHistory[0]) {
+        setActiveHistoryId(nextHistory[0].id);
       }
-      if (removeIds.has(activeHistoryIdRef.current) && next[0]) {
-        setActiveHistoryId(next[0].id);
-      }
-      return next;
-    });
+    }
   };
 
   const handleClearTemporarySessions = () => {
@@ -1054,20 +1089,32 @@ export function useAcpSessions({
     preconnectAttemptedRef.current.add(`${threadId}:${targetHarnessId}`);
     setIsPreconnecting(true);
     try {
+      let sessionPromise = pendingSessionPromisesRef.current[threadId];
+      if (!sessionPromise) {
+        sessionPromise = (async () => {
+          if (persistedSessionId) {
+            try {
+              return await ipc.resumeAcpSession(
+                targetHarnessId,
+                persistedSessionId,
+                cwd,
+                threadId,
+              );
+            } catch {
+              return ipc.createAcpSession(targetHarnessId, cwd, threadId);
+            }
+          }
+          return ipc.createAcpSession(targetHarnessId, cwd, threadId);
+        })();
+        pendingSessionPromisesRef.current[threadId] = sessionPromise;
+      }
       let created: CreateSessionResponse;
-      if (persistedSessionId) {
-        try {
-          created = await ipc.resumeAcpSession(
-            targetHarnessId,
-            persistedSessionId,
-            cwd,
-            threadId,
-          );
-        } catch {
-          created = await ipc.createAcpSession(targetHarnessId, cwd, threadId);
+      try {
+        created = await sessionPromise;
+      } finally {
+        if (pendingSessionPromisesRef.current[threadId] === sessionPromise) {
+          delete pendingSessionPromisesRef.current[threadId];
         }
-      } else {
-        created = await ipc.createAcpSession(targetHarnessId, cwd, threadId);
       }
       await ipc
         .setChatScreenCapture(threadId, screenCaptureEnabled)
@@ -1190,28 +1237,26 @@ export function useAcpSessions({
     const remaining = currentHistory.filter((s) => s.id !== id);
     cleanupTempDirIfUnused(closed?.tempCwd, remaining);
 
-    setHistory((prev) => {
-      const next = prev.filter((s) => s.id !== id);
-      if (next.length === 0) {
-        const closedPrev = prev.find((s) => s.id === id);
-        const fallbackCwd =
-          latestSettingsRef.current.defaultCwd ||
-          defaultCwdRef.current ||
-          (closedPrev?.temporary ? "" : closedPrev?.cwd) ||
-          "";
-        const fresh = createEmptySession(
-          closedPrev?.harnessId ?? "opencode",
-          fallbackCwd,
-          languageRef.current,
-        );
-        setActiveHistoryId(fresh.id);
-        return [fresh];
+    const nextHistory = remaining;
+    if (nextHistory.length === 0) {
+      const fallbackCwd =
+        latestSettingsRef.current.defaultCwd ||
+        defaultCwdRef.current ||
+        (closed?.temporary ? "" : closed?.cwd) ||
+        "";
+      const fresh = createEmptySession(
+        closed?.harnessId ?? "opencode",
+        fallbackCwd,
+        languageRef.current,
+      );
+      setHistory([fresh]);
+      setActiveHistoryId(fresh.id);
+    } else {
+      setHistory(nextHistory);
+      if (id === activeHistoryIdRef.current && nextHistory[0]) {
+        setActiveHistoryId(nextHistory[0].id);
       }
-      if (id === activeHistoryId && next[0]) {
-        setActiveHistoryId(next[0].id);
-      }
-      return next;
-    });
+    }
   };
 
   const handleRenameSession = (id: string, rawTitle: string) => {
@@ -1419,6 +1464,28 @@ export function useAcpSessions({
       try {
         await ipc.resolvePermission(harnessId, requestId, decision);
       } catch (err) {
+        setHistory((prev) =>
+          prev.map((s) =>
+            s.id !== threadId
+              ? s
+              : {
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === messageId &&
+                    m.permissionRequest &&
+                    m.permissionRequest.requestId === requestId
+                      ? {
+                          ...m,
+                          permissionRequest: {
+                            ...m.permissionRequest,
+                            resolved: undefined,
+                          },
+                        }
+                      : m,
+                  ),
+                },
+          ),
+        );
         flashNotice(formatIpcError(err));
       }
     }
@@ -1452,6 +1519,24 @@ export function useAcpSessions({
       try {
         await ipc.resolveUserQuestion(requestId, response);
       } catch (err) {
+        setHistory((prev) =>
+          prev.map((s) => ({
+            ...s,
+            messages: s.messages.map((m) =>
+              m.id === messageId &&
+              m.questionRequest &&
+              m.questionRequest.requestId === requestId
+                ? {
+                    ...m,
+                    questionRequest: {
+                      ...m.questionRequest,
+                      resolved: undefined,
+                    },
+                  }
+                : m,
+            ),
+          })),
+        );
         flashNotice(formatIpcError(err));
       }
     }
@@ -1690,7 +1775,7 @@ export function useAcpSessions({
         : {}),
     }));
 
-    const userMsgId = `u-${Date.now()}`;
+    const userMsgId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const userMsg: ChatMessage = {
       id: userMsgId,
       role: "user",
@@ -1705,7 +1790,7 @@ export function useAcpSessions({
     const existingLiveId = acpSessionIdsRef.current[threadId];
     const cwd = targetThread.cwd || settings.defaultCwd;
     const modelAtSend = targetThread.modelId || harnessId;
-    const placeholderId = `a-${Date.now() + 1}`;
+    const placeholderId = `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const isFirstMessage = targetThread.messages.length === 0;
 
     const pendingMsg: ChatMessage = {
@@ -1804,24 +1889,38 @@ export function useAcpSessions({
         let liveSessionId = existingLiveId;
         if (!liveSessionId) {
           const preferredOptions = targetThread.configOptions ?? [];
-          let created: CreateSessionResponse;
-          if (persistedSessionId) {
-            try {
-              created = await ipc.resumeAcpSession(
-                harnessId,
-                persistedSessionId,
-                cwd,
-                threadId,
-              );
-              shouldInjectContext = isContextDirty && priorMessages.length > 0;
-            } catch {
-              created = await ipc.createAcpSession(harnessId, cwd, threadId);
-              shouldInjectContext = priorMessages.length > 0;
-            }
-          } else {
-            created = await ipc.createAcpSession(harnessId, cwd, threadId);
-            shouldInjectContext = priorMessages.length > 0;
+          let sessionPromise = pendingSessionPromisesRef.current[threadId];
+          let didResume = false;
+          if (!sessionPromise) {
+            sessionPromise = (async () => {
+              if (persistedSessionId) {
+                try {
+                  const res = await ipc.resumeAcpSession(
+                    harnessId,
+                    persistedSessionId,
+                    cwd,
+                    threadId,
+                  );
+                  didResume = true;
+                  return res;
+                } catch {
+                  return ipc.createAcpSession(harnessId, cwd, threadId);
+                }
+              }
+              return ipc.createAcpSession(harnessId, cwd, threadId);
+            })();
+            pendingSessionPromisesRef.current[threadId] = sessionPromise;
           }
+          let created: CreateSessionResponse;
+          try {
+            created = await sessionPromise;
+          } finally {
+            if (pendingSessionPromisesRef.current[threadId] === sessionPromise) {
+              delete pendingSessionPromisesRef.current[threadId];
+            }
+          }
+          shouldInjectContext =
+            (didResume ? isContextDirty : true) && priorMessages.length > 0;
           await ipc
             .setChatScreenCapture(
               threadId,
@@ -1962,9 +2061,16 @@ export function useAcpSessions({
               mimeType: file.mimeType,
             });
           } else if (file.kind === "file" && file.textContent !== undefined) {
+            const encodedPath = `${cwd.replace(/\\/g, "/")}/${file.name}`
+              .split("/")
+              .map((seg) => encodeURIComponent(seg))
+              .join("/");
+            const fileUri = encodedPath.startsWith("/")
+              ? `file://${encodedPath}`
+              : `file:///${encodedPath}`;
             blocks.push({
               type: "resource",
-              uri: `file://${cwd}/${file.name}`,
+              uri: fileUri,
               text: file.textContent,
               mimeType: file.mimeType,
             });
@@ -1977,12 +2083,41 @@ export function useAcpSessions({
         setHistory((prev) =>
           prev.map((item) => {
             if (item.id !== threadId) return item;
-            const totalToolCallsInTurn = item.messages.reduce((acc, m) => {
-              if (m.id === placeholderId || (m.role === "assistant" && m.streaming)) {
+            const startIdx = item.messages.findIndex((m) => m.id === placeholderId);
+            const splitIndices: number[] = [];
+            if (startIdx !== -1) {
+              for (let i = startIdx; i < item.messages.length; i += 1) {
+                const msg = item.messages[i];
+                if (msg.role === "assistant") {
+                  splitIndices.push(i);
+                } else {
+                  break;
+                }
+              }
+            }
+            const splitSet = new Set(splitIndices);
+            const lastSplitIdx =
+              splitIndices.length > 0
+                ? splitIndices[splitIndices.length - 1]
+                : -1;
+            const totalToolCallsInTurn = item.messages.reduce((acc, m, idx) => {
+              if (splitSet.has(idx) || (m.role === "assistant" && m.streaming)) {
                 return acc + (m.toolCalls?.length ?? 0);
               }
               return acc;
             }, 0);
+            const hasAnySplitText = splitIndices.some(
+              (idx) => item.messages[idx].content.trim().length > 0,
+            );
+            const hasAnySplitToolOrThought = splitIndices.some((idx) => {
+              const m = item.messages[idx];
+              return (
+                Boolean(m.thought) ||
+                Boolean(m.toolCalls && m.toolCalls.length > 0) ||
+                Boolean(m.permissionRequest) ||
+                Boolean(m.questionRequest)
+              );
+            });
             return {
               ...item,
               isRunning: false,
@@ -1991,29 +2126,47 @@ export function useAcpSessions({
                 getTranslations(languageRef.current).app.messagesCountMeta,
                 { harness: item.harnessId, count: item.messages.length },
               ),
-              messages: item.messages.map((m) => {
-                if (m.id !== placeholderId) return m;
-                const hasStreamedText = m.content.trim().length > 0;
-                const hasToolOrThought =
-                  Boolean(m.thought) ||
-                  Boolean(m.toolCalls && m.toolCalls.length > 0) ||
-                  Boolean(m.permissionRequest);
-                const finalContent = hasStreamedText
-                  ? m.content
-                  : response.text.trim()
-                    ? response.text
-                    : hasToolOrThought
-                      ? ""
-                      : formatMessage(
-                          getTranslations(languageRef.current).app
-                            .turnCompletedFallback,
-                          { reason: response.stopReason },
-                        );
+              messages: item.messages.map((m, idx) => {
+                if (!splitSet.has(idx)) {
+                  if (m.streaming) {
+                    return {
+                      ...m,
+                      streaming: false,
+                      loadingLabel: undefined,
+                      retryStatus: undefined,
+                    };
+                  }
+                  return m;
+                }
+                const isLast = idx === lastSplitIdx;
+                if (!isLast) {
+                  return {
+                    ...m,
+                    streaming: false,
+                    loadingLabel: undefined,
+                    retryStatus: undefined,
+                  };
+                }
+                const finalContent =
+                  m.content.trim().length > 0
+                    ? m.content
+                    : hasAnySplitText
+                      ? m.content
+                      : response.text.trim()
+                        ? response.text
+                        : hasAnySplitToolOrThought
+                          ? ""
+                          : formatMessage(
+                              getTranslations(languageRef.current).app
+                                .turnCompletedFallback,
+                              { reason: response.stopReason },
+                            );
                 return {
                   ...m,
                   content: finalContent,
                   streaming: false,
                   loadingLabel: undefined,
+                  retryStatus: undefined,
                   telemetry: {
                     durationMs: turnDurationMs,
                     toolCallsCount: totalToolCallsInTurn,
@@ -2040,7 +2193,8 @@ export function useAcpSessions({
               return next;
             });
             window.setTimeout(() => {
-              submitPrompt({
+              if (!historyRef.current.some((h) => h.id === threadId)) return;
+              submitPromptRef.current?.({
                 text: nextQueued.text,
                 attachments: nextQueued.attachments,
                 targetThreadId: threadId,
@@ -2082,6 +2236,7 @@ export function useAcpSessions({
       }
     })();
   };
+  submitPromptRef.current = submitPrompt;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();

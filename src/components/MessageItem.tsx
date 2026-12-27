@@ -313,6 +313,12 @@ function UserQuestionCard({
   const [customByQ, setCustomByQ] = useState<Record<string, string>>({});
   const [customActiveByQ, setCustomActiveByQ] = useState<Record<string, boolean>>({});
 
+  useEffect(() => {
+    setSelectedByQ({});
+    setCustomByQ({});
+    setCustomActiveByQ({});
+  }, [request.requestId]);
+
   if (request.resolved) {
     const resolved = request.resolved;
     return (
@@ -382,11 +388,13 @@ function UserQuestionCard({
     }
   };
 
-  const allAnswered = request.questions.every((q) => {
-    const selected = selectedByQ[q.id] ?? [];
-    const custom = (customByQ[q.id] ?? "").trim();
-    return selected.length > 0 || (q.allowCustom && custom.length > 0);
-  });
+  const allAnswered =
+    request.questions.length > 0 &&
+    request.questions.every((q) => {
+      const selected = selectedByQ[q.id] ?? [];
+      const custom = (customByQ[q.id] ?? "").trim();
+      return selected.length > 0 || (q.allowCustom && custom.length > 0);
+    });
 
   const handleSubmit = () => {
     if (!allAnswered) return;
@@ -432,11 +440,11 @@ function UserQuestionCard({
               role={q.multiSelect ? "group" : "radiogroup"}
               aria-label={q.question}
             >
-              {q.options.map((opt) => {
+              {q.options.map((opt, optIdx) => {
                 const isSelected = selected.includes(opt.label);
                 return (
                   <button
-                    key={opt.label}
+                    key={`${opt.label}-${optIdx}`}
                     type="button"
                     role={q.multiSelect ? "checkbox" : "radio"}
                     aria-checked={isSelected}
@@ -607,7 +615,8 @@ export const MessageItem = memo(function MessageItem({
     !message.error &&
     !message.thought &&
     toolCalls.length === 0 &&
-    !perm;
+    !perm &&
+    !message.questionRequest;
 
   const toolCallsBlock =
     toolCalls.length > 0 ? (

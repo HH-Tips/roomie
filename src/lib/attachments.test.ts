@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildMonoFontStack, checkModelSupportsImages } from "./attachments";
+import {
+  buildMonoFontStack,
+  checkModelSupportsImages,
+  inferMimeTypeFromName,
+} from "./attachments";
 import type { CustomProviderConfig, HarnessDescriptor } from "@/types";
 
 function makeHarness(id: string, supportsImages: boolean): HarnessDescriptor {
@@ -70,5 +74,13 @@ describe("checkModelSupportsImages", () => {
     expect(checkModelSupportsImages(opencode, "custom-api/vision-model", sampleProviders)).toBe(true);
     expect(checkModelSupportsImages(opencode, "text-only", sampleProviders)).toBe(false);
     expect(checkModelSupportsImages(opencode, "unknown/model", sampleProviders)).toBe(true);
+  });
+});
+
+describe("inferMimeTypeFromName", () => {
+  it("ignores Object.prototype keys like constructor", () => {
+    expect(inferMimeTypeFromName("foo.constructor")).toBe("application/octet-stream");
+    expect(inferMimeTypeFromName("foo.toString")).toBe("application/octet-stream");
+    expect(inferMimeTypeFromName("photo.png")).toBe("image/png");
   });
 });

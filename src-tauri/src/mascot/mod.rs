@@ -1100,20 +1100,35 @@ fn read_custom_mascot_file(path: &Path) -> Result<MascotDefinition, String> {
 }
 
 fn read_custom_3d_bundle(bundle_dir: &Path, expected_id: &str) -> Result<MascotDefinition, String> {
+    use std::io::Read;
     let manifest_path = bundle_dir.join(MANIFEST_3D_FILE);
     let glb_path = bundle_dir.join(DEFAULT_MODEL_3D_FILE);
-    let manifest_meta = fs::metadata(&manifest_path)
+    let manifest_meta = fs::symlink_metadata(&manifest_path)
         .map_err(|e| format!("Manifest bundle 3D non leggibile: {e}"))?;
-    if !manifest_meta.is_file() || manifest_meta.len() > MAX_MASCOT_FILE_BYTES {
+    if manifest_meta.file_type().is_symlink()
+        || !manifest_meta.is_file()
+        || manifest_meta.len() > MAX_MASCOT_FILE_BYTES
+    {
         return Err("Manifest bundle 3D non valido o troppo grande.".into());
     }
-    let glb_meta =
-        fs::metadata(&glb_path).map_err(|e| format!("File model.glb non leggibile: {e}"))?;
-    if !glb_meta.is_file() || glb_meta.len() > MAX_MASCOT_GLB_BYTES {
+    let glb_meta = fs::symlink_metadata(&glb_path)
+        .map_err(|e| format!("File model.glb non leggibile: {e}"))?;
+    if glb_meta.file_type().is_symlink()
+        || !glb_meta.is_file()
+        || glb_meta.len() > MAX_MASCOT_GLB_BYTES
+    {
         return Err("File model.glb non valido o supera il limite di 16 MB.".into());
     }
-    let glb_bytes =
-        fs::read(&glb_path).map_err(|e| format!("Errore lettura model.glb del bundle 3D: {e}"))?;
+    let mut glb_bytes = Vec::new();
+    let glb_file = fs::File::open(&glb_path)
+        .map_err(|e| format!("Errore lettura model.glb del bundle 3D: {e}"))?;
+    glb_file
+        .take(MAX_MASCOT_GLB_BYTES + 1)
+        .read_to_end(&mut glb_bytes)
+        .map_err(|e| format!("Errore lettura model.glb del bundle 3D: {e}"))?;
+    if glb_bytes.len() as u64 > MAX_MASCOT_GLB_BYTES {
+        return Err("File model.glb supera il limite di 16 MB.".into());
+    }
     let inspection = inspect_glb_bytes(&glb_bytes)?;
 
     let raw = fs::read_to_string(&manifest_path)
@@ -1280,10 +1295,21 @@ pub fn save_mascot_with_options(
             ));
         }
         let bundle_dir = mascot_bundle_dir(&canonical_root, &valid_id);
+        let bundle_meta = fs::symlink_metadata(&bundle_dir)
+            .map_err(|e| format!("Bundle 3D '{valid_id}' non accessibile: {e}"))?;
+        if bundle_meta.file_type().is_symlink() || !bundle_meta.is_dir() {
+            return Err("Accesso negato: symlink non consentito nella cartella mascots.".into());
+        }
         let glb_path = bundle_dir.join(DEFAULT_MODEL_3D_FILE);
-        if !glb_path.is_file() {
+        let glb_meta = fs::symlink_metadata(&glb_path)
+            .map_err(|_| format!("Bundle 3D '{valid_id}' non trovato o privo di '{DEFAULT_MODEL_3D_FILE}'."))?;
+        if glb_meta.file_type().is_symlink()
+            || !glb_meta.is_file()
+            || glb_meta.len() > MAX_MASCOT_GLB_BYTES
+        {
             return Err(format!(
-                "Bundle 3D '{valid_id}' non trovato o privo di '{DEFAULT_MODEL_3D_FILE}'."
+                "File '{DEFAULT_MODEL_3D_FILE}' non valido, symlink o supera {} MB.",
+                MAX_MASCOT_GLB_BYTES / (1024 * 1024)
             ));
         }
         let canonical_bundle = bundle_dir
@@ -1292,8 +1318,16 @@ pub fn save_mascot_with_options(
         if !canonical_bundle.starts_with(&canonical_root) {
             return Err("Accesso negato: percorso fuori dalla cartella mascots.".into());
         }
-        let glb_bytes =
-            fs::read(&glb_path).map_err(|e| format!("Errore lettura model.glb esistente: {e}"))?;
+        use std::io::Read;
+        let mut glb_bytes = Vec::new();
+        fs::File::open(&glb_path)
+            .map_err(|e| format!("Errore lettura model.glb esistente: {e}"))?
+            .take(MAX_MASCOT_GLB_BYTES + 1)
+            .read_to_end(&mut glb_bytes)
+            .map_err(|e| format!("Errore lettura model.glb esistente: {e}"))?;
+        if glb_bytes.len() as u64 > MAX_MASCOT_GLB_BYTES {
+            return Err("File model.glb supera il limite di 16 MB.".into());
+        }
         let inspection = inspect_glb_bytes(&glb_bytes)?;
         let mut model = def.model_3d.unwrap_or_default();
         model.model_file = DEFAULT_MODEL_3D_FILE.to_string();
@@ -1327,7 +1361,12 @@ pub fn save_mascot_with_options(
             def.id
         ));
     }
-    if target.exists() {
+    if target.symlink_metadata().is_ok() {
+        let target_meta = fs::symlink_metadata(&target)
+            .map_err(|e| format!("File mascotte non accessibile: {e}"))?;
+        if target_meta.file_type().is_symlink() {
+            return Err("Accesso negato: symlink non consentito nella cartella mascots.".into());
+        }
         let canonical_target = target
             .canonicalize()
             .map_err(|e| format!("File mascotte non accessibile: {e}"))?;
@@ -1444,9 +1483,11 @@ pub fn read_mascot_model_glb(dir: &Path, raw_id: &str) -> Result<Vec<u8>, String
         .canonicalize()
         .map_err(|_| format!("Bundle mascotte 3D '{valid_id}' non trovato."))?;
     let glb_path = mascot_bundle_dir(&canonical_root, &valid_id).join(DEFAULT_MODEL_3D_FILE);
-    if !glb_path.is_file() {
+    let glb_meta = fs::symlink_metadata(&glb_path)
+        .map_err(|_| format!("File modello 3D non trovato per la mascotte '{valid_id}'."))?;
+    if glb_meta.file_type().is_symlink() || !glb_meta.is_file() {
         return Err(format!(
-            "File modello 3D non trovato per la mascotte '{valid_id}'."
+            "File modello 3D non valido per la mascotte '{valid_id}'."
         ));
     }
     let canonical_target = glb_path
@@ -1480,14 +1521,17 @@ pub fn delete_mascot(dir: &Path, raw_id: &str) -> Result<MascotDefinition, Strin
         .map_err(|_| format!("Mascotte '{id}' non trovata."))?;
 
     let json_target = mascot_file_path(&canonical_root, &id);
-    if json_target.exists() {
+    if let Ok(meta) = fs::symlink_metadata(&json_target) {
+        if meta.file_type().is_symlink() {
+            return Err("Accesso negato: symlink non consentito nella cartella mascots.".into());
+        }
         let canonical_target = json_target
             .canonicalize()
             .map_err(|e| format!("File mascotte non accessibile: {e}"))?;
         if !canonical_target.starts_with(&canonical_root) {
             return Err("Accesso negato: il file esce dalla cartella mascots.".into());
         }
-        let entry = read_custom_mascot_file(&canonical_target).unwrap_or_else(|_| MascotDefinition {
+        let entry = read_custom_mascot_file(&json_target).unwrap_or_else(|_| MascotDefinition {
             id: id.clone(),
             name: id.clone(),
             description: String::new(),
@@ -1502,39 +1546,44 @@ pub fn delete_mascot(dir: &Path, raw_id: &str) -> Result<MascotDefinition, Strin
             animations_3d: BTreeMap::new(),
             use_default_overlays: true,
         });
-        fs::remove_file(&canonical_target)
+        fs::remove_file(&json_target)
             .map_err(|e| format!("Impossibile eliminare la mascotte '{id}': {e}"))?;
         return Ok(entry);
     }
 
     let bundle_target = mascot_bundle_dir(&canonical_root, &id);
-    if bundle_target.is_dir() {
-        let canonical_target = bundle_target
-            .canonicalize()
-            .map_err(|e| format!("Bundle mascotte 3D non accessibile: {e}"))?;
-        if !canonical_target.starts_with(&canonical_root) || canonical_target == canonical_root {
-            return Err("Accesso negato: il bundle esce dalla cartella mascots.".into());
+    if let Ok(meta) = fs::symlink_metadata(&bundle_target) {
+        if meta.file_type().is_symlink() {
+            return Err("Accesso negato: symlink non consentito nella cartella mascots.".into());
         }
-        let entry = read_custom_3d_bundle(&canonical_target, &id).unwrap_or_else(|_| {
-            MascotDefinition {
-                id: id.clone(),
-                name: id.clone(),
-                description: String::new(),
-                source: MASCOT_SOURCE_CUSTOM.to_string(),
-                kind: MASCOT_KIND_3D.to_string(),
-                grid_size: DEFAULT_GRID_SIZE,
-                body: Vec::new(),
-                front: Vec::new(),
-                eyes: MascotEyes::default(),
-                animations: BTreeMap::new(),
-                model_3d: Some(Mascot3DConfig::default()),
-                animations_3d: BTreeMap::new(),
-                use_default_overlays: true,
+        if meta.is_dir() {
+            let canonical_target = bundle_target
+                .canonicalize()
+                .map_err(|e| format!("Bundle mascotte 3D non accessibile: {e}"))?;
+            if !canonical_target.starts_with(&canonical_root) || canonical_target == canonical_root {
+                return Err("Accesso negato: il bundle esce dalla cartella mascots.".into());
             }
-        });
-        fs::remove_dir_all(&canonical_target)
-            .map_err(|e| format!("Impossibile eliminare il bundle 3D '{id}': {e}"))?;
-        return Ok(entry);
+            let entry = read_custom_3d_bundle(&bundle_target, &id).unwrap_or_else(|_| {
+                MascotDefinition {
+                    id: id.clone(),
+                    name: id.clone(),
+                    description: String::new(),
+                    source: MASCOT_SOURCE_CUSTOM.to_string(),
+                    kind: MASCOT_KIND_3D.to_string(),
+                    grid_size: DEFAULT_GRID_SIZE,
+                    body: Vec::new(),
+                    front: Vec::new(),
+                    eyes: MascotEyes::default(),
+                    animations: BTreeMap::new(),
+                    model_3d: Some(Mascot3DConfig::default()),
+                    animations_3d: BTreeMap::new(),
+                    use_default_overlays: true,
+                }
+            });
+            fs::remove_dir_all(&bundle_target)
+                .map_err(|e| format!("Impossibile eliminare il bundle 3D '{id}': {e}"))?;
+            return Ok(entry);
+        }
     }
 
     Err(format!("Mascotte '{id}' non trovata."))

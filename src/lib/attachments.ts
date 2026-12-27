@@ -225,7 +225,9 @@ export function isImageFileName(name: string): boolean {
 
 export function inferMimeTypeFromName(name: string): string {
   const ext = getFileExtension(name);
-  return MIME_BY_EXT[ext] ?? "application/octet-stream";
+  return Object.hasOwn(MIME_BY_EXT, ext)
+    ? MIME_BY_EXT[ext]
+    : "application/octet-stream";
 }
 
 export function classifyAttachment(att: {

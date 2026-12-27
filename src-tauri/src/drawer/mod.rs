@@ -470,14 +470,21 @@ impl AppState {
 
     pub fn cleanup_unused_temp_chat_dirs(&self) {
         let mut active_dirs = std::collections::BTreeSet::new();
-        if let Ok(saved_temp) = self.load_temp_history() {
-            for item in &saved_temp {
-                if let Some(raw) = Self::extract_temp_chat_dir(item) {
-                    let p = PathBuf::from(raw);
-                    if let Ok(canon) = p.canonicalize() {
-                        active_dirs.insert(canon);
+        match self.load_temp_history() {
+            Ok(saved_temp) => {
+                for item in &saved_temp {
+                    if let Some(raw) = Self::extract_temp_chat_dir(item) {
+                        let p = PathBuf::from(raw);
+                        if let Ok(canon) = p.canonicalize() {
+                            active_dirs.insert(canon);
+                        }
+                        active_dirs.insert(p);
                     }
-                    active_dirs.insert(p);
+                }
+            }
+            Err(_) => {
+                if self.temp_history_path().exists() {
+                    return;
                 }
             }
         }
@@ -577,7 +584,11 @@ impl AppState {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        crate::storage::db::set_recent_cwd_pinned_sqlite(db_path, path, pinned, now_ts)
+        if pinned {
+            crate::storage::db::set_recent_cwd_pinned_sqlite(db_path, path, true, now_ts)
+        } else {
+            crate::storage::db::unpin_recent_cwd_sqlite(db_path, path)
+        }
     }
 
     pub fn remove_recent_cwd(

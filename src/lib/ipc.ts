@@ -673,9 +673,14 @@ export const ipc = {
     });
   },
 
-  async openInIde(cwd: string, file?: string, line?: number): Promise<void> {
+  async openInIde(
+    cwd: string,
+    file?: string,
+    line?: number,
+    sessionId?: string,
+  ): Promise<void> {
     requireTauri();
-    return invoke<void>("handoff_open_ide", { cwd, file, line });
+    return invoke<void>("handoff_open_ide", { cwd, file, line, sessionId });
   },
 
   async onDrawerStateChanged(

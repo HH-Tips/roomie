@@ -761,7 +761,7 @@ export function App() {
   useEffect(() => {
     activeCwdRef.current = activeThread.cwd || settings.defaultCwd || "";
     activeIdRef.current = activeThread.id;
-  }, [activeThread.cwd, settings.defaultCwd]);
+  }, [activeThread.id, activeThread.cwd, settings.defaultCwd]);
 
   useEffect(() => {
     const cwd = activeThread.cwd || settings.defaultCwd || "";
@@ -867,17 +867,25 @@ export function App() {
       ipc.listFavorites().catch(() => []),
       ipc.listSnippets().catch(() => []),
       ipc.listPermissionRules().catch(() => []),
-      ipc.listProviders(),
+      ipc.listProviders().catch(() => []),
       ipc.getOpencodeFallbackStatus().catch(() => ({
         active: false,
         configPath: "",
         managedProviderIds: [],
       })),
       ipc.listRecentCwds().catch(() => []),
-      ipc.listMcpServers(),
-      ipc.listSkills(),
-      ipc.listMascots(),
-      ipc.loadHistory(),
+      ipc.listMcpServers().catch(() => []),
+      ipc.listSkills().catch(() => ({
+        skillsDir: "",
+        extraDirs: [],
+        skills: [],
+      })),
+      ipc.listMascots().catch(() => ({
+        mascotsDir: "",
+        activeId: "default",
+        mascots: [],
+      })),
+      ipc.loadHistory().catch(() => []),
       ipc.loadTempHistory().catch(() => []),
       ipc.getSttConfig().catch(() => null),
       ipc.hasSttApiKey().catch(() => false),
@@ -996,7 +1004,9 @@ export function App() {
 
           if (validLoadedHistory.length > 0) {
             const restored = sanitizeHistoryForPersistence(validLoadedHistory);
-            setHistory([...restored, ...restoredTemp]);
+            const restoredIds = new Set(restored.map((item) => item.id));
+            const uniqueTemp = restoredTemp.filter((item) => !restoredIds.has(item.id));
+            setHistory([...restored, ...uniqueTemp]);
             setActiveHistoryId(restored[0].id);
           } else {
             setHistory((prev) => {
@@ -1770,40 +1780,65 @@ export function App() {
     replyTarget,
     pendingImageGuard,
     pendingSecretGuard,
+    activeThread.id,
+    activeThread.harnessId,
+    activeThread.cwd,
+    settings.defaultCwd,
   ]);
+
+  const pttAltHoldStartRef = useRef<number | null>(null);
+  const pttStateRef = useRef(pttState);
+  pttStateRef.current = pttState;
+  const pttHandlersRef = useRef<{
+    start: () => Promise<void>;
+    stop: () => Promise<void>;
+  }>({
+    start: async () => undefined,
+    stop: async () => undefined,
+  });
 
   useEffect(() => {
     if (!drawerState.isOpen || sttConfig.backend === "disabled") return;
-    let keyPressStart: number | null = null;
+    const isAltMKey = (e: KeyboardEvent) =>
+      e.code === "KeyM" || e.key.toLowerCase() === "m";
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      if (e.key.toLowerCase() !== "m" || e.repeat) return;
+      if (!isAltMKey(e) || e.repeat) return;
       if (document.querySelector('[data-roomie-modal-open="true"]')) return;
       e.preventDefault();
-      if (pttState === "recording") {
-        keyPressStart = null;
-        void handleStopPtt();
-      } else if (pttState === "idle") {
-        keyPressStart = Date.now();
-        void handleStartPtt();
+      if (pttStateRef.current === "recording") {
+        pttAltHoldStartRef.current = null;
+        void pttHandlersRef.current.stop();
+      } else if (pttStateRef.current === "idle") {
+        pttAltHoldStartRef.current = Date.now();
+        void pttHandlersRef.current.start();
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== "m" || keyPressStart === null) return;
-      const heldMs = Date.now() - keyPressStart;
-      keyPressStart = null;
-      if (heldMs >= 300) {
-        void handleStopPtt();
+      if (!isAltMKey(e) || pttAltHoldStartRef.current === null) return;
+      const heldMs = Date.now() - pttAltHoldStartRef.current;
+      pttAltHoldStartRef.current = null;
+      if (heldMs >= 300 && pttStateRef.current === "recording") {
+        void pttHandlersRef.current.stop();
+      }
+    };
+    const onWindowBlur = () => {
+      if (pttAltHoldStartRef.current !== null) {
+        pttAltHoldStartRef.current = null;
+        if (pttStateRef.current === "recording") {
+          void pttHandlersRef.current.stop();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onWindowBlur);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onWindowBlur);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drawerState.isOpen, sttConfig.backend, pttState]);
+  }, [drawerState.isOpen, sttConfig.backend]);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -1829,8 +1864,7 @@ export function App() {
       if (patch.permissionProfile) {
         const next = await ipc.setPermissionProfile(patch.permissionProfile);
         setDrawerState((prev) => ({
-          ...prev,
-          ...next,
+          ...mergeBackendDrawerState(prev, next),
           permissionProfile: patch.permissionProfile ?? prev.permissionProfile,
         }));
       }
@@ -1861,7 +1895,7 @@ export function App() {
   };
 
   const handleStartPtt = async () => {
-    if (!tauriConnected || pttState !== "idle") return;
+    if (!tauriConnected || pttStateRef.current !== "idle") return;
     try {
       await ipc.sttStartRecording();
       setPttState("recording");
@@ -1871,7 +1905,7 @@ export function App() {
   };
 
   const handleStopPtt = async () => {
-    if (!tauriConnected || pttState !== "recording") return;
+    if (!tauriConnected || pttStateRef.current !== "recording") return;
     setPttState("transcribing");
     try {
       const result = await ipc.sttStopAndTranscribe();
@@ -1891,6 +1925,7 @@ export function App() {
       setPttState("idle");
     }
   };
+  pttHandlersRef.current = { start: handleStartPtt, stop: handleStopPtt };
 
   const handleCancelPtt = async () => {
     try {
@@ -2116,6 +2151,16 @@ export function App() {
     Array.from(files).forEach((file, idx) => {
       const id = `f-${Date.now()}-${idx}`;
       if (file.type.startsWith("image/") || (!file.type && isImageFileName(file.name))) {
+        const MAX_IMAGE_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+        if (file.size > MAX_IMAGE_ATTACHMENT_BYTES) {
+          flashNotice(
+            formatMessage(
+              getTranslations(languageRef.current).app.fileTooLargeInlineNotice,
+              { name: file.name },
+            ),
+          );
+          return;
+        }
         const mimeType = file.type || inferMimeTypeFromName(file.name);
         const reader = new FileReader();
         reader.onload = () => {
@@ -2223,16 +2268,26 @@ export function App() {
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData?.items;
     if (!items) return;
+    const MAX_IMAGE_ATTACHMENT_BYTES = 15 * 1024 * 1024;
     for (const item of Array.from(items)) {
       if (item.type.startsWith("image/")) {
         e.preventDefault();
         const file = item.getAsFile();
         if (!file) continue;
+        if (file.size > MAX_IMAGE_ATTACHMENT_BYTES) {
+          flashNotice(
+            formatMessage(
+              getTranslations(languageRef.current).app.fileTooLargeInlineNotice,
+              { name: file.name || "clipboard-image.png" },
+            ),
+          );
+          continue;
+        }
         const reader = new FileReader();
         reader.onload = () => {
           const rawDataUrl = typeof reader.result === "string" ? reader.result : undefined;
           if (!rawDataUrl) return;
-          const id = `img-${Date.now()}`;
+          const id = `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
           setAttachments((prev) => [
             ...prev,
             {
@@ -2281,10 +2336,12 @@ export function App() {
   const handleOpenHandoff = async () => {
     const cwd = activeThread.cwd || settings.defaultCwd;
     const liveId = acpSessionIdsRef.current[activeThread.id];
+    const targetSessionId =
+      liveId ?? activeThread.acpSessionIds?.[activeThread.harnessId];
     try {
       const plan = await ipc.previewHandoff(
         activeThread.harnessId,
-        liveId ?? activeThread.id,
+        targetSessionId ?? activeThread.id,
         cwd,
       );
       setHandoffState({ plan, hasLiveSession: Boolean(liveId) });
@@ -2295,9 +2352,8 @@ export function App() {
 
   const handleSelectPathSuggestion = (match: PathMatch) => {
     setComposerText((prev) =>
-      prev.replace(/(?:^|\s)@([^\s]*)$/, (full) => {
-        const prefix = full.startsWith(" ") ? " " : "";
-        return `${prefix}@${match.relativePath} `;
+      prev.replace(/(^|\s)@([^\s]*)$/, (_full, lead: string) => {
+        return `${lead}@${match.relativePath} `;
       }),
     );
     setPathSuggestions([]);
@@ -2445,37 +2501,56 @@ export function App() {
   };
 
   const applyFavoritePreset = (fav: PinnedFavorite) => {
-    if (activeThread.harnessId !== fav.harnessId) {
-      handleSelectHarness(fav.harnessId);
-    }
-    const modelOpt = (activeThread.configOptions ?? []).find(
-      (o) => o.category === "model" || o.id === "model",
-    );
-    if (modelOpt && modelOpt.options.some((c) => c.value === fav.modelId)) {
-      void handleConfigOptionChange(modelOpt.id, fav.modelId);
+    const prevOpts = latestSettingsRef.current.lastConfigOptions?.[fav.harnessId] ?? {};
+    const nextOpts: Record<string, string> = { ...prevOpts };
+    const sameHarness = activeThread.harnessId === fav.harnessId;
+    const modelOpt = sameHarness
+      ? (activeThread.configOptions ?? []).find(
+          (o) => o.category === "model" || o.id === "model",
+        )
+      : undefined;
+    const reasonOpt = sameHarness
+      ? (activeThread.configOptions ?? []).find(
+          (o) =>
+            o.category === "thought_level" ||
+            o.id.includes("thought") ||
+            o.id.includes("reason"),
+        )
+      : undefined;
+
+    if (fav.modelId) {
+      nextOpts[modelOpt?.id ?? "model"] = fav.modelId;
     }
     if (fav.reasoning) {
-      const reasonOpt = (activeThread.configOptions ?? []).find(
-        (o) =>
-          o.category === "thought_level" ||
-          o.id.includes("thought") ||
-          o.id.includes("reason"),
-      );
-      if (reasonOpt && reasonOpt.options.some((c) => c.value === fav.reasoning)) {
-        void handleConfigOptionChange(reasonOpt.id, fav.reasoning);
-      }
+      nextOpts[reasonOpt?.id ?? "thought_level"] = fav.reasoning;
     }
+
     const merged: DrawerSettings = {
       ...latestSettingsRef.current,
       lastModels: {
         ...(latestSettingsRef.current.lastModels ?? {}),
         [fav.harnessId]: fav.modelId,
       },
+      lastConfigOptions: {
+        ...(latestSettingsRef.current.lastConfigOptions ?? {}),
+        [fav.harnessId]: nextOpts,
+      },
     };
     latestSettingsRef.current = merged;
     setSettings(merged);
     if (tauriConnected) {
       void ipc.updateSettings(merged).catch(() => undefined);
+    }
+
+    if (!sameHarness) {
+      handleSelectHarness(fav.harnessId);
+    } else {
+      if (modelOpt && modelOpt.options.some((c) => c.value === fav.modelId)) {
+        void handleConfigOptionChange(modelOpt.id, fav.modelId);
+      }
+      if (fav.reasoning && reasonOpt && reasonOpt.options.some((c) => c.value === fav.reasoning)) {
+        void handleConfigOptionChange(reasonOpt.id, fav.reasoning);
+      }
     }
     setActiveTab("chat");
   };
@@ -2742,8 +2817,15 @@ export function App() {
         title: t.app.newChat,
         shortcut: "Ctrl+N",
         onSelect: () => {
-          setSidebarHistoryView("saved");
-          handleNewChat();
+          const runNew = () => {
+            setSidebarHistoryView("saved");
+            handleNewChat();
+          };
+          if (activeTab === "settings" && settingsPanelRef.current) {
+            settingsPanelRef.current.requestLeave(runNew);
+          } else {
+            runNew();
+          }
         },
       },
       {
@@ -2752,8 +2834,15 @@ export function App() {
         title: t.app.temporaryChatTitle,
         shortcut: "Ctrl+Shift+N",
         onSelect: () => {
-          setSidebarHistoryView("temporary");
-          void handleNewTemporaryChat();
+          const runNewTemp = () => {
+            setSidebarHistoryView("temporary");
+            void handleNewTemporaryChat();
+          };
+          if (activeTab === "settings" && settingsPanelRef.current) {
+            settingsPanelRef.current.requestLeave(runNewTemp);
+          } else {
+            runNewTemp();
+          }
         },
       },
       {
@@ -4212,20 +4301,39 @@ export function App() {
                               }
                               onPointerDown={(e) => {
                                 if (e.button !== 0 || pttState !== "idle") return;
+                                try {
+                                  e.currentTarget.setPointerCapture(e.pointerId);
+                                } catch {
+                                  // Ignore if pointer capture is unavailable.
+                                }
                                 pttPressStartRef.current = Date.now();
                                 pttSuppressNextClickRef.current = true;
                                 void handleStartPtt();
                               }}
-                              onPointerUp={() => {
+                              onPointerUp={(e) => {
+                                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                                  e.currentTarget.releasePointerCapture(e.pointerId);
+                                }
                                 if (pttPressStartRef.current === null) return;
                                 const heldMs = Date.now() - pttPressStartRef.current;
                                 pttPressStartRef.current = null;
-                                if (heldMs >= 300 && pttState === "recording") {
+                                if (heldMs >= 300 && pttStateRef.current === "recording") {
                                   void handleStopPtt();
                                 }
                               }}
-                              onPointerCancel={() => {
+                              onPointerCancel={(e) => {
+                                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                                  e.currentTarget.releasePointerCapture(e.pointerId);
+                                }
+                                const startedAt = pttPressStartRef.current;
                                 pttPressStartRef.current = null;
+                                if (
+                                  startedAt !== null &&
+                                  Date.now() - startedAt >= 300 &&
+                                  pttStateRef.current === "recording"
+                                ) {
+                                  void handleStopPtt();
+                                }
                               }}
                               onClick={() => {
                                 if (pttSuppressNextClickRef.current) {
@@ -4507,9 +4615,16 @@ export function App() {
               });
           }}
           onOpenIde={() => {
+            const liveId = acpSessionIdsRef.current[activeThread.id];
             void ipc
-              .openInIde(handoffState.plan.cwd)
+              .openInIde(handoffState.plan.cwd, undefined, undefined, liveId)
               .then(() => {
+                if (liveId) {
+                  if (acpSessionIdsRef.current[activeThread.id] === liveId) {
+                    delete acpSessionIdsRef.current[activeThread.id];
+                  }
+                  delete liveToThreadRef.current[liveId];
+                }
                 flashNotice(t.app.handoffIdeOpenedNotice);
                 setHandoffState(null);
               })

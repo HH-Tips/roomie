@@ -139,6 +139,7 @@ pub fn load_history_json(path: &Path) -> AppResult<Vec<serde_json::Value>> {
 pub fn save_history_json(path: &Path, items: &[serde_json::Value]) -> AppResult<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
+        crate::platform::restrict_private_dir_permissions(parent);
     }
     let serialized = serde_json::to_string_pretty(items)
         .map_err(|e| AppError::Storage(format!("impossibile serializzare history.json: {e}")))?;
@@ -151,10 +152,12 @@ pub fn save_history_json(path: &Path, items: &[serde_json::Value]) -> AppResult<
         let _ = fs::remove_file(&tmp_path);
         return Err(err.into());
     }
+    crate::platform::restrict_private_file_permissions(&tmp_path);
     if let Err(err) = fs::rename(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(err.into());
     }
+    crate::platform::restrict_private_file_permissions(path);
     Ok(())
 }
 
@@ -220,6 +223,7 @@ impl RoomieConfig {
         self.drawer.validate()?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
+            crate::platform::restrict_private_dir_permissions(parent);
         }
         let serialized = toml::to_string_pretty(self)
             .map_err(|e| AppError::State(format!("impossibile serializzare config.toml: {e}")))?;
@@ -232,48 +236,22 @@ impl RoomieConfig {
             let _ = fs::remove_file(&tmp_path);
             return Err(err.into());
         }
+        crate::platform::restrict_private_file_permissions(&tmp_path);
         if let Err(err) = fs::rename(&tmp_path, path) {
             let _ = fs::remove_file(&tmp_path);
             return Err(err.into());
         }
+        crate::platform::restrict_private_file_permissions(path);
         Ok(())
     }
 }
 
 fn resolve_config_dir() -> AppResult<PathBuf> {
-    if cfg!(target_os = "windows") {
-        let base = std::env::var_os("APPDATA")
-            .ok_or_else(|| AppError::State("variabile ambiente APPDATA mancante".into()))?;
-        return Ok(PathBuf::from(base).join("roomie"));
-    }
-
-    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
-        if !xdg.is_empty() {
-            return Ok(PathBuf::from(xdg).join("roomie"));
-        }
-    }
-
-    let home = std::env::var_os("HOME")
-        .ok_or_else(|| AppError::State("variabile ambiente HOME mancante".into()))?;
-    Ok(PathBuf::from(home).join(".config").join("roomie"))
+    crate::platform::resolve_config_dir()
 }
 
 fn resolve_data_dir() -> AppResult<PathBuf> {
-    if cfg!(target_os = "windows") {
-        let base = std::env::var_os("LOCALAPPDATA")
-            .ok_or_else(|| AppError::State("variabile ambiente LOCALAPPDATA mancante".into()))?;
-        return Ok(PathBuf::from(base).join("roomie"));
-    }
-
-    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
-        if !xdg.is_empty() {
-            return Ok(PathBuf::from(xdg).join("roomie"));
-        }
-    }
-
-    let home = std::env::var_os("HOME")
-        .ok_or_else(|| AppError::State("variabile ambiente HOME mancante".into()))?;
-    Ok(PathBuf::from(home).join(".local").join("share").join("roomie"))
+    crate::platform::resolve_data_dir()
 }
 
 #[cfg(test)]

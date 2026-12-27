@@ -49,7 +49,7 @@ pub fn available_cpu_threads() -> u16 {
 
 /// Numero di thread CPU predefinito per la trascrizione locale (max 4, o meno su CPU piccole).
 pub fn default_cpu_threads() -> u16 {
-    available_cpu_threads().min(4).max(1)
+    available_cpu_threads().clamp(1, 4)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -161,6 +161,12 @@ pub fn clean_whisper_output(raw: &str) -> String {
     parts.join(" ")
 }
 
+fn sanitize_multipart_value(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !matches!(c, '\r' | '\n' | '\0' | '"'))
+        .collect()
+}
+
 /// Costruisce un payload RFC 7578 `multipart/form-data` per `/audio/transcriptions`.
 pub fn build_multipart_transcription_body(
     boundary: &str,
@@ -168,14 +174,23 @@ pub fn build_multipart_transcription_body(
     model: &str,
     language: Option<&str>,
 ) -> Vec<u8> {
+    let safe_model = sanitize_multipart_value(model.trim());
     let mut body = Vec::with_capacity(wav_bytes.len() + 512);
     body.extend_from_slice(
         format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n"
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{safe_model}\r\n"
         )
         .as_bytes(),
     );
-    if let Some(lang) = language.map(str::trim).filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("auto")) {
+    if let Some(lang) = language
+        .map(str::trim)
+        .filter(|l| {
+            !l.is_empty()
+                && !l.eq_ignore_ascii_case("auto")
+                && l.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+    {
         body.extend_from_slice(
             format!(
                 "--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n{lang}\r\n"
@@ -256,11 +271,15 @@ pub fn transcribe_wav_bytes_with_dir(
         SttBackendKind::LocalWhisper => {
             let bin_path = whisper::resolve_whisper_binary(config, whisper_dir)?;
             let model_path = whisper::resolve_whisper_model_path(config.model.as_deref(), whisper_dir)?;
-            let wav_path = std::env::temp_dir().join(format!(
+            let tmp_dir = whisper_dir.join(".tmp");
+            std::fs::create_dir_all(&tmp_dir)?;
+            crate::platform::restrict_private_dir_permissions(&tmp_dir);
+            let wav_path = tmp_dir.join(format!(
                 "roomie-stt-in-{}.wav",
                 uuid::Uuid::new_v4()
             ));
             std::fs::write(&wav_path, wav_bytes)?;
+            crate::platform::restrict_private_file_permissions(&wav_path);
             let _cleanup = TempWavFile(wav_path.clone());
 
             let args = build_whisper_cli_args(&wav_path, &model_path, config);
@@ -286,6 +305,7 @@ pub fn transcribe_wav_bytes_with_dir(
             clean_whisper_output(&String::from_utf8_lossy(&out.stdout))
         }
         SttBackendKind::OpenaiCompatibleApi => {
+            use std::io::Read as _;
             let url =
                 normalize_openai_stt_endpoint(config.api_endpoint.as_deref().unwrap_or(""))?;
             let model = config
@@ -301,18 +321,27 @@ pub fn transcribe_wav_bytes_with_dir(
                 model,
                 config.language.as_deref(),
             );
-            let mut req = ureq::post(&url)
-                .set("Content-Type", &format!("multipart/form-data; boundary={boundary}"))
-                .timeout(std::time::Duration::from_secs(60));
+            let agent = ureq::AgentBuilder::new()
+                .redirects(0)
+                .timeout_connect(std::time::Duration::from_secs(10))
+                .timeout_read(std::time::Duration::from_secs(60))
+                .timeout_write(std::time::Duration::from_secs(60))
+                .build();
+            let mut req = agent
+                .post(&url)
+                .set("Content-Type", &format!("multipart/form-data; boundary={boundary}"));
             if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
                 req = req.set("Authorization", &format!("Bearer {key}"));
             }
             let resp = req.send_bytes(&body).map_err(|e| {
                 AppError::Stt(format!("richiesta STT API fallita: {e}"))
             })?;
-            let raw = resp.into_string().map_err(|e| {
-                AppError::Stt(format!("risposta STT API non leggibile: {e}"))
-            })?;
+            let mut raw_bytes = Vec::new();
+            resp.into_reader()
+                .take(4 * 1024 * 1024)
+                .read_to_end(&mut raw_bytes)
+                .map_err(|e| AppError::Stt(format!("risposta STT API non leggibile: {e}")))?;
+            let raw = String::from_utf8_lossy(&raw_bytes).into_owned();
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) {
                 if let Some(t) = json.get("text").and_then(|v| v.as_str()) {
                     t.trim().to_string()
@@ -348,6 +377,18 @@ pub struct SttManager {
     recorder: Box<dyn AudioRecorderBackend>,
     started_at: Mutex<Option<Instant>>,
     active_download_cancel: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+/// Guardia RAII che rilascia automaticamente lo slot di download STT anche in caso di panic.
+pub struct DownloadSlotGuard {
+    manager: Arc<SttManager>,
+    pub cancel: Arc<AtomicBool>,
+}
+
+impl Drop for DownloadSlotGuard {
+    fn drop(&mut self) {
+        self.manager.finish_download(&self.cancel);
+    }
 }
 
 impl SttManager {
@@ -390,6 +431,14 @@ impl SttManager {
             *guard = None;
         }
         self.recorder.cancel_recording();
+    }
+
+    pub fn begin_download_guard(self: &Arc<Self>) -> AppResult<DownloadSlotGuard> {
+        let cancel = self.begin_download()?;
+        Ok(DownloadSlotGuard {
+            manager: Arc::clone(self),
+            cancel,
+        })
     }
 
     pub fn begin_download(&self) -> AppResult<Arc<AtomicBool>> {

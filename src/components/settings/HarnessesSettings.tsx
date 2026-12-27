@@ -138,6 +138,9 @@ export function HarnessesSettings({
     };
   }, []);
 
+  const onInitializeHarnessRef = useRef(onInitializeHarness);
+  onInitializeHarnessRef.current = onInitializeHarness;
+
   useEffect(() => {
     if (!waitingAuthHarness) return;
     const target = harnesses.find((h) => h.id === waitingAuthHarness);
@@ -154,7 +157,7 @@ export function HarnessesSettings({
         clearAuthWait();
         return;
       }
-      void onInitializeHarness(waitingAuthHarness).catch(() => undefined);
+      void onInitializeHarnessRef.current(waitingAuthHarness).catch(() => undefined);
     };
     const onFocus = () => recheck();
     window.addEventListener("focus", onFocus);
@@ -166,7 +169,7 @@ export function HarnessesSettings({
         authPollTimerRef.current = null;
       }
     };
-  }, [waitingAuthHarness, harnesses, onInitializeHarness, t.settings.harnesses.handshakeCompleted]);
+  }, [waitingAuthHarness, harnesses, t.settings.harnesses.handshakeCompleted]);
 
   const customAdapterMap = new Map(customAdapters.map((a) => [a.id, a]));
 

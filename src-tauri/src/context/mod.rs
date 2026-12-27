@@ -110,9 +110,9 @@ pub const TEMP_CHAT_ROOT_DIR_NAME: &str = "roomie-temp";
 pub const TEMP_HISTORY_FILE_NAME: &str = "history.json";
 const TEMP_CHAT_DIR_PREFIX: &str = "chat-";
 
-/// Restituisce la directory radice per le working directory delle chat temporanee.
+/// Restituisce la directory radice per le working directory delle chat temporanee (privata per utente).
 pub fn temp_chats_root_dir() -> PathBuf {
-    std::env::temp_dir().join(TEMP_CHAT_ROOT_DIR_NAME)
+    crate::platform::resolve_private_temp_root(TEMP_CHAT_ROOT_DIR_NAME)
 }
 
 /// Restituisce il percorso del file separato di cronologia delle chat temporanee (`<temp>/roomie-temp/history.json`).
@@ -151,11 +151,18 @@ pub fn filter_existing_temp_chat_dirs(paths: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Crea una nuova directory temporanea dedicata sotto `<temp>/roomie-temp/chat-<id>`.
+/// Crea una nuova directory temporanea dedicata sotto la radice privata `roomie-temp`.
 pub fn create_temp_chat_dir() -> AppResult<PathBuf> {
     let root = temp_chats_root_dir();
-    fs::create_dir_all(&root)?;
-    crate::platform::restrict_private_dir_permissions(&root);
+    if fs::symlink_metadata(&root).is_err() {
+        fs::create_dir_all(&root)?;
+        crate::platform::restrict_private_dir_permissions(&root);
+    } else if !crate::platform::is_safe_private_dir(&root) {
+        return Err(AppError::Validation(format!(
+            "la directory temporanea '{}' non è sicura (symlink o permessi/proprietario non validi)",
+            root.display()
+        )));
+    }
 
     for _ in 0..8 {
         let short_id = &uuid::Uuid::new_v4().simple().to_string()[..8];
@@ -405,10 +412,21 @@ struct GitIgnoreRule {
 }
 
 fn load_gitignore_rules(dir: &Path, base_rel: &str, out: &mut Vec<GitIgnoreRule>) {
+    use std::io::Read as _;
+    const MAX_GITIGNORE_BYTES: u64 = 512 * 1024;
     let path = dir.join(".gitignore");
-    let Ok(content) = fs::read_to_string(path) else {
+    let Ok(file) = fs::File::open(path) else {
         return;
     };
+    let mut buf = Vec::new();
+    if file
+        .take(MAX_GITIGNORE_BYTES)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
+        return;
+    }
+    let content = String::from_utf8_lossy(&buf);
     for raw_line in content.lines() {
         let mut line = raw_line.trim_end_matches('\r');
         if line.is_empty() || line.starts_with('#') {
@@ -634,20 +652,22 @@ pub fn read_image_file(path: &Path) -> AppResult<ImageFileData> {
         "webp" => "image/webp",
         "gif" => "image/gif",
         "bmp" => "image/bmp",
-        "svg" => "image/svg+xml",
         "avif" => "image/avif",
         "ico" => "image/x-icon",
         _ => return Err(AppError::Validation("formato immagine non supportato".into())),
     };
-    let meta = fs::metadata(&canonical)?;
-    let size_bytes = meta.len();
+    use std::io::Read as _;
+    let file = fs::File::open(&canonical)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMAGE_FILE_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    let size_bytes = bytes.len() as u64;
     if size_bytes > MAX_IMAGE_FILE_BYTES {
         return Err(AppError::Validation(format!(
-            "immagine troppo grande ({} byte, massimo {} byte)",
-            size_bytes, MAX_IMAGE_FILE_BYTES
+            "immagine troppo grande (oltre {} byte)",
+            MAX_IMAGE_FILE_BYTES
         )));
     }
-    let bytes = fs::read(&canonical)?;
     let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
     let name = canonical
         .file_name()
@@ -810,7 +830,7 @@ pub fn scan_secrets(text: &str) -> Vec<SecretFinding> {
         }
     }
 
-    // PEM private key blocks (estende fino a -----END ...----- se presente).
+    // PEM private key blocks (estende fino a -----END ...----- se presente, oppure fino a riga vuota/EOF).
     let mut pem_from = 0;
     while let Some(rel_idx) = text[pem_from..].find("-----BEGIN ") {
         let start = pem_from + rel_idx;
@@ -825,8 +845,10 @@ pub fn scan_secrets(text: &str) -> Vec<SecretFinding> {
                     .unwrap_or(text.len())
             }
         } else {
-            text[start..]
-                .find(is_token_delim)
+            // Chiave PEM troncata senza -----END ...-----: oscura fino alla prima riga vuota o EOF.
+            let tail = &text[start..];
+            tail.find("\n\n")
+                .or_else(|| tail.find("\r\n\r\n"))
                 .map(|off| start + off)
                 .unwrap_or(text.len())
         };
@@ -951,7 +973,7 @@ pub fn scan_secrets(text: &str) -> Vec<SecretFinding> {
                     if let Some(colon_idx) = authority.find(':') {
                         let user = &authority[..colon_idx];
                         let pass = &authority[colon_idx + 1..];
-                        if !user.is_empty() && !pass.is_empty() && !is_placeholder_secret(url_str) {
+                        if !user.is_empty() && !pass.is_empty() && !is_placeholder_secret(pass) {
                             findings.push(SecretFinding {
                                 rule: "Database URL credentials".into(),
                                 preview: make_secret_preview(url_str),
@@ -974,7 +996,10 @@ pub fn scan_secrets(text: &str) -> Vec<SecretFinding> {
         let content = &line[trimmed_start..];
         let content_offset = line_offset + trimmed_start;
         if !content.is_empty() && !content.starts_with('#') {
-            let sep_pos = content.find('=').or_else(|| content.find(':'));
+            let sep_pos = match (content.find('='), content.find(':')) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
             if let Some(sep_idx) = sep_pos {
                 let key_part = content[..sep_idx].trim();
                 let clean_key = key_part
@@ -985,13 +1010,21 @@ pub fn scan_secrets(text: &str) -> Vec<SecretFinding> {
                     let after_sep = &content[sep_idx + 1..];
                     let val_leading_ws = after_sep.len() - after_sep.trim_start().len();
                     let val_raw = after_sep[val_leading_ws..].trim_end();
-                    let (val_start, val_end, value) = if val_raw.len() >= 2
-                        && ((val_raw.starts_with('"') && val_raw.ends_with('"'))
-                            || (val_raw.starts_with('\'') && val_raw.ends_with('\'')))
+                    let (val_start, val_end, value) = if let Some(quote) = val_raw
+                        .chars()
+                        .next()
+                        .filter(|c| *c == '"' || *c == '\'')
                     {
-                        let s = content_offset + sep_idx + 1 + val_leading_ws + 1;
-                        let e = s + val_raw.len() - 2;
-                        (s, e, &val_raw[1..val_raw.len() - 1])
+                        if let Some(close_rel) = val_raw[1..].find(quote) {
+                            let s = content_offset + sep_idx + 1 + val_leading_ws + 1;
+                            let e = s + close_rel;
+                            (s, e, &val_raw[1..1 + close_rel])
+                        } else {
+                            let s = content_offset + sep_idx + 1 + val_leading_ws + 1;
+                            let tok_end_rel =
+                                val_raw[1..].find(is_token_delim).unwrap_or(val_raw.len() - 1);
+                            (s, s + tok_end_rel, &val_raw[1..1 + tok_end_rel])
+                        }
                     } else {
                         let s = content_offset + sep_idx + 1 + val_leading_ws;
                         let tok_end_rel = val_raw.find(is_token_delim).unwrap_or(val_raw.len());
@@ -1014,7 +1047,15 @@ pub fn scan_secrets(text: &str) -> Vec<SecretFinding> {
         line_offset += raw_line.len();
     }
 
-    merge_overlapping_findings(findings)
+    // Converte gli offset byte UTF-8 in code unit UTF-16 per compatibilità con String.slice() in JS.
+    let mut utf16_findings = merge_overlapping_findings(findings);
+    for finding in &mut utf16_findings {
+        let start_byte = finding.start.min(text.len());
+        let end_byte = finding.end.min(text.len());
+        finding.start = text[..start_byte].encode_utf16().count();
+        finding.end = text[..end_byte].encode_utf16().count();
+    }
+    utf16_findings
 }
 
 #[cfg(test)]
@@ -1262,5 +1303,41 @@ mod tests {
             let _ = fs::remove_file(&link);
             let _ = fs::remove_dir_all(&target);
         }
+    }
+
+    #[test]
+    fn scan_secrets_returns_utf16_offsets_and_catches_bypasses() {
+        let secret = "sk-1234567890abcdef";
+        let accented = format!("Ecco perché 🔑 la chiave è {secret} fine");
+        let findings = scan_secrets(&accented);
+        assert_eq!(findings.len(), 1);
+        let units: Vec<u16> = accented.encode_utf16().collect();
+        let sliced = String::from_utf16(&units[findings[0].start..findings[0].end]).unwrap();
+        assert_eq!(sliced, secret);
+
+        // YAML key with base64 == padding
+        let yaml = "API_KEY: YWJjZGVmZ2hpamtsbW5vcA==";
+        assert!(!scan_secrets(yaml).is_empty());
+
+        // Quoted .env with inline comment
+        let env_comment = "MY_API_KEY=\"SuperSecretValue987654321\" # prod";
+        assert!(!scan_secrets(env_comment).is_empty());
+
+        // DB URL with 'example' hostname but real password
+        let db = "postgres://admin:RealProdPass123@db.example.org:5432/prod";
+        assert!(!scan_secrets(db).is_empty());
+
+        // Truncated PEM private key extends past BEGIN marker
+        let pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw";
+        let pem_findings = scan_secrets(pem);
+        assert_eq!(pem_findings.len(), 1);
+        assert_eq!(pem_findings[0].end, pem.encode_utf16().count());
+
+        // SVG rejected
+        let dir = make_temp_dir("svg-reject");
+        let svg_path = dir.join("icon.svg");
+        fs::write(&svg_path, b"<svg><script>alert(1)</script></svg>").unwrap();
+        assert!(read_image_file(&svg_path).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

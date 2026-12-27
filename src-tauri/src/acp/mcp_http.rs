@@ -13,7 +13,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -65,6 +65,57 @@ pub fn extract_bearer_token(headers: &HashMap<String, String>) -> &str {
         .unwrap_or("")
 }
 
+fn is_valid_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let Some((addr, after)) = rest.split_once(']') else {
+            return false;
+        };
+        if addr != "::1" {
+            return false;
+        }
+        return after.is_empty()
+            || after
+                .strip_prefix(':')
+                .is_some_and(|p| !p.is_empty() && p.parse::<u16>().is_ok());
+    }
+    let name = match trimmed.split_once(':') {
+        Some((h, port)) => {
+            if port.is_empty() || port.parse::<u16>().is_err() {
+                return false;
+            }
+            h
+        }
+        None => trimmed.as_str(),
+    };
+    matches!(name, "127.0.0.1" | "localhost")
+}
+
+fn is_http_request_line(line: &str) -> bool {
+    let mut parts = line.split_whitespace();
+    let (Some(method), Some(_target), Some(proto), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    method
+        .bytes()
+        .all(|b| b.is_ascii_uppercase())
+        && proto.starts_with("HTTP/1.")
+}
+
+fn update_read_timeout_deadline(stream: &TcpStream, deadline: Instant) -> bool {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return false;
+    }
+    let _ = stream.set_read_timeout(Some(remaining));
+    true
+}
+
 /// Legge una riga terminata da `\n` limitando la memoria massima a `max_bytes`.
 /// Restituisce `Ok(None)` se la riga supera `max_bytes`.
 pub fn read_bounded_line(
@@ -100,6 +151,7 @@ pub fn read_chunked_body(
         let size_str = size_line.trim().split(';').next().unwrap_or("").trim();
         let chunk_size = usize::from_str_radix(size_str, 16).map_err(|_| "400 Bad Request")?;
         if chunk_size == 0 {
+            let mut trailer_count = 0usize;
             loop {
                 let Some(trailer) = read_bounded_line(reader, MAX_HTTP_LINE_BYTES)
                     .map_err(|_| "400 Bad Request")?
@@ -108,6 +160,10 @@ pub fn read_chunked_body(
                 };
                 if trailer.is_empty() || trailer == "\r\n" || trailer == "\n" {
                     break;
+                }
+                trailer_count += 1;
+                if trailer_count > MAX_HTTP_HEADERS {
+                    return Err("431 Request Header Fields Too Large");
                 }
             }
             break;
@@ -216,6 +272,7 @@ where
     H: FnOnce(Ctx, &HashMap<String, String>, &Value) -> Option<Value>,
     R: FnOnce(&str) -> Value,
 {
+    let deadline = Instant::now() + read_timeout;
     let _ = stream.set_read_timeout(Some(read_timeout));
     let _ = stream.set_write_timeout(Some(write_timeout));
 
@@ -233,7 +290,18 @@ where
         return Ok(());
     }
 
-    if first_line.contains(" HTTP/") {
+    // Protocollo interno raw JSON-line usato dagli shim stdio (evita falsi positivi se il payload contiene " HTTP/").
+    if first_line.trim_start().starts_with('{') {
+        let response = handle_raw_line(&first_line);
+        let encoded = serde_json::to_string(&response).unwrap_or_else(|_| {
+            r#"{"ok":false,"error":"errore di serializzazione risposta bridge"}"#.to_string()
+        });
+        stream.write_all(encoded.as_bytes())?;
+        stream.write_all(b"\n")?;
+        return stream.flush();
+    }
+
+    if is_http_request_line(&first_line) {
         if first_line.len() > MAX_HTTP_LINE_BYTES {
             return write_http_response(
                 &mut stream,
@@ -243,23 +311,30 @@ where
                 &[],
             );
         }
-        return handle_http_request(stream, reader, &first_line, authorize, handle_http_rpc);
+        return handle_http_request(
+            stream,
+            reader,
+            &first_line,
+            deadline,
+            authorize,
+            handle_http_rpc,
+        );
     }
 
-    // Protocollo interno raw JSON-line usato dagli shim stdio.
-    let response = handle_raw_line(&first_line);
-    let encoded = serde_json::to_string(&response).unwrap_or_else(|_| {
-        r#"{"ok":false,"error":"errore di serializzazione risposta bridge"}"#.to_string()
-    });
-    stream.write_all(encoded.as_bytes())?;
-    stream.write_all(b"\n")?;
-    stream.flush()
+    write_http_response(
+        &mut stream,
+        "400 Bad Request",
+        "application/json",
+        br#"{"error":"invalid request"}"#,
+        &[],
+    )
 }
 
 fn handle_http_request<Ctx, A, H>(
     mut stream: TcpStream,
     mut reader: BufReader<TcpStream>,
     request_line: &str,
+    deadline: Instant,
     authorize: A,
     handle_http_rpc: H,
 ) -> std::io::Result<()>
@@ -276,6 +351,15 @@ where
     let mut header_count = 0usize;
 
     loop {
+        if !update_read_timeout_deadline(&stream, deadline) {
+            return write_http_response(
+                &mut stream,
+                "408 Request Timeout",
+                "application/json",
+                br#"{"error":"request timeout"}"#,
+                &[],
+            );
+        }
         let Some(line) = read_bounded_line(&mut reader, MAX_HTTP_LINE_BYTES)? else {
             return write_http_response(
                 &mut stream,
@@ -299,7 +383,22 @@ where
             );
         }
         if let Some((k, v)) = line.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim().to_string();
+            if matches!(
+                key.as_str(),
+                "host" | "origin" | "authorization" | "content-length" | "transfer-encoding"
+            ) && headers.contains_key(&key)
+            {
+                return write_http_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    br#"{"error":"duplicate header"}"#,
+                    &[],
+                );
+            }
+            headers.insert(key, val);
         }
     }
 
@@ -309,6 +408,26 @@ where
             "404 Not Found",
             "application/json",
             br#"{"error":"not found"}"#,
+            &[],
+        );
+    }
+
+    if let Some(host) = headers.get("host") {
+        if !is_valid_loopback_host(host) {
+            return write_http_response(
+                &mut stream,
+                "403 Forbidden",
+                "application/json",
+                br#"{"error":"invalid host"}"#,
+                &[],
+            );
+        }
+    } else {
+        return write_http_response(
+            &mut stream,
+            "400 Bad Request",
+            "application/json",
+            br#"{"error":"missing host"}"#,
             &[],
         );
     }
@@ -360,6 +479,16 @@ where
             "405 Method Not Allowed",
             "application/json",
             br#"{"error":"use POST for MCP JSON-RPC"}"#,
+            &[],
+        );
+    }
+
+    if !update_read_timeout_deadline(&stream, deadline) {
+        return write_http_response(
+            &mut stream,
+            "408 Request Timeout",
+            "application/json",
+            br#"{"error":"request timeout"}"#,
             &[],
         );
     }
@@ -428,5 +557,66 @@ where
             write_http_response(&mut stream, "200 OK", "application/json", &encoded, &[])
         }
         None => write_http_response(&mut stream, "202 Accepted", "text/plain", b"", &[]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn send_and_read(raw: &str) -> String {
+        let (addr, shutdown) = spawn_loopback_listener("test bind", |stream| {
+            let _ = serve_bridge_connection(
+                stream,
+                Duration::from_secs(2),
+                Duration::from_secs(2),
+                |_| Some(()),
+                |_, _, _| Some(serde_json::json!({ "ok": true })),
+                |line| serde_json::json!({ "raw": line.trim() }),
+            );
+        })
+        .expect("listener");
+
+        let mut client = TcpStream::connect(addr).expect("connect");
+        client.write_all(raw.as_bytes()).expect("write");
+        let _ = client.shutdown(std::net::Shutdown::Write);
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).expect("read");
+        shutdown.store(true, Ordering::Release);
+        let _ = TcpStream::connect(addr);
+        resp
+    }
+
+    #[test]
+    fn raw_json_line_containing_http_marker_is_routed_as_json() {
+        let payload = "{\"content\":\"GET /api HTTP/1.1\"}\n";
+        let resp = send_and_read(payload);
+        assert!(resp.contains(r#""raw":"#), "unexpected response: {resp}");
+        assert!(resp.contains("HTTP/1.1"));
+    }
+
+    #[test]
+    fn http_rejects_invalid_host_and_duplicate_origin() {
+        let bad_host = send_and_read(
+            "POST /mcp HTTP/1.1\r\nHost: evil.example\r\nContent-Length: 2\r\n\r\n{}",
+        );
+        assert!(bad_host.starts_with("HTTP/1.1 403 Forbidden"));
+
+        let dup_origin = send_and_read(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: https://evil\r\nOrigin: \r\nContent-Length: 2\r\n\r\n{}",
+        );
+        assert!(dup_origin.starts_with("HTTP/1.1 400 Bad Request"));
+    }
+
+    #[test]
+    fn chunked_body_rejects_too_many_trailers() {
+        let mut req =
+            String::from("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n");
+        for i in 0..(MAX_HTTP_HEADERS + 2) {
+            req.push_str(&format!("X-T{i}: v\r\n"));
+        }
+        req.push_str("\r\n");
+        let resp = send_and_read(&req);
+        assert!(resp.starts_with("HTTP/1.1 431"));
     }
 }

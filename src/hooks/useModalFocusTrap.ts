@@ -22,6 +22,8 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   });
 }
 
+const modalStack: symbol[] = [];
+
 export interface UseModalFocusTrapOptions {
   active?: boolean;
   onEscape?: () => void;
@@ -43,6 +45,9 @@ export function useModalFocusTrap(
   useEffect(() => {
     if (!active) return;
 
+    const token = Symbol("modal");
+    modalStack.push(token);
+
     const previousActive =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -57,10 +62,13 @@ export function useModalFocusTrap(
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (modalStack[modalStack.length - 1] !== token) return;
+
       if (e.key === "Escape") {
         if (onEscapeRef.current) {
           e.preventDefault();
           e.stopPropagation();
+          e.stopImmediatePropagation();
           onEscapeRef.current();
         }
         return;
@@ -74,6 +82,7 @@ export function useModalFocusTrap(
       const focusable = getFocusableElements(currentContainer);
       if (focusable.length === 0) {
         e.preventDefault();
+        e.stopImmediatePropagation();
         currentContainer.focus({ preventScroll: true });
         return;
       }
@@ -85,10 +94,12 @@ export function useModalFocusTrap(
       if (e.shiftKey) {
         if (!activeEl || activeEl === first || !currentContainer.contains(activeEl)) {
           e.preventDefault();
+          e.stopImmediatePropagation();
           last.focus();
         }
       } else if (!activeEl || activeEl === last || !currentContainer.contains(activeEl)) {
         e.preventDefault();
+        e.stopImmediatePropagation();
         first.focus();
       }
     };
@@ -96,6 +107,10 @@ export function useModalFocusTrap(
     window.addEventListener("keydown", handleKeyDown, true);
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
+      const idx = modalStack.lastIndexOf(token);
+      if (idx !== -1) {
+        modalStack.splice(idx, 1);
+      }
       if (previousActive && previousActive.isConnected) {
         previousActive.focus({ preventScroll: true });
       }

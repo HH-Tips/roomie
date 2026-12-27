@@ -399,9 +399,24 @@ impl AcpManager {
                     meta.remove(id);
                 }
             }
-            if let Ok(mut map) = self.session_to_chat.lock() {
-                for id in &removed_sessions {
-                    map.remove(id);
+            let revoked_chats: Vec<String> = self
+                .session_to_chat
+                .lock()
+                .ok()
+                .map(|mut map| {
+                    removed_sessions
+                        .iter()
+                        .filter_map(|id| map.remove(id))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !revoked_chats.is_empty() {
+                if let Ok(guard) = self.screen_bridge.lock() {
+                    if let Some(bridge) = guard.as_ref() {
+                        for cid in revoked_chats {
+                            bridge.revoke_chat_token(&cid);
+                        }
+                    }
                 }
             }
         }
@@ -458,11 +473,35 @@ impl AcpManager {
 
         let mut reaped = Vec::new();
         for hid in candidates {
-            let client = self
-                .clients
-                .lock()
-                .ok()
-                .and_then(|mut map| map.remove(&hid));
+            let Ok(spawn_lock) = self.harness_spawn_lock(&hid) else {
+                continue;
+            };
+            let Ok(_lock_guard) = spawn_lock.try_lock() else {
+                continue;
+            };
+            let client = {
+                let Ok(mut clients) = self.clients.lock() else {
+                    continue;
+                };
+                let check_now = Instant::now();
+                let still_idle = self
+                    .last_activity
+                    .lock()
+                    .ok()
+                    .and_then(|activity| activity.get(&hid).copied())
+                    .is_some_and(|last| check_now.saturating_duration_since(last) >= timeout);
+                let alive_and_idle = clients.get(&hid).is_some_and(|c| {
+                    c.is_alive()
+                        && still_idle
+                        && !self.has_running_session_for(&hid)
+                        && !c.has_pending_permissions()
+                });
+                if alive_and_idle {
+                    clients.remove(&hid)
+                } else {
+                    None
+                }
+            };
             let Some(client) = client else {
                 continue;
             };
@@ -493,9 +532,24 @@ impl AcpManager {
                     meta.remove(sid);
                 }
             }
-            if let Ok(mut map) = self.session_to_chat.lock() {
-                for sid in &session_ids {
-                    map.remove(sid);
+            let revoked_chats: Vec<String> = self
+                .session_to_chat
+                .lock()
+                .ok()
+                .map(|mut map| {
+                    session_ids
+                        .iter()
+                        .filter_map(|sid| map.remove(sid))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !revoked_chats.is_empty() {
+                if let Ok(guard) = self.screen_bridge.lock() {
+                    if let Some(bridge) = guard.as_ref() {
+                        for cid in revoked_chats {
+                            bridge.revoke_chat_token(&cid);
+                        }
+                    }
                 }
             }
             if let Ok(mut activity) = self.last_activity.lock() {
@@ -710,8 +764,20 @@ impl AcpManager {
         if let Ok(mut meta) = self.session_meta.lock() {
             meta.clear();
         }
-        if let Ok(mut map) = self.session_to_chat.lock() {
-            map.clear();
+        let revoked_chats: Vec<String> = self
+            .session_to_chat
+            .lock()
+            .ok()
+            .map(|mut map| std::mem::take(&mut *map).into_values().collect::<Vec<String>>())
+            .unwrap_or_default();
+        if !revoked_chats.is_empty() {
+            if let Ok(guard) = self.screen_bridge.lock() {
+                if let Some(bridge) = guard.as_ref() {
+                    for cid in revoked_chats {
+                        bridge.revoke_chat_token(&cid);
+                    }
+                }
+            }
         }
         if let Ok(mut pending) = self.pending_invalidation.lock() {
             pending.clear();
@@ -1118,36 +1184,11 @@ impl AcpManager {
         }
 
         let mut blocks = blocks;
-        let injected_formatting_hint = if !blocks.is_empty() {
+        let should_send_hint = if !blocks.is_empty() {
             if let Ok(mut meta) = self.session_meta.lock() {
                 if let Some(m) = meta.get_mut(session_id) {
                     if !m.formatting_hint_sent {
                         m.formatting_hint_sent = true;
-                        let mut hint = ROOMIE_FORMATTING_HINT.to_string();
-                        if let Ok(guard) = self.skills_bridge.lock() {
-                            if let Some(bridge) = guard.as_ref() {
-                                let skills = bridge.enabled_skills();
-                                if !skills.is_empty() {
-                                    hint.push_str(
-                                        "\n\n[roomie skills]\n\
-                                        You have access to the `roomie-skills` MCP server (`list_skills`, `read_skill`, `create_skill`, `update_skill`, `delete_skill`, `list_mcp_servers`, `save_mcp_server`, `set_mcp_server_enabled`, `delete_mcp_server`, `list_mascots`, `get_mascot`, `create_mascot`, `update_mascot`, `set_active_mascot`, `delete_mascot`).\n\
-                                        Built-in skills (`source: \"builtin\"`), built-in MCP servers (`roomie-screen`, `roomie-skills`), and the default mascot (`id: \"default\"`) are read-only and cannot be modified or deleted.\n\
-                                        Available skills (call `read_skill` with the skill name when relevant):\n",
-                                    );
-                                    for s in skills {
-                                        if s.description.trim().is_empty() {
-                                            hint.push_str(&format!("- `{}`\n", s.name));
-                                        } else {
-                                            hint.push_str(&format!(
-                                                "- `{}`: {}\n",
-                                                s.name, s.description
-                                            ));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        blocks.insert(0, ContentBlock::Text { text: hint });
                         true
                     } else {
                         false
@@ -1158,6 +1199,36 @@ impl AcpManager {
             } else {
                 false
             }
+        } else {
+            false
+        };
+        let injected_formatting_hint = if should_send_hint {
+            let mut hint = ROOMIE_FORMATTING_HINT.to_string();
+            let skills_bridge = self
+                .skills_bridge
+                .lock()
+                .ok()
+                .and_then(|g| g.clone());
+            if let Some(bridge) = skills_bridge {
+                let skills = bridge.enabled_skills();
+                if !skills.is_empty() {
+                    hint.push_str(
+                        "\n\n[roomie skills]\n\
+                        You have access to the `roomie-skills` MCP server (`list_skills`, `read_skill`, `create_skill`, `update_skill`, `delete_skill`, `list_mcp_servers`, `save_mcp_server`, `set_mcp_server_enabled`, `delete_mcp_server`, `list_mascots`, `get_mascot`, `create_mascot`, `update_mascot`, `set_active_mascot`, `delete_mascot`).\n\
+                        Built-in skills (`source: \"builtin\"`), built-in MCP servers (`roomie-screen`, `roomie-skills`), and the default mascot (`id: \"default\"`) are read-only and cannot be modified or deleted.\n\
+                        Available skills (call `read_skill` with the skill name when relevant):\n",
+                    );
+                    for s in skills {
+                        if s.description.trim().is_empty() {
+                            hint.push_str(&format!("- `{}`\n", s.name));
+                        } else {
+                            hint.push_str(&format!("- `{}`: {}\n", s.name, s.description));
+                        }
+                    }
+                }
+            }
+            blocks.insert(0, ContentBlock::Text { text: hint });
+            true
         } else {
             false
         };

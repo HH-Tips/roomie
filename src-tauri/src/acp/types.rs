@@ -294,7 +294,11 @@ impl CustomAdapterConfig {
                         .into(),
                 ));
             }
-            if !value.contains("{env:") && !crate::context::scan_secrets(value).is_empty() {
+            if !strip_env_placeholders(value)
+                .trim()
+                .is_empty()
+                && !crate::context::scan_secrets(&strip_env_placeholders(value)).is_empty()
+            {
                 return Err(AppError::Validation(format!(
                     "La variabile '{}' sembra contenere un segreto in chiaro: usa un riferimento {{env:VAR_NAME}}.",
                     key.trim()
@@ -303,6 +307,62 @@ impl CustomAdapterConfig {
         }
         Ok(())
     }
+}
+
+/// Rimuove i soli token validi `{env:VAR_NAME}` lasciando invariato il resto del testo
+/// così da impedire bypass dello scanner anti-segreti tramite placeholder combinati.
+pub fn strip_env_placeholders(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("{env:") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 5..];
+        if let Some(end) = after.find('}') {
+            let var_name = &after[..end];
+            let valid_var = !var_name.is_empty()
+                && var_name
+                    .bytes()
+                    .enumerate()
+                    .all(|(i, b)| {
+                        b.is_ascii_alphabetic() || b == b'_' || (i > 0 && b.is_ascii_digit())
+                    });
+            if valid_var {
+                out.push(' ');
+            } else {
+                out.push_str(&rest[start..start + 5 + end + 1]);
+            }
+            rest = &after[end + 1..];
+        } else {
+            out.push_str(&rest[start..]);
+            rest = "";
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Risolve i riferimenti `{env:VAR_NAME}` dalle variabili d'ambiente del processo a runtime.
+pub fn resolve_env_placeholders_runtime(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("{env:") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 5..];
+        if let Some(end) = after.find('}') {
+            let var_name = after[..end].trim();
+            if !var_name.is_empty() {
+                if let Ok(val) = std::env::var(var_name) {
+                    out.push_str(&val);
+                }
+            }
+            rest = &after[end + 1..];
+        } else {
+            out.push_str(&rest[start..]);
+            rest = "";
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Identificativo riservato del server MCP built-in `roomie-screen`.
@@ -378,7 +438,10 @@ impl McpServerConfig {
                                 .into(),
                         ));
                     }
-                    if !value.contains("{env:") && !crate::context::scan_secrets(value).is_empty() {
+                    let stripped = strip_env_placeholders(value);
+                    if !stripped.trim().is_empty()
+                        && !crate::context::scan_secrets(&stripped).is_empty()
+                    {
                         return Err(AppError::Validation(format!(
                             "La variabile d'ambiente MCP '{}' sembra contenere un segreto in chiaro: usa un riferimento {{env:VAR_NAME}}.",
                             key.trim()
@@ -406,7 +469,10 @@ impl McpServerConfig {
                             "I nomi degli header HTTP MCP non possono essere vuoti.".into(),
                         ));
                     }
-                    if !value.contains("{env:") && !crate::context::scan_secrets(value).is_empty() {
+                    let stripped = strip_env_placeholders(value);
+                    if !stripped.trim().is_empty()
+                        && !crate::context::scan_secrets(&stripped).is_empty()
+                    {
                         return Err(AppError::Validation(format!(
                             "L'header MCP '{}' sembra contenere un segreto in chiaro: usa un riferimento {{env:VAR_NAME}}.",
                             key.trim()
@@ -432,7 +498,12 @@ impl McpServerConfig {
                 let env: Vec<serde_json::Value> = self
                     .env
                     .iter()
-                    .map(|(k, v)| serde_json::json!({ "name": k.trim(), "value": v }))
+                    .map(|(k, v)| {
+                        serde_json::json!({
+                            "name": k.trim(),
+                            "value": resolve_env_placeholders_runtime(v)
+                        })
+                    })
                     .collect();
                 Some(serde_json::json!({
                     "name": self.id.trim(),
@@ -452,7 +523,12 @@ impl McpServerConfig {
                 let headers: Vec<serde_json::Value> = self
                     .headers
                     .iter()
-                    .map(|(k, v)| serde_json::json!({ "name": k.trim(), "value": v }))
+                    .map(|(k, v)| {
+                        serde_json::json!({
+                            "name": k.trim(),
+                            "value": resolve_env_placeholders_runtime(v)
+                        })
+                    })
                     .collect();
                 Some(serde_json::json!({
                     "type": "http",

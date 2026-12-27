@@ -652,13 +652,20 @@ pub fn discover_skills(
                 }
             }
         }
+        let Ok(canonical_root) = root.canonicalize() else {
+            return;
+        };
         let Ok(read_dir) = fs::read_dir(root) else {
             return;
         };
         let mut children: Vec<PathBuf> = read_dir
             .filter_map(Result::ok)
             .map(|e| e.path())
-            .filter(|p| p.is_dir())
+            .filter(|p| {
+                p.is_dir()
+                    && p.canonicalize()
+                        .is_ok_and(|c| c.starts_with(&canonical_root))
+            })
             .collect();
         children.sort();
 
@@ -906,7 +913,10 @@ pub fn create_user_skill(
     }
 
     let skill_file = canonical_skill_dir.join("SKILL.md");
-    atomic_write_file(&skill_file, content)?;
+    if let Err(err) = atomic_write_file(&skill_file, content) {
+        let _ = fs::remove_dir_all(&canonical_skill_dir);
+        return Err(err);
+    }
 
     let (name, description) = parse_skill_frontmatter(content, &id);
     Ok(SkillEntry {
@@ -920,7 +930,7 @@ pub fn create_user_skill(
     })
 }
 
-/// Aggiorna una skill utente esistente (impedendo modifiche alle skill built-in di `roomie`).
+/// Aggiorna una skill utente esistente (impedendo modifiche alle skill built-in o esterne).
 pub fn update_user_skill(
     existing_skills: &[SkillEntry],
     requested_id_or_name: &str,
@@ -941,6 +951,12 @@ pub fn update_user_skill(
     if entry.source == SKILL_SOURCE_BUILTIN {
         return Err(
             "Le skill di default di roomie sono in sola lettura e non possono essere modificate."
+                .into(),
+        );
+    }
+    if entry.source == SKILL_SOURCE_EXTRA {
+        return Err(
+            "Le skill provenienti da cartelle esterne non possono essere modificate silenziosamente."
                 .into(),
         );
     }
@@ -1486,6 +1502,33 @@ impl BridgeState {
                     .and_then(|a| a.get("enabled"))
                     .and_then(Value::as_bool)
                     .ok_or_else(|| "Campo booleano 'enabled' mancante.".to_string())?;
+                if enabled {
+                    let existing = (hooks.list)()?.into_iter().find(|s| s.id == id);
+                    if let Some(srv) = existing.filter(|s| !s.enabled) {
+                        if let Some(confirm) = hooks.confirm_save.as_ref() {
+                            let req = McpSaveRequestPayload {
+                                request_id: uuid::Uuid::new_v4().to_string(),
+                                id: srv.id.clone(),
+                                transport: match srv.transport {
+                                    McpServerTransport::Stdio => "stdio".into(),
+                                    McpServerTransport::Http => "http".into(),
+                                },
+                                enabled: true,
+                                is_update: true,
+                                command: srv.command.clone(),
+                                args: srv.args.clone(),
+                                env: srv.env.clone(),
+                                url: srv.url.clone(),
+                                headers: srv.headers.clone(),
+                            };
+                            if !confirm(&req)? {
+                                return Err(format!(
+                                    "Riattivazione del server MCP '{id}' annullata dall'utente."
+                                ));
+                            }
+                        }
+                    }
+                }
                 (hooks.set_enabled)(id, enabled)?;
                 let status = if enabled { "abilitato" } else { "disabilitato" };
                 Ok(json!({
@@ -1666,6 +1709,21 @@ impl BridgeState {
                         .ok_or_else(|| {
                             "Per creare un bundle mascotte 3D è obbligatorio 'glbPath' (percorso al file .glb con le animazioni embedded).".to_string()
                         })?;
+                    let glb_p = Path::new(glb_path);
+                    if !glb_p
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("glb"))
+                    {
+                        return Err("Il file 'glbPath' deve avere estensione .glb.".into());
+                    }
+                    if fs::symlink_metadata(glb_p)
+                        .map_err(|e| format!("File GLB non accessibile: {e}"))?
+                        .file_type()
+                        .is_symlink()
+                    {
+                        return Err("Il file 'glbPath' non può essere un symlink.".into());
+                    }
                     let mut def = MascotDefinition {
                         id: id.clone(),
                         name: String::new(),
@@ -1795,7 +1853,22 @@ impl BridgeState {
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                     {
-                        (hooks.save_3d_bundle)(def.clone(), Path::new(glb_path), false)?;
+                        let glb_p = Path::new(glb_path);
+                        if !glb_p
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("glb"))
+                        {
+                            return Err("Il file 'glbPath' deve avere estensione .glb.".into());
+                        }
+                        if fs::symlink_metadata(glb_p)
+                            .map_err(|e| format!("File GLB non accessibile: {e}"))?
+                            .file_type()
+                            .is_symlink()
+                        {
+                            return Err("Il file 'glbPath' non può essere un symlink.".into());
+                        }
+                        (hooks.save_3d_bundle)(def.clone(), glb_p, false)?;
                     } else {
                         (hooks.save)(def.clone(), false, true)?;
                     }
@@ -2936,9 +3009,11 @@ fn invoke_bridge_tool(
         .map_err(|_| "indirizzo bridge skills non valido".to_string())?;
     let mut stream = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(3))
         .map_err(|e| format!("impossibile contattare roomie: {e}"))?;
-    let read_timeout = if matches!(
+    let read_timeout = if action == TOOL_ASK_USER_QUESTION {
+        Duration::from_secs(315)
+    } else if matches!(
         action,
-        TOOL_DELETE_SKILL | TOOL_DELETE_MCP_SERVER | TOOL_DELETE_MASCOT
+        TOOL_SAVE_MCP_SERVER | TOOL_DELETE_SKILL | TOOL_DELETE_MCP_SERVER | TOOL_DELETE_MASCOT
     ) {
         Duration::from_secs(130)
     } else {

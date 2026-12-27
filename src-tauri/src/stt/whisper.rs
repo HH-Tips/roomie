@@ -30,6 +30,36 @@ pub const WHISPER_MODELS_BASE_URL: &str =
 const INSTALL_METADATA_FILENAME: &str = "install.json";
 const DOWNLOAD_CHUNK_SIZE: usize = 64 * 1024;
 const PROGRESS_THROTTLE_MS: u128 = 100;
+const MAX_ARCHIVE_ENTRIES: usize = 2048;
+const MAX_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_RELEASES_JSON_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_FIND_RECURSION_DEPTH: usize = 16;
+
+/// Verifica che l'URL di download dei binari appartenga a domini HTTPS ufficiali GitHub.
+pub fn validate_github_download_url(raw: &str) -> AppResult<()> {
+    let parsed = url::Url::parse(raw.trim())
+        .map_err(|e| AppError::Stt(format!("URL download whisper.cpp non valido: {e}")))?;
+    if parsed.scheme() != "https" {
+        return Err(AppError::Stt(
+            "URL download whisper.cpp deve usare HTTPS".into(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let allowed = host == "github.com"
+        || host == "objects.githubusercontent.com"
+        || host.ends_with(".github.com")
+        || host.ends_with(".githubusercontent.com");
+    if !allowed {
+        return Err(AppError::Stt(format!(
+            "host download whisper.cpp non consentito: '{host}'"
+        )));
+    }
+    Ok(())
+}
 
 /// Voce del catalogo curato di modelli GGML supportati da `whisper.cpp`.
 #[derive(Debug, Clone, Copy)]
@@ -563,10 +593,10 @@ pub fn resolve_whisper_model_path(
     )))
 }
 
-fn find_asset_by_name<'a>(
-    assets: &'a [GithubReleaseAsset],
+fn find_asset_by_name(
+    assets: &[GithubReleaseAsset],
     predicate: impl Fn(&str) -> bool,
-) -> Option<&'a GithubReleaseAsset> {
+) -> Option<&GithubReleaseAsset> {
     assets.iter().find(|a| predicate(&a.name))
 }
 
@@ -694,37 +724,74 @@ fn validate_safe_relative_path(path: &Path) -> AppResult<PathBuf> {
     Ok(clean)
 }
 
-fn is_safe_relative_symlink_target(link_rel_path: &Path, target: &Path) -> bool {
-    if target.is_absolute() {
-        return false;
+fn ensure_no_symlink_ancestors(dest_dir: &Path, rel_path: &Path) -> AppResult<()> {
+    let mut current = dest_dir.to_path_buf();
+    for component in rel_path.components() {
+        if let Component::Normal(part) = component {
+            current.push(part);
+            if let Ok(meta) = fs::symlink_metadata(&current) {
+                if meta.file_type().is_symlink() {
+                    return Err(AppError::Stt(format!(
+                        "archivio non sicuro: symlink intermedio non consentito '{}'",
+                        rel_path.display()
+                    )));
+                }
+            }
+        }
     }
-    let mut depth: isize = 0;
+    Ok(())
+}
+
+fn normalize_relative_target(link_rel_path: &Path, target: &Path) -> Option<PathBuf> {
+    if target.is_absolute() {
+        return None;
+    }
+    let mut stack: Vec<std::ffi::OsString> = Vec::new();
     if let Some(parent) = link_rel_path.parent() {
         for c in parent.components() {
-            if matches!(c, Component::Normal(_)) {
-                depth += 1;
+            if let Component::Normal(part) = c {
+                stack.push(part.to_os_string());
             }
         }
     }
     for c in target.components() {
         match c {
             Component::CurDir => {}
-            Component::Normal(_) => depth += 1,
+            Component::Normal(part) => stack.push(part.to_os_string()),
             Component::ParentDir => {
-                depth -= 1;
-                if depth < 0 {
-                    return false;
-                }
+                stack.pop()?;
             }
-            Component::RootDir | Component::Prefix(_) => return false,
+            Component::RootDir | Component::Prefix(_) => return None,
         }
     }
+    let mut resolved = PathBuf::new();
+    for part in stack {
+        resolved.push(part);
+    }
+    Some(resolved)
+}
+
+fn is_safe_relative_symlink_target(link_rel_path: &Path, target: &Path) -> bool {
+    let Some(resolved) = normalize_relative_target(link_rel_path, target) else {
+        return false;
+    };
+    // Evita symlink che puntano alla radice o a un proprio antenato (es. `a/loop -> ..` o `a/b/c -> ../..`).
+    if resolved.as_os_str().is_empty() {
+        return false;
+    }
+    if link_rel_path.starts_with(&resolved) {
+        return false;
+    }
+    // Rifiuta inoltre symlink il cui target risalga sopra la propria directory padre di più livelli verso una directory esistente.
     true
 }
 
-/// Estrae un archivio `.tar.gz` impedendo path traversal e preservando symlink relativi sicuri.
+/// Estrae un archivio `.tar.gz` impedendo path traversal, symlink chain e bombe di decompressione.
 pub fn extract_tar_gz_safe(archive_path: &Path, dest_dir: &Path) -> AppResult<()> {
     fs::create_dir_all(dest_dir)?;
+    let canonical_dest = dest_dir
+        .canonicalize()
+        .map_err(|e| AppError::Stt(format!("destinazione estrazione non accessibile: {e}")))?;
     let file = File::open(archive_path)?;
     let decoder = GzDecoder::new(file);
     let mut archive = Archive::new(decoder);
@@ -733,7 +800,17 @@ pub fn extract_tar_gz_safe(archive_path: &Path, dest_dir: &Path) -> AppResult<()
         .entries()
         .map_err(|e| AppError::Stt(format!("archivio tar.gz non valido: {e}")))?;
 
+    let mut entry_count = 0usize;
+    let mut total_bytes = 0u64;
+    let mut deferred_symlinks: Vec<(PathBuf, PathBuf)> = Vec::new();
+
     for entry_result in entries {
+        entry_count += 1;
+        if entry_count > MAX_ARCHIVE_ENTRIES {
+            return Err(AppError::Stt(
+                "archivio non sicuro: troppi file nell'archivio".into(),
+            ));
+        }
         let mut entry =
             entry_result.map_err(|e| AppError::Stt(format!("voce tar.gz non leggibile: {e}")))?;
         let raw_path = entry
@@ -744,20 +821,37 @@ pub fn extract_tar_gz_safe(archive_path: &Path, dest_dir: &Path) -> AppResult<()
         if rel_path.as_os_str().is_empty() {
             continue;
         }
-        let target_path = dest_dir.join(&rel_path);
         let entry_type = entry.header().entry_type();
         let mode = entry.header().mode().unwrap_or(0o644);
+        ensure_no_symlink_ancestors(&canonical_dest, &rel_path)?;
+        let target_path = canonical_dest.join(&rel_path);
 
         match entry_type {
             EntryType::Directory => {
                 fs::create_dir_all(&target_path)?;
             }
             EntryType::Regular | EntryType::Continuous => {
+                if let Ok(meta) = fs::symlink_metadata(&target_path) {
+                    if meta.file_type().is_symlink() {
+                        return Err(AppError::Stt(format!(
+                            "archivio non sicuro: destinazione file è un symlink '{}'",
+                            rel_path.display()
+                        )));
+                    }
+                }
                 if let Some(parent) = target_path.parent() {
                     fs::create_dir_all(parent)?;
                 }
+                let remaining = MAX_EXTRACTED_BYTES.saturating_sub(total_bytes);
                 let mut out_file = File::create(&target_path)?;
-                io::copy(&mut entry, &mut out_file)?;
+                let mut limited = (&mut entry).take(remaining.saturating_add(1));
+                let written = io::copy(&mut limited, &mut out_file)?;
+                if written > remaining {
+                    return Err(AppError::Stt(
+                        "archivio non sicuro: dimensione estratta massima superata".into(),
+                    ));
+                }
+                total_bytes = total_bytes.saturating_add(written);
                 if mode & 0o111 != 0 {
                     platform::set_executable_permissions(&target_path)?;
                 }
@@ -774,29 +868,71 @@ pub fn extract_tar_gz_safe(archive_path: &Path, dest_dir: &Path) -> AppResult<()
                         link_name.display()
                     )));
                 }
-                if let Some(parent) = target_path.parent() {
-                    fs::create_dir_all(parent)?;
+                // Verifica anche che i link non contengano risalite '..' verso altri rami symlink.
+                if link_name
+                    .components()
+                    .any(|c| matches!(c, Component::ParentDir))
+                {
+                    return Err(AppError::Stt(format!(
+                        "archivio non sicuro: symlink relativo con '..' non consentito '{}'",
+                        link_name.display()
+                    )));
                 }
-                platform::create_relative_symlink(&target_path, &link_name)?;
+                deferred_symlinks.push((rel_path, link_name));
             }
             _ => {}
         }
     }
 
+    for (rel_path, link_name) in deferred_symlinks {
+        ensure_no_symlink_ancestors(&canonical_dest, &rel_path)?;
+        let target_path = canonical_dest.join(&rel_path);
+        if let Some(parent) = target_path.parent() {
+            fs::create_dir_all(parent)?;
+            let canonical_parent = parent.canonicalize()?;
+            if !canonical_parent.starts_with(&canonical_dest) {
+                return Err(AppError::Stt(
+                    "archivio non sicuro: parent symlink fuori destinazione".into(),
+                ));
+            }
+        }
+        platform::create_relative_symlink(&target_path, &link_name)?;
+    }
+
     Ok(())
 }
 
-/// Estrae un archivio `.zip` usando `enclosed_name()` per impedire zip-slip.
+/// Estrae un archivio `.zip` usando `enclosed_name()` per impedire zip-slip,
+/// rifiutando symlink e limitando file/byte estratti.
 pub fn extract_zip_safe(archive_path: &Path, dest_dir: &Path) -> AppResult<()> {
     fs::create_dir_all(dest_dir)?;
+    let canonical_dest = dest_dir
+        .canonicalize()
+        .map_err(|e| AppError::Stt(format!("destinazione estrazione non accessibile: {e}")))?;
     let file = File::open(archive_path)?;
     let mut archive = ZipArchive::new(file)
         .map_err(|e| AppError::Stt(format!("archivio zip non valido: {e}")))?;
 
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(AppError::Stt(
+            "archivio non sicuro: troppi file nell'archivio".into(),
+        ));
+    }
+
+    let mut total_bytes = 0u64;
     for idx in 0..archive.len() {
         let mut entry = archive
             .by_index(idx)
             .map_err(|e| AppError::Stt(format!("voce zip non leggibile: {e}")))?;
+        if entry.is_symlink()
+            || entry
+                .unix_mode()
+                .is_some_and(|m| (m & 0o170000) == 0o120000)
+        {
+            return Err(AppError::Stt(
+                "archivio non sicuro: symlink zip non consentito".into(),
+            ));
+        }
         let Some(rel_path) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
             return Err(AppError::Stt(
                 "archivio non sicuro: percorso fuori destinazione".into(),
@@ -805,44 +941,73 @@ pub fn extract_zip_safe(archive_path: &Path, dest_dir: &Path) -> AppResult<()> {
         if rel_path.as_os_str().is_empty() {
             continue;
         }
-        let target_path = dest_dir.join(&rel_path);
+        let target_path = canonical_dest.join(&rel_path);
         if entry.is_dir() {
             fs::create_dir_all(&target_path)?;
         } else {
             if let Some(parent) = target_path.parent() {
                 fs::create_dir_all(parent)?;
             }
+            let remaining = MAX_EXTRACTED_BYTES.saturating_sub(total_bytes);
             let mut out_file = File::create(&target_path)?;
-            io::copy(&mut entry, &mut out_file)?;
+            let mut limited = (&mut entry).take(remaining.saturating_add(1));
+            let written = io::copy(&mut limited, &mut out_file)?;
+            if written > remaining {
+                return Err(AppError::Stt(
+                    "archivio non sicuro: dimensione estratta massima superata".into(),
+                ));
+            }
+            total_bytes = total_bytes.saturating_add(written);
         }
     }
 
     Ok(())
 }
 
-/// Cerca ricorsivamente un file per nome (es. `whisper-cli` o `whisper-cli.exe`).
+/// Cerca ricorsivamente un file per nome (es. `whisper-cli` o `whisper-cli.exe`) senza seguire symlink.
 pub fn find_file_recursively(root: &Path, target_filename: &str) -> Option<PathBuf> {
-    let entries = fs::read_dir(root).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let file_name = entry.file_name();
-        if path.is_file() && file_name.to_string_lossy() == target_filename {
-            return Some(path);
-        }
+    find_file_recursively_depth(root, target_filename, MAX_FIND_RECURSION_DEPTH)
+}
+
+fn find_file_recursively_depth(
+    root: &Path,
+    target_filename: &str,
+    depth_remaining: usize,
+) -> Option<PathBuf> {
+    if depth_remaining == 0 {
+        return None;
     }
     let entries = fs::read_dir(root).ok()?;
+    let mut subdirs = Vec::new();
     for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
-            if let Some(found) = find_file_recursively(&path, target_filename) {
-                return Some(found);
-            }
+        if file_type.is_file() && entry.file_name().to_string_lossy() == target_filename {
+            return Some(path);
+        }
+        if file_type.is_dir() {
+            subdirs.push(path);
+        }
+    }
+    for path in subdirs {
+        if let Some(found) = find_file_recursively_depth(&path, target_filename, depth_remaining - 1)
+        {
+            return Some(found);
         }
     }
     None
 }
 
 fn copy_dir_preserving_entries(src: &Path, dst: &Path) -> AppResult<()> {
+    copy_dir_preserving_entries_inner(src, dst, dst)
+}
+
+fn copy_dir_preserving_entries_inner(src: &Path, dst: &Path, dst_root: &Path) -> AppResult<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
@@ -851,9 +1016,20 @@ fn copy_dir_preserving_entries(src: &Path, dst: &Path) -> AppResult<()> {
         let file_type = entry.file_type()?;
         if file_type.is_symlink() {
             let link_target = fs::read_link(&src_path)?;
+            if let Ok(rel) = dst_path.strip_prefix(dst_root) {
+                if !is_safe_relative_symlink_target(rel, &link_target)
+                    || link_target
+                        .components()
+                        .any(|c| matches!(c, Component::ParentDir))
+                {
+                    continue;
+                }
+            } else {
+                continue;
+            }
             platform::create_relative_symlink(&dst_path, &link_target)?;
         } else if file_type.is_dir() {
-            copy_dir_preserving_entries(&src_path, &dst_path)?;
+            copy_dir_preserving_entries_inner(&src_path, &dst_path, dst_root)?;
         } else if file_type.is_file() {
             fs::copy(&src_path, &dst_path)?;
             if platform::is_executable_file(&src_path) {
@@ -877,19 +1053,31 @@ fn compute_percent(downloaded: u64, total: Option<u64>) -> Option<u8> {
         .map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8)
 }
 
+struct DownloadRequest<'a> {
+    url: &'a str,
+    dest_part: &'a Path,
+    kind: &'a str,
+    target_id: &'a str,
+    fallback_total: Option<u64>,
+    cancel: &'a AtomicBool,
+}
+
 fn stream_url_to_file<F>(
     agent: &ureq::Agent,
-    url: &str,
-    dest_part: &Path,
-    kind: &str,
-    target_id: &str,
-    fallback_total: Option<u64>,
-    cancel: &AtomicBool,
+    req: DownloadRequest<'_>,
     on_progress: &mut F,
 ) -> AppResult<u64>
 where
     F: FnMut(WhisperDownloadProgress),
 {
+    let DownloadRequest {
+        url,
+        dest_part,
+        kind,
+        target_id,
+        fallback_total,
+        cancel,
+    } = req;
     if cancel.load(Ordering::Relaxed) {
         on_progress(WhisperDownloadProgress {
             kind: kind.into(),
@@ -913,6 +1101,12 @@ where
         .header("Content-Length")
         .and_then(|v| v.parse::<u64>().ok())
         .or(fallback_total);
+
+    if total_bytes.is_some_and(|t| t > MAX_DOWNLOAD_BYTES) {
+        return Err(AppError::Stt(
+            "file remoto supera la dimensione massima consentita".into(),
+        ));
+    }
 
     let mut reader = resp.into_reader();
     let mut out = File::create(dest_part)?;
@@ -950,8 +1144,13 @@ where
         if read == 0 {
             break;
         }
-        out.write_all(&buf[..read])?;
         downloaded = downloaded.saturating_add(read as u64);
+        if downloaded > MAX_DOWNLOAD_BYTES {
+            return Err(AppError::Stt(
+                "download interrotto: dimensione massima superata".into(),
+            ));
+        }
+        out.write_all(&buf[..read])?;
 
         if last_emit.elapsed().as_millis() >= PROGRESS_THROTTLE_MS {
             last_emit = Instant::now();
@@ -1013,14 +1212,15 @@ where
     });
 
     let agent = build_download_agent();
-    let releases: Vec<GithubRelease> = agent
+    let resp = agent
         .get(WHISPER_RELEASES_API_URL)
         .set("User-Agent", "roomie-desktop-stt")
         .set("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|e| AppError::Stt(format!("impossibile contattare GitHub Releases: {e}")))?
-        .into_json()
-        .map_err(|e| AppError::Stt(format!("risposta GitHub Releases non valida: {e}")))?;
+        .map_err(|e| AppError::Stt(format!("impossibile contattare GitHub Releases: {e}")))?;
+    let releases: Vec<GithubRelease> =
+        serde_json::from_reader(resp.into_reader().take(MAX_RELEASES_JSON_BYTES))
+            .map_err(|e| AppError::Stt(format!("risposta GitHub Releases non valida: {e}")))?;
 
     let selected = select_release_asset(&releases, platform, prefer_gpu).ok_or_else(|| {
         AppError::Stt(format!(
@@ -1028,6 +1228,7 @@ where
             platform.os, platform.arch
         ))
     })?;
+    validate_github_download_url(&selected.download_url)?;
 
     fs::create_dir_all(whisper_dir)?;
     let ext = if selected.name.ends_with(".tar.gz") {
@@ -1043,12 +1244,14 @@ where
 
     let downloaded = stream_url_to_file(
         &agent,
-        &selected.download_url,
-        &archive_path,
-        "binary",
-        "whisper-cli",
-        (selected.size > 0).then_some(selected.size),
-        cancel,
+        DownloadRequest {
+            url: &selected.download_url,
+            dest_part: &archive_path,
+            kind: "binary",
+            target_id: "whisper-cli",
+            fallback_total: (selected.size > 0).then_some(selected.size),
+            cancel,
+        },
         &mut on_progress,
     )?;
 
@@ -1154,12 +1357,14 @@ where
     let agent = build_download_agent();
     let downloaded = stream_url_to_file(
         &agent,
-        &url,
-        &part_path,
-        "model",
-        entry.id,
-        Some(u64::from(entry.size_mb) * 1024 * 1024),
-        cancel,
+        DownloadRequest {
+            url: &url,
+            dest_part: &part_path,
+            kind: "model",
+            target_id: entry.id,
+            fallback_total: Some(u64::from(entry.size_mb) * 1024 * 1024),
+            cancel,
+        },
         &mut on_progress,
     )?;
 
@@ -1454,6 +1659,55 @@ mod tests {
         delete_whisper_model(&dir, "base").expect("delete model");
         assert!(!model_file.exists());
         assert!(delete_whisper_model(&dir, "not-in-catalog").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_github_download_url_enforces_https_and_github_hosts() {
+        assert!(validate_github_download_url(
+            "https://github.com/ggml-org/whisper.cpp/releases/download/b1/whisper.tar.gz"
+        )
+        .is_ok());
+        assert!(validate_github_download_url(
+            "https://objects.githubusercontent.com/github-production-release-asset/123"
+        )
+        .is_ok());
+        assert!(validate_github_download_url("http://github.com/a/b").is_err());
+        assert!(validate_github_download_url("https://evil.example.com/whisper.tar.gz").is_err());
+        assert!(validate_github_download_url("https://notgithub.com/whisper.tar.gz").is_err());
+    }
+
+    #[test]
+    fn extract_tar_gz_safe_rejects_parent_dir_symlinks_and_find_skips_loops() {
+        let dir = std::env::temp_dir().join(format!("roomie-tar-sec-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let chain_archive = dir.join("chain.tar.gz");
+        {
+            let file = File::create(&chain_archive).unwrap();
+            let enc = GzEncoder::new(file, Compression::default());
+            let mut builder = tar::Builder::new(enc);
+
+            let mut sym = Header::new_gnu();
+            sym.set_entry_type(EntryType::Symlink);
+            sym.set_size(0);
+            sym.set_mode(0o777);
+            sym.set_cksum();
+            builder
+                .append_link(&mut sym, "a/b/c/d", "../../..")
+                .unwrap();
+
+            builder.into_inner().unwrap().finish().unwrap();
+        }
+        assert!(extract_tar_gz_safe(&chain_archive, &dir.join("out")).is_err());
+
+        #[cfg(unix)]
+        {
+            let loop_dir = dir.join("loop-root/a");
+            fs::create_dir_all(&loop_dir).unwrap();
+            let _ = std::os::unix::fs::symlink("..", loop_dir.join("loop"));
+            assert!(find_file_recursively(&dir.join("loop-root"), "nonexistent").is_none());
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

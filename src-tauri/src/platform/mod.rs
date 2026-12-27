@@ -24,6 +24,136 @@ pub fn restrict_private_dir_permissions(path: &Path) {
 #[cfg(not(unix))]
 pub fn restrict_private_dir_permissions(_path: &Path) {}
 
+/// Limita i permessi di un file privato all'utente corrente (`0o600` su Unix).
+/// Best-effort: eventuali errori del filesystem vengono ignorati.
+#[cfg(unix)]
+pub fn restrict_private_file_permissions(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+}
+
+#[cfg(not(unix))]
+pub fn restrict_private_file_permissions(_path: &Path) {}
+
+/// Verifica che una directory privata su Unix sia reale (non symlink), appartenente all'utente corrente
+/// e non accessibile a gruppo/altri (`mode & 0o077 == 0`).
+#[cfg(unix)]
+pub fn is_safe_private_dir(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return false;
+    }
+    let euid = unsafe { libc::geteuid() };
+    meta.uid() == euid && (meta.mode() & 0o077) == 0
+}
+
+#[cfg(not(unix))]
+pub fn is_safe_private_dir(path: &Path) -> bool {
+    path.is_dir()
+}
+
+/// Restituisce una directory radice temporanea privata per l'utente corrente.
+/// Su Unix preferisce `$XDG_RUNTIME_DIR/roomie-temp` o `temp_dir()/roomie-temp-<uid>`,
+/// rifiutando directory symlink o di proprietà di altri utenti.
+pub fn resolve_private_temp_root(dir_name: &str) -> PathBuf {
+    #[cfg(unix)]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR") {
+            let xdg_path = PathBuf::from(xdg);
+            if xdg_path.is_absolute() && xdg_path.is_dir() {
+                return xdg_path.join(dir_name);
+            }
+        }
+        let uid = unsafe { libc::geteuid() };
+        std::env::temp_dir().join(format!("{dir_name}-{uid}"))
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::temp_dir().join(dir_name)
+    }
+}
+
+/// Risolve la directory di configurazione `roomie` rispettando XDG/AppData (ignora XDG relativi).
+pub fn resolve_config_dir() -> AppResult<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let base = std::env::var_os("APPDATA").ok_or_else(|| {
+            crate::error::AppError::State("variabile ambiente APPDATA mancante".into())
+        })?;
+        Ok(PathBuf::from(base).join("roomie"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+            let p = PathBuf::from(xdg);
+            if !p.as_os_str().is_empty() && p.is_absolute() {
+                return Ok(p.join("roomie"));
+            }
+        }
+        let home = std::env::var_os("HOME").ok_or_else(|| {
+            crate::error::AppError::State("variabile ambiente HOME mancante".into())
+        })?;
+        Ok(PathBuf::from(home).join(".config").join("roomie"))
+    }
+}
+
+/// Risolve la directory dati `roomie` rispettando XDG/LocalAppData (ignora XDG relativi).
+pub fn resolve_data_dir() -> AppResult<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let base = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
+            crate::error::AppError::State("variabile ambiente LOCALAPPDATA mancante".into())
+        })?;
+        Ok(PathBuf::from(base).join("roomie"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+            let p = PathBuf::from(xdg);
+            if !p.as_os_str().is_empty() && p.is_absolute() {
+                return Ok(p.join("roomie"));
+            }
+        }
+        let home = std::env::var_os("HOME").ok_or_else(|| {
+            crate::error::AppError::State("variabile ambiente HOME mancante".into())
+        })?;
+        Ok(PathBuf::from(home).join(".local").join("share").join("roomie"))
+    }
+}
+
+/// Restituisce il percorso globale `opencode.json` condiviso con la CLI di OpenCode.
+pub fn default_opencode_global_config_path() -> AppResult<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let home = std::env::var_os("USERPROFILE").ok_or_else(|| {
+            crate::error::AppError::State("variabile ambiente USERPROFILE mancante".into())
+        })?;
+        Ok(PathBuf::from(home)
+            .join(".config")
+            .join("opencode")
+            .join("opencode.json"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+            let p = PathBuf::from(xdg);
+            if !p.as_os_str().is_empty() && p.is_absolute() {
+                return Ok(p.join("opencode").join("opencode.json"));
+            }
+        }
+        let home = std::env::var_os("HOME").ok_or_else(|| {
+            crate::error::AppError::State("variabile ambiente HOME mancante".into())
+        })?;
+        Ok(PathBuf::from(home)
+            .join(".config")
+            .join("opencode")
+            .join("opencode.json"))
+    }
+}
+
 /// Larghezza massima del drawer rispetto al monitor (e larghezza della finestra OS trasparente).
 pub const MAX_WINDOW_WIDTH_PERCENT: f64 = 70.0;
 
@@ -304,6 +434,33 @@ fn is_bare_shell_safe(token: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/' | b'@'))
 }
 
+/// Esegue l'escape dei delimitatori single-quote di PowerShell inclusi gli apostrofi tipografici Unicode
+/// (`\u{2018}`, `\u{2019}`, `\u{201A}`, `\u{201B}`), interpretati da PowerShell come `'`.
+pub fn escape_powershell_single_quoted(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' => {
+                out.push(ch);
+                out.push(ch);
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Codifica uno script PowerShell in UTF-16LE Base64 per `-EncodedCommand`.
+#[allow(dead_code)]
+pub fn encode_powershell_utf16le_base64(script: &str) -> String {
+    use base64::Engine as _;
+    let mut bytes = Vec::with_capacity(script.len() * 2);
+    for unit in script.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
 /// Quota in modo sicuro un argomento shell per la piattaforma corrente,
 /// lasciando invariati i token semplici alfanumerici (es. `sess-42`).
 pub fn quote_shell_arg(raw: &str) -> String {
@@ -313,7 +470,7 @@ pub fn quote_shell_arg(raw: &str) -> String {
     }
     #[cfg(target_os = "windows")]
     {
-        format!("'{}'", clean.replace('\'', "''"))
+        format!("'{}'", escape_powershell_single_quoted(&clean))
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -327,7 +484,7 @@ pub fn format_opencode_resume_command(db_path: &str, session_id: &str) -> String
     let quoted_session = quote_shell_arg(session_id);
     #[cfg(target_os = "windows")]
     {
-        let escaped_db = clean_db.replace('\'', "''");
+        let escaped_db = escape_powershell_single_quoted(&clean_db);
         format!("$env:OPENCODE_DB='{escaped_db}'; opencode --session {quoted_session}")
     }
     #[cfg(not(target_os = "windows"))]
@@ -469,8 +626,58 @@ fn strip_link_fragment_and_query(raw: &str) -> &str {
     without_hash.split('?').next().unwrap_or(without_hash)
 }
 
+/// Ritorna `true` per percorsi UNC/network/device di Windows (`\\...`, `//...`, `\\?\`, `\\.\`).
+fn is_unc_or_device_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.starts_with(r"\\") || trimmed.starts_with("//")
+}
+
+/// Ritorna `true` se il file ha un'estensione eseguibile, script o shortcut che non deve essere lanciata direttamente.
+pub fn is_blocked_executable_path(path: &Path) -> bool {
+    if path.is_dir() {
+        return false;
+    }
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "exe"
+            | "bat"
+            | "cmd"
+            | "com"
+            | "pif"
+            | "scr"
+            | "msi"
+            | "msp"
+            | "vbs"
+            | "vbe"
+            | "js"
+            | "jse"
+            | "wsf"
+            | "wsh"
+            | "ps1"
+            | "psm1"
+            | "psd1"
+            | "hta"
+            | "lnk"
+            | "cpl"
+            | "reg"
+            | "inf"
+            | "desktop"
+            | "appimage"
+            | "sh"
+            | "bash"
+            | "zsh"
+            | "csh"
+            | "ksh"
+            | "command"
+            | "action"
+    )
+}
+
 /// Risolve un collegamento a file locale (`file://`, percorso assoluto o relativo rispetto a `cwd`).
-/// Rifiuta schemi non-`file`, caratteri di controllo e percorsi inesistenti.
+/// Rifiuta schemi non-`file`, host remoti, percorsi UNC/device, caratteri di controllo e percorsi inesistenti.
 pub fn resolve_local_link_path(raw: &str, cwd: Option<&Path>) -> AppResult<PathBuf> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -481,6 +688,11 @@ pub fn resolve_local_link_path(raw: &str, cwd: Option<&Path>) -> AppResult<PathB
     if trimmed.chars().any(|c| matches!(c, '\0' | '\r' | '\n')) {
         return Err(crate::error::AppError::Validation(
             "Percorso file non valido".into(),
+        ));
+    }
+    if is_unc_or_device_path(trimmed) {
+        return Err(crate::error::AppError::Validation(
+            "Percorsi di rete UNC o device non consentiti".into(),
         ));
     }
 
@@ -511,11 +723,24 @@ pub fn resolve_local_link_path(raw: &str, cwd: Option<&Path>) -> AppResult<PathB
                 parsed.scheme()
             )));
         }
+        if let Some(host) = parsed.host_str() {
+            if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+                return Err(crate::error::AppError::Validation(
+                    "URI file:// con host remoto non consentito".into(),
+                ));
+            }
+        }
         parsed.set_fragment(None);
         parsed.set_query(None);
-        parsed.to_file_path().map_err(|()| {
+        let file_path = parsed.to_file_path().map_err(|()| {
             crate::error::AppError::Validation("Impossibile convertire l'URI file:// in percorso".into())
-        })?
+        })?;
+        if is_unc_or_device_path(&file_path.to_string_lossy()) {
+            return Err(crate::error::AppError::Validation(
+                "Percorsi di rete UNC o device non consentiti".into(),
+            ));
+        }
+        file_path
     } else {
         let clean = strip_link_fragment_and_query(trimmed);
         let decoded = percent_decode_path(clean);
@@ -523,6 +748,19 @@ pub fn resolve_local_link_path(raw: &str, cwd: Option<&Path>) -> AppResult<PathB
         if decoded_trimmed.is_empty() {
             return Err(crate::error::AppError::Validation(
                 "Percorso file vuoto".into(),
+            ));
+        }
+        if decoded_trimmed
+            .chars()
+            .any(|c| matches!(c, '\0' | '\r' | '\n'))
+        {
+            return Err(crate::error::AppError::Validation(
+                "Percorso file non valido".into(),
+            ));
+        }
+        if is_unc_or_device_path(decoded_trimmed) {
+            return Err(crate::error::AppError::Validation(
+                "Percorsi di rete UNC o device non consentiti".into(),
             ));
         }
         let path = if decoded_trimmed == "~"
@@ -563,7 +801,13 @@ pub fn resolve_local_link_path(raw: &str, cwd: Option<&Path>) -> AppResult<PathB
             candidate.display()
         )));
     }
-    Ok(candidate.canonicalize().unwrap_or(candidate))
+    let resolved = candidate.canonicalize().unwrap_or(candidate);
+    if is_unc_or_device_path(&resolved.to_string_lossy()) {
+        return Err(crate::error::AppError::Validation(
+            "Percorsi di rete UNC o device non consentiti".into(),
+        ));
+    }
+    Ok(resolved)
 }
 
 /// Apre un file o una cartella locale con l'applicazione predefinita del sistema.
@@ -573,6 +817,12 @@ pub fn open_local_path(raw: &str, cwd: Option<&str>) -> AppResult<()> {
         .filter(|s| !s.is_empty())
         .map(Path::new);
     let target = resolve_local_link_path(raw, cwd_path)?;
+    if is_blocked_executable_path(&target) {
+        return Err(crate::error::AppError::Validation(format!(
+            "Apertura diretta bloccata per sicurezza (file eseguibile/script): {}",
+            target.display()
+        )));
+    }
     #[cfg(target_os = "linux")]
     {
         linux::open_local_path(&target)
@@ -1582,5 +1832,28 @@ mod tests {
         assert!(parse_hotkey_spec("Ctrl+Alt").is_err());
         assert!(parse_hotkey_spec("Ctrl+F13").is_err());
         assert!(parse_hotkey_spec("Ctrl+A+B").is_err());
+    }
+
+    #[test]
+    fn powershell_escaping_and_encoded_command() {
+        let escaped = escape_powershell_single_quoted("a'b\u{2018}c\u{2019}d\u{201A}e\u{201B}f");
+        assert_eq!(
+            escaped,
+            "a''b\u{2018}\u{2018}c\u{2019}\u{2019}d\u{201A}\u{201A}e\u{201B}\u{201B}f"
+        );
+        // "hi" in UTF-16LE is [0x68, 0x00, 0x69, 0x00] -> "aABpAA=="
+        assert_eq!(encode_powershell_utf16le_base64("hi"), "aABpAA==");
+    }
+
+    #[test]
+    fn resolve_local_link_blocks_unc_remote_host_and_encoded_control_chars() {
+        assert!(resolve_local_link_path(r"\\attacker.example\share\file.txt", None).is_err());
+        assert!(resolve_local_link_path("//attacker.example/share/file.txt", None).is_err());
+        assert!(resolve_local_link_path("file://attacker.example/share/file.txt", None).is_err());
+        assert!(resolve_local_link_path("/tmp/bad%00name.txt", None).is_err());
+        assert!(is_blocked_executable_path(Path::new("/tmp/payload.exe")));
+        assert!(is_blocked_executable_path(Path::new("/tmp/run.desktop")));
+        assert!(is_blocked_executable_path(Path::new("/tmp/script.ps1")));
+        assert!(!is_blocked_executable_path(Path::new("/tmp/notes.md")));
     }
 }

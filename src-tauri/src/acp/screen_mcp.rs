@@ -203,7 +203,7 @@ impl ScreenCaptureBridge {
     pub fn token_for_chat(&self, chat_id: &str) -> String {
         let trimmed = chat_id.trim();
         if trimmed.is_empty() {
-            return self.shared_token.clone();
+            return uuid::Uuid::new_v4().to_string();
         }
         if let Ok(mut guard) = self.chat_tokens.lock() {
             return guard
@@ -211,7 +211,7 @@ impl ScreenCaptureBridge {
                 .or_insert_with(|| uuid::Uuid::new_v4().to_string())
                 .clone();
         }
-        self.shared_token.clone()
+        uuid::Uuid::new_v4().to_string()
     }
 
     /// Revoca il token effimero e lo stato opt-in associati a una chat chiusa.
@@ -258,7 +258,11 @@ impl ScreenCaptureBridge {
     /// e `session/load`. Usa HTTP se l'harness lo annuncia in `mcpCapabilities.http`,
     /// altrimenti ripiega su `stdio`. Ogni chat riceve un token effimero dedicato.
     pub fn mcp_server_entry(&self, chat_id: &str, prefer_http: bool) -> Option<Value> {
-        let chat_token = self.token_for_chat(chat_id);
+        let trimmed = chat_id.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let chat_token = self.token_for_chat(trimmed);
         if prefer_http {
             return Some(json!({
                 "type": "http",
@@ -271,7 +275,7 @@ impl ScreenCaptureBridge {
                     },
                     {
                         "name": "X-Roomie-Chat-Id",
-                        "value": chat_id
+                        "value": trimmed
                     }
                 ]
             }));
@@ -293,7 +297,7 @@ impl ScreenCaptureBridge {
                 },
                 {
                     "name": ENV_SCREEN_MCP_CHAT_ID,
-                    "value": chat_id
+                    "value": trimmed
                 }
             ]
         }))

@@ -4,6 +4,7 @@ import {
   Suspense,
   useEffect,
   useImperativeHandle,
+  useRef,
   useState,
 } from "react";
 import {
@@ -218,8 +219,14 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
     const hasSttDiff = !isSttConfigEqual(sttDraft, sttConfig);
     const hasGeneralChanges = hasSettingsDiff || hasSttDiff;
 
+    const prevSettingsRef = useRef(settings);
+    const prevSttRef = useRef(sttConfig);
+
     useEffect(() => {
-      if (!hasSettingsDiff) {
+      const prev = prevSettingsRef.current;
+      prevSettingsRef.current = settings;
+      const prevDraftDiff = diffGeneralSettings(generalDraft, prev);
+      if (Object.keys(prevDraftDiff).length === 0) {
         setGeneralDraft(buildGeneralDraft(settings));
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -229,7 +236,10 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       settings.windowMode,
       settings.pauseHover,
       settings.autoHide,
+      settings.hoverDelayMs,
       settings.collapseHysteresisMs,
+      settings.monospaceFont,
+      settings.adapterIdleTimeoutMins,
       settings.notificationsEnabled,
       settings.hotkey,
       settings.autostartEnabled,
@@ -241,7 +251,9 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
     ]);
 
     useEffect(() => {
-      if (!hasSttDiff) {
+      const prev = prevSttRef.current;
+      prevSttRef.current = sttConfig;
+      if (isSttConfigEqual(sttDraft, prev)) {
         setSttDraft(sttConfig);
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -418,7 +430,8 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
         setGeneralNotice(t.settings.general.sttWhisperStageDone);
       } catch (err) {
         const msg = formatIpcError(err);
-        if (!msg.toLowerCase().includes("annullat")) {
+        const lowerMsg = msg.toLowerCase();
+        if (!lowerMsg.includes("annullat") && !lowerMsg.includes("cancel")) {
           setGeneralError(msg);
         }
       } finally {
@@ -438,7 +451,8 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
         setGeneralNotice(t.settings.general.sttWhisperStageDone);
       } catch (err) {
         const msg = formatIpcError(err);
-        if (!msg.toLowerCase().includes("annullat")) {
+        const lowerMsg = msg.toLowerCase();
+        if (!lowerMsg.includes("annullat") && !lowerMsg.includes("cancel")) {
           setGeneralError(msg);
         }
       } finally {

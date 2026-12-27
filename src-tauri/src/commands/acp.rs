@@ -421,6 +421,52 @@ pub fn acp_launch_terminal_auth(
         .map(str::trim)
         .unwrap_or("")
         .to_string();
+    if auth_cmd.is_empty()
+        || auth_cmd.chars().any(|c| {
+            matches!(
+                c,
+                ';' | '|' | '&' | '`' | '$' | '(' | ')' | '<' | '>' | '\n' | '\r' | '\0'
+            )
+        })
+    {
+        return Err(AppError::Validation(format!(
+            "Comando di login non sicuro rifiutato per l'harness '{}'.",
+            desc.display_name
+        )));
+    }
+    let first_tok = auth_cmd
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(|c| c == '"' || c == '\'');
+    let first_bin = Path::new(first_tok)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(first_tok)
+        .to_ascii_lowercase();
+    let bin_allowed = match harness_id.as_str() {
+        "opencode" => matches!(first_bin.as_str(), "opencode" | "opencode.exe" | "opencode.cmd"),
+        "agy" => matches!(first_bin.as_str(), "agy" | "agy.exe" | "agy.cmd"),
+        "codex" => matches!(first_bin.as_str(), "codex" | "codex.exe" | "codex.cmd"),
+        "claude_code" => matches!(
+            first_bin.as_str(),
+            "claude"
+                | "claude.exe"
+                | "claude.cmd"
+                | "claude-agent-acp"
+                | "claude-agent-acp.exe"
+                | "claude-agent-acp.cmd"
+                | "npx"
+                | "npx.cmd"
+        ),
+        _ => true,
+    };
+    if !bin_allowed {
+        return Err(AppError::Validation(format!(
+            "Comando di login non autorizzato per l'harness '{}'.",
+            desc.display_name
+        )));
+    }
     let settings = state.get_settings()?;
     let target_cwd = if let Some(raw) = cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         validate_absolute_cwd(Path::new(raw))?

@@ -27,6 +27,7 @@ pub fn settings_update(
     hotkey: State<'_, Arc<dyn GlobalHotkeyBackend>>,
     settings: DrawerSettings,
 ) -> AppResult<DrawerSettings> {
+    settings.validate()?;
     let previous = state.get_settings()?;
     if settings.autostart_enabled != previous.autostart_enabled {
         current_autostart().set_enabled(settings.autostart_enabled)?;
@@ -42,12 +43,29 @@ pub fn settings_update(
             let app_cb = app.clone();
             let state_cb = Arc::clone(&state);
             let overlay_cb = Arc::clone(&overlay);
-            hotkey.register_hotkey(
+            if let Err(err) = hotkey.register_hotkey(
                 next_hk,
                 Arc::new(move || {
                     crate::toggle_drawer_from_system(&app_cb, &state_cb, &overlay_cb);
                 }),
-            )?;
+            ) {
+                if !prev_hk.is_empty() {
+                    let app_restore = app.clone();
+                    let state_restore = Arc::clone(&state);
+                    let overlay_restore = Arc::clone(&overlay);
+                    let _ = hotkey.register_hotkey(
+                        prev_hk,
+                        Arc::new(move || {
+                            crate::toggle_drawer_from_system(
+                                &app_restore,
+                                &state_restore,
+                                &overlay_restore,
+                            );
+                        }),
+                    );
+                }
+                return Err(err);
+            }
         }
     }
 

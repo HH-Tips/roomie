@@ -58,4 +58,36 @@ describe("exportMarkdown helpers", () => {
     expect(suggestMarkdownFilename("Fix Login Bug!")).toBe("fix-login-bug.md");
     expect(suggestMarkdownFilename("   ")).toBe("roomie-chat.md");
   });
+
+  it("uses dynamic fence length longer than embedded backtick runs", () => {
+    const thread: HistoryItem = {
+      id: "session-fence",
+      group: "Oggi",
+      title: "Fence Test",
+      meta: "opencode · 1",
+      harnessId: "opencode",
+      modelId: "gpt-5",
+      cwd: "/home/user/app",
+      messages: [
+        {
+          id: "m1",
+          role: "assistant",
+          content: "Check output",
+          timestamp: "gpt-5 · 10:00",
+          toolCalls: [
+            {
+              toolCallId: "tc-fence",
+              title: "Dump markdown",
+              kind: "execute",
+              status: "completed",
+              output: "```md\nhello\n```",
+            },
+          ],
+        },
+      ],
+    };
+
+    const md = exportThreadToMarkdown(thread, "en");
+    expect(md).toContain("````\n```md\nhello\n```\n````");
+  });
 });

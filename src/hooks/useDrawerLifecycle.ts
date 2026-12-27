@@ -139,6 +139,16 @@ export function useDrawerLifecycle({
     }
   }, [drawerState.isFullscreenSuppressed]);
 
+  useEffect(() => {
+    if (
+      (drawerState.isPinned || pttState !== "idle" || isDragging || hasHandoff) &&
+      collapseTimerRef.current !== null
+    ) {
+      window.clearTimeout(collapseTimerRef.current);
+      collapseTimerRef.current = null;
+    }
+  }, [drawerState.isPinned, pttState, isDragging, hasHandoff]);
+
   const handleOpen = async () => {
     clearTimers();
     setDrawerState((prev) => (prev.isOpen ? prev : { ...prev, isOpen: true }));
@@ -176,18 +186,31 @@ export function useDrawerLifecycle({
 
   const handleTogglePin = async () => {
     const nextPinned = !drawerState.isPinned;
+    if (nextPinned && collapseTimerRef.current !== null) {
+      window.clearTimeout(collapseTimerRef.current);
+      collapseTimerRef.current = null;
+    }
     if (!tauriConnected) {
       setDrawerState((prev) => ({ ...prev, isPinned: nextPinned }));
       return;
     }
-    const next = await ipc.setDrawerPinned(nextPinned);
-    setDrawerState((prev) => ({ ...prev, ...next, isPinned: nextPinned }));
+    try {
+      const next = await ipc.setDrawerPinned(nextPinned);
+      setDrawerState((prev) => ({
+        ...mergeBackendDrawerState(prev, next),
+        isPinned: nextPinned,
+      }));
+    } catch {
+      // Keep current state if backend call fails.
+    }
   };
 
   const handleCyclePermission = async () => {
-    const nextProfile = NEXT_PROFILE[drawerState.permissionProfile];
+    const prevProfile = drawerState.permissionProfile;
+    const prevSettings = latestSettingsRef.current;
+    const nextProfile = NEXT_PROFILE[prevProfile];
     const nextSettings: DrawerSettings = {
-      ...latestSettingsRef.current,
+      ...prevSettings,
       permissionProfile: nextProfile,
     };
     latestSettingsRef.current = nextSettings;
@@ -196,8 +219,16 @@ export function useDrawerLifecycle({
       setDrawerState((prev) => ({ ...prev, permissionProfile: nextProfile }));
       return;
     }
-    const next = await ipc.setPermissionProfile(nextProfile);
-    setDrawerState((prev) => ({ ...prev, ...next, permissionProfile: nextProfile }));
+    try {
+      const next = await ipc.setPermissionProfile(nextProfile);
+      setDrawerState((prev) => ({
+        ...mergeBackendDrawerState(prev, next),
+        permissionProfile: nextProfile,
+      }));
+    } catch {
+      latestSettingsRef.current = prevSettings;
+      setSettings(prevSettings);
+    }
   };
 
   const scheduleHoverOpen = () => {
@@ -244,6 +275,10 @@ export function useDrawerLifecycle({
   };
 
   const handleDrawerMouseLeave = () => {
+    if (collapseTimerRef.current !== null) {
+      window.clearTimeout(collapseTimerRef.current);
+      collapseTimerRef.current = null;
+    }
     if (
       drawerState.isNormalWindow ||
       !drawerState.isOpen ||
@@ -263,6 +298,7 @@ export function useDrawerLifecycle({
       return;
     }
     collapseTimerRef.current = window.setTimeout(() => {
+      collapseTimerRef.current = null;
       void handleCollapse();
     }, settings.collapseHysteresisMs);
   };

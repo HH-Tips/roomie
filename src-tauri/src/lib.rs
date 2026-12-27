@@ -174,6 +174,10 @@ pub(crate) fn create_or_replace_main_window(
     prefer_normal_window: bool,
     start_collapsed: bool,
 ) -> crate::error::AppResult<tauri::WebviewWindow> {
+    static RECREATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _recreate_guard = RECREATE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let use_normal = prefer_normal_window || !overlay.can_anchor_drawer();
     overlay.prepare_window_recreate(use_normal);
 

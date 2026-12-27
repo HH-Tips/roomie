@@ -128,20 +128,40 @@ pub fn validate_provider(provider: &CustomProviderConfig) -> AppResult<()> {
         ));
     }
 
+    let secret_ref = provider.secret_ref.trim();
+    if !secret_ref.starts_with("provider:")
+        || secret_ref.len() <= "provider:".len()
+        || !secret_ref
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_'))
+    {
+        return Err(AppError::Validation(
+            "secretRef provider non valido: deve iniziare con 'provider:' e usare solo caratteri alfanumerici, ':', '-' o '_'".into(),
+        ));
+    }
+
     let trimmed = provider.base_url.trim().trim_end_matches('/');
-    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|_| AppError::Validation("baseUrl non è un URL valido".into()))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
         return Err(AppError::Validation(
             "baseUrl deve iniziare con http:// o https://".into(),
         ));
     }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(AppError::Validation(
+            "baseUrl non deve contenere credenziali incorporate (user:pass@)".into(),
+        ));
+    }
 
     if provider.protocol == ProviderProtocol::AnthropicCompatible {
-        if trimmed.contains("/messages") {
+        let path = parsed.path().trim_end_matches('/');
+        if path.contains("/messages") {
             return Err(AppError::Validation(
                 "Per provider Anthropic-compatibili il baseUrl non deve includere /messages".into(),
             ));
         }
-        if !trimmed.ends_with("/v1") {
+        if !path.ends_with("/v1") {
             return Err(AppError::Validation(
                 "Per provider Anthropic-compatibili (@ai-sdk/anthropic) il baseUrl deve terminare con /v1".into(),
             ));
@@ -166,6 +186,8 @@ pub fn provider_env_var_name(provider_id: &str) -> String {
     format!("ROOMIE_PROVIDER_KEY_{sanitized}")
 }
 
+const MAX_PROVIDER_JSON_BYTES: u64 = 8 * 1024 * 1024;
+
 /// Interroga `GET <base_url>/models` per importare automaticamente tutti i modelli disponibili.
 ///
 /// Invariante di sicurezza: non loggare né restituire mai l'API key o l'header `Authorization`.
@@ -174,6 +196,7 @@ pub fn fetch_remote_models(
     base_url: &str,
     api_key: Option<&str>,
 ) -> AppResult<Vec<CustomModelConfig>> {
+    use std::io::Read as _;
     let trimmed = base_url.trim().trim_end_matches('/');
     if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
         return Err(AppError::Validation(
@@ -183,6 +206,7 @@ pub fn fetch_remote_models(
 
     let url = format!("{trimmed}/models");
     let agent = ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout_connect(Duration::from_secs(5))
         .timeout_read(Duration::from_secs(12))
         .timeout_write(Duration::from_secs(5))
@@ -207,8 +231,7 @@ pub fn fetch_remote_models(
     let resp = req.call().map_err(|e| {
         AppError::Provider(format!("impossibile interrogare {url}: {e}"))
     })?;
-    let body: Value = resp
-        .into_json()
+    let body: Value = serde_json::from_reader(resp.into_reader().take(MAX_PROVIDER_JSON_BYTES))
         .map_err(|e| AppError::Provider(format!("risposta JSON /models non valida: {e}")))?;
 
     let list = if let Some(arr) = body.get("data").and_then(Value::as_array) {
@@ -353,11 +376,20 @@ pub fn build_opencode_injection(
 
     let mut provider_map = serde_json::Map::new();
     let mut ephemeral_env = BTreeMap::new();
+    let mut seen_env_vars = HashSet::new();
 
     for p in providers {
         validate_provider(p)?;
+        if !p.models.iter().any(|m| m.enabled) {
+            continue;
+        }
 
         let env_var = provider_env_var_name(&p.id);
+        if !seen_env_vars.insert(env_var.clone()) {
+            return Err(AppError::Validation(format!(
+                "Collisione del nome variabile d'ambiente '{env_var}' tra provider custom distinti"
+            )));
+        }
         if let Some(secret) = keyring.get_secret(&p.secret_ref)? {
             ephemeral_env.insert(env_var.clone(), secret);
         }
@@ -486,31 +518,7 @@ fn write_file_atomic(path: &std::path::Path, content: &str) -> AppResult<()> {
 
 /// Restituisce il percorso globale `opencode.json` condiviso con la CLI di OpenCode.
 pub fn default_opencode_global_config_path() -> AppResult<std::path::PathBuf> {
-    #[cfg(target_os = "windows")]
-    {
-        let home = std::env::var_os("USERPROFILE")
-            .ok_or_else(|| AppError::State("variabile ambiente USERPROFILE mancante".into()))?;
-        Ok(std::path::PathBuf::from(home)
-            .join(".config")
-            .join("opencode")
-            .join("opencode.json"))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
-            if !xdg.is_empty() {
-                return Ok(std::path::PathBuf::from(xdg)
-                    .join("opencode")
-                    .join("opencode.json"));
-            }
-        }
-        let home = std::env::var_os("HOME")
-            .ok_or_else(|| AppError::State("variabile ambiente HOME mancante".into()))?;
-        Ok(std::path::PathBuf::from(home)
-            .join(".config")
-            .join("opencode")
-            .join("opencode.json"))
-    }
+    crate::platform::default_opencode_global_config_path()
 }
 
 fn load_fallback_state(state_file: &std::path::Path) -> Vec<String> {
@@ -685,8 +693,10 @@ pub fn run_agentic_smoke_test(
         ));
     }
 
+    use std::io::Read as _;
     let base = provider.base_url.trim().trim_end_matches('/');
     let agent = ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout_connect(Duration::from_secs(5))
         .timeout_read(Duration::from_secs(15))
         .timeout_write(Duration::from_secs(5))
@@ -731,9 +741,9 @@ pub fn run_agentic_smoke_test(
             let resp = req
                 .send_json(payload)
                 .map_err(|e| AppError::Provider(format!("test agentico fallito su {url}: {e}")))?;
-            let body: Value = resp
-                .into_json()
-                .map_err(|e| AppError::Provider(format!("risposta JSON non valida: {e}")))?;
+            let body: Value =
+                serde_json::from_reader(resp.into_reader().take(MAX_PROVIDER_JSON_BYTES))
+                    .map_err(|e| AppError::Provider(format!("risposta JSON non valida: {e}")))?;
             let msg = body
                 .get("choices")
                 .and_then(Value::as_array)
@@ -793,9 +803,9 @@ pub fn run_agentic_smoke_test(
             let resp = req
                 .send_json(payload)
                 .map_err(|e| AppError::Provider(format!("test agentico fallito su {url}: {e}")))?;
-            let body: Value = resp
-                .into_json()
-                .map_err(|e| AppError::Provider(format!("risposta JSON non valida: {e}")))?;
+            let body: Value =
+                serde_json::from_reader(resp.into_reader().take(MAX_PROVIDER_JSON_BYTES))
+                    .map_err(|e| AppError::Provider(format!("risposta JSON non valida: {e}")))?;
             let called = body
                 .get("content")
                 .and_then(Value::as_array)
@@ -1176,5 +1186,49 @@ mod tests {
         assert_eq!(r2.tool_name_called.as_deref(), Some("get_roomie_status"));
 
         handle.join().expect("thread ok");
+    }
+
+    #[test]
+    fn validate_provider_rejects_url_credentials_and_bad_secret_ref_and_collisions() {
+        let base = CustomProviderConfig {
+            id: "my-api".into(),
+            display_name: "My API".into(),
+            protocol: ProviderProtocol::OpenaiCompatible,
+            base_url: "https://user:secret@api.example.test/v1".into(),
+            models: vec![CustomModelConfig {
+                id: "m1".into(),
+                label: "M1".into(),
+                context_limit: None,
+                supports_images: false,
+                pinned: false,
+                enabled: true,
+            }],
+            secret_ref: "provider:my-api".into(),
+        };
+        assert!(validate_provider(&base).is_err());
+
+        let mut bad_ref = base.clone();
+        bad_ref.base_url = "https://api.example.test/v1".into();
+        bad_ref.secret_ref = "stt:openai_compatible".into();
+        assert!(validate_provider(&bad_ref).is_err());
+
+        let mut p1 = base.clone();
+        p1.base_url = "https://api.example.test/v1".into();
+        let mut p2 = p1.clone();
+        p2.id = "my_api".into();
+        p2.secret_ref = "provider:my_api".into();
+        struct DummyKr;
+        impl KeyringBackend for DummyKr {
+            fn get_secret(&self, _: &str) -> AppResult<Option<String>> {
+                Ok(None)
+            }
+            fn set_secret(&self, _: &str, _: &str) -> AppResult<()> {
+                Ok(())
+            }
+            fn delete_secret(&self, _: &str) -> AppResult<()> {
+                Ok(())
+            }
+        }
+        assert!(build_opencode_injection(&[p1, p2], &DummyKr).is_err());
     }
 }

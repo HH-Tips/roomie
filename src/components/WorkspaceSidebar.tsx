@@ -565,7 +565,10 @@ export function WorkspaceSidebar({
                         <button
                           type="button"
                           className={`cwd-popover-icon-btn${currentCwdPinned ? " is-pinned" : ""}`}
-                          title={currentCwdPinned ? t.app.cwdUnpinAriaLabel.replace("{path}", cwd) : t.app.cwdPinAriaLabel.replace("{path}", cwd)}
+                          title={formatMessage(
+                            currentCwdPinned ? t.app.cwdUnpinAriaLabel : t.app.cwdPinAriaLabel,
+                            { path: cwd },
+                          )}
                           aria-label={formatMessage(
                             currentCwdPinned ? t.app.cwdUnpinAriaLabel : t.app.cwdPinAriaLabel,
                             { path: cwd },

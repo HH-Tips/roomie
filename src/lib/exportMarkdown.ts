@@ -2,6 +2,17 @@ import { resolveMessageDisplay } from "@/lib/attachments";
 import { stripMascotEmotionTokens } from "@/lib/mascotEmotion";
 import type { HistoryItem, Language } from "@/types";
 
+function buildFence(content: string): string {
+  let maxRun = 2;
+  const matches = content.match(/`+/g);
+  if (matches) {
+    for (const m of matches) {
+      if (m.length > maxRun) maxRun = m.length;
+    }
+  }
+  return "`".repeat(maxRun + 1);
+}
+
 export function exportThreadToMarkdown(
   thread: HistoryItem,
   language: Language = "en",
@@ -50,20 +61,25 @@ export function exportThreadToMarkdown(
       for (const tc of msg.toolCalls) {
         lines.push(`### Tool: ${tc.title} (${tc.status})`);
         if (tc.command) {
-          lines.push("```sh");
+          const fence = buildFence(tc.command);
+          lines.push(`${fence}sh`);
           lines.push(tc.command);
-          lines.push("```");
+          lines.push(fence);
         }
         if (tc.output?.trim()) {
-          lines.push("```");
-          lines.push(tc.output.trim());
-          lines.push("```");
+          const out = tc.output.trim();
+          const fence = buildFence(out);
+          lines.push(fence);
+          lines.push(out);
+          lines.push(fence);
         }
         if (tc.diff?.unified?.trim()) {
+          const diff = tc.diff.unified.trim();
+          const fence = buildFence(diff);
           lines.push(`**Diff:** \`${tc.diff.path}\``);
-          lines.push("```diff");
-          lines.push(tc.diff.unified.trim());
-          lines.push("```");
+          lines.push(`${fence}diff`);
+          lines.push(diff);
+          lines.push(fence);
         }
         lines.push("");
       }

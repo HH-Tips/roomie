@@ -19,7 +19,7 @@ pub mod custom;
 pub mod opencode;
 
 /// Specifica di spawn per un subprocess ACP v1 (JSON-RPC su stdio).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SpawnSpec {
     pub command: String,
     pub args: Vec<String>,
@@ -28,13 +28,50 @@ pub struct SpawnSpec {
     pub cwd: Option<String>,
 }
 
+impl std::fmt::Debug for SpawnSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let redacted_env: BTreeMap<&str, &str> = self
+            .env
+            .keys()
+            .map(|k| (k.as_str(), "<redacted>"))
+            .collect();
+        f.debug_struct("SpawnSpec")
+            .field("command", &self.command)
+            .field("args", &self.args)
+            .field("env", &redacted_env)
+            .field("cwd", &self.cwd)
+            .finish()
+    }
+}
+
 /// Contesto runtime passato agli adapter al momento dello spawn o dell'handoff.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AdapterContext {
     pub opencode_db_path: String,
     pub opencode_config_content: Option<String>,
     /// Variabili d'ambiente effimere contenenti segreti risolti dal keyring OS.
     pub ephemeral_secret_env: BTreeMap<String, String>,
+}
+
+impl std::fmt::Debug for AdapterContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let redacted_env: BTreeMap<&str, &str> = self
+            .ephemeral_secret_env
+            .keys()
+            .map(|k| (k.as_str(), "<redacted>"))
+            .collect();
+        f.debug_struct("AdapterContext")
+            .field("opencode_db_path", &self.opencode_db_path)
+            .field(
+                "opencode_config_content",
+                &self
+                    .opencode_config_content
+                    .as_ref()
+                    .map(|_| "<present>"),
+            )
+            .field("ephemeral_secret_env", &redacted_env)
+            .finish()
+    }
 }
 
 /// Contratto comune per ogni harness ACP v1 supportato da `roomie`.
@@ -82,7 +119,7 @@ pub fn resolve_binary(command: &str) -> Option<PathBuf> {
 
     let direct = Path::new(trimmed);
     if direct.is_absolute() || trimmed.contains('/') || trimmed.contains('\\') {
-        return direct.is_file().then(|| direct.to_path_buf());
+        return platform::is_executable_file(direct).then(|| direct.to_path_buf());
     }
 
     let names = platform::executable_candidates(trimmed);
@@ -99,7 +136,7 @@ pub fn resolve_binary(command: &str) -> Option<PathBuf> {
     for dir in search_dirs {
         for name in &names {
             let candidate = dir.join(name);
-            if candidate.is_file() {
+            if platform::is_executable_file(&candidate) {
                 return Some(candidate);
             }
         }

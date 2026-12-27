@@ -98,18 +98,17 @@ pub async fn stt_download_whisper_binary(
 ) -> AppResult<WhisperEnvironmentStatus> {
     let config = state.get_stt_config()?;
     let whisper_dir = state.whisper_dir()?;
-    let cancel = stt.begin_download()?;
     let stt_manager = Arc::clone(stt.inner());
+    let guard = stt_manager.begin_download_guard()?;
     let app_handle = app.clone();
     let dir_for_task = whisper_dir.clone();
     let want_gpu = prefer_gpu.unwrap_or(false);
 
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let res = download_whisper_binary(&dir_for_task, want_gpu, &cancel, |progress| {
+        let _guard = guard;
+        download_whisper_binary(&dir_for_task, want_gpu, &_guard.cancel, |progress| {
             let _ = app_handle.emit(STT_DOWNLOAD_PROGRESS_EVENT, &progress);
-        });
-        stt_manager.finish_download(&cancel);
-        res
+        })
     })
     .await
     .map_err(|e| AppError::Stt(format!("errore task download whisper.cpp: {e}")))?;
@@ -127,17 +126,16 @@ pub async fn stt_download_whisper_model(
 ) -> AppResult<WhisperEnvironmentStatus> {
     let config = state.get_stt_config()?;
     let whisper_dir = state.whisper_dir()?;
-    let cancel = stt.begin_download()?;
     let stt_manager = Arc::clone(stt.inner());
+    let guard = stt_manager.begin_download_guard()?;
     let app_handle = app.clone();
     let dir_for_task = whisper_dir.clone();
 
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let res = download_whisper_model(&dir_for_task, &model_id, &cancel, |progress| {
+        let _guard = guard;
+        download_whisper_model(&dir_for_task, &model_id, &_guard.cancel, |progress| {
             let _ = app_handle.emit(STT_DOWNLOAD_PROGRESS_EVENT, &progress);
-        });
-        stt_manager.finish_download(&cancel);
-        res
+        })
     })
     .await
     .map_err(|e| AppError::Stt(format!("errore task download modello Whisper: {e}")))?;

@@ -209,6 +209,14 @@ fn resolve_existing_ancestor_dir(target: &Path) -> Option<PathBuf> {
     if !canonical.is_dir() || canonical.parent().is_none() {
         return None;
     }
+    // Non consentire mai l'allowlist automatica dell'intera home directory dell'utente.
+    if let Some(home_raw) = std::env::var_os(crate::platform::home_env_var()) {
+        if let Ok(canonical_home) = Path::new(&home_raw).canonicalize() {
+            if canonical == canonical_home {
+                return None;
+            }
+        }
+    }
     Some(canonical)
 }
 
@@ -240,6 +248,7 @@ fn default_permission_provider() -> PermissionProfileProvider {
 pub struct AcpSubprocessClient {
     harness_id: String,
     next_id: AtomicU64,
+    next_perm_id: Arc<AtomicU64>,
     child: Mutex<Option<Child>>,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     pending_requests: PendingRequestMap,
@@ -288,6 +297,7 @@ impl AcpSubprocessClient {
         Self {
             harness_id: harness_id.into(),
             next_id: AtomicU64::new(1),
+            next_perm_id: Arc::new(AtomicU64::new(1)),
             child: Mutex::new(None),
             stdin: Arc::new(Mutex::new(None)),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
@@ -403,8 +413,8 @@ impl AcpSubprocessClient {
         if let Some(stderr_pipe) = stderr {
             let tail = Arc::clone(&self.stderr_tail);
             thread::spawn(move || {
-                let reader = BufReader::new(stderr_pipe);
-                for line in reader.lines().map_while(Result::ok) {
+                let mut reader = BufReader::new(stderr_pipe);
+                while let Some(line) = read_bounded_stdio_line(&mut reader, 64 * 1024) {
                     let trimmed = line.trim().to_string();
                     if trimmed.is_empty() {
                         continue;
@@ -448,6 +458,7 @@ impl AcpSubprocessClient {
 
     fn spawn_stdout_reader(&self, stdout: std::process::ChildStdout) {
         let harness_id = self.harness_id.clone();
+        let next_perm_id = Arc::clone(&self.next_perm_id);
         let stdin = Arc::clone(&self.stdin);
         let pending_requests = Arc::clone(&self.pending_requests);
         let pending_permissions = Arc::clone(&self.pending_permissions);
@@ -464,9 +475,8 @@ impl AcpSubprocessClient {
         let harness_for_reader = self.harness_id.clone();
 
         thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines() {
-                let Ok(raw) = line else { break };
+            let mut reader = BufReader::new(stdout);
+            while let Some(raw) = read_bounded_stdio_line(&mut reader, 64 * 1024 * 1024) {
                 let trimmed = raw.trim();
                 if trimmed.is_empty() {
                     continue;
@@ -485,6 +495,7 @@ impl AcpSubprocessClient {
                             msg.get("params").cloned().unwrap_or(Value::Null),
                             &stdin,
                             &pending_permissions,
+                            &next_perm_id,
                             &session_cwds,
                             &fallback_cwd,
                             &allowed_write_dirs,
@@ -1088,6 +1099,37 @@ impl AcpSubprocessClient {
         if let Ok(mut cwds) = self.session_cwds.lock() {
             cwds.remove(session_id);
         }
+        if let Ok(mut collectors) = self.active_collectors.lock() {
+            collectors.remove(session_id);
+        }
+        let cancelled_perms: Vec<PendingPermission> = self
+            .pending_permissions
+            .lock()
+            .ok()
+            .map(|mut map| {
+                let keys: Vec<String> = map
+                    .iter()
+                    .filter(|(_, p)| p.session_id == session_id)
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                keys.into_iter().filter_map(|k| map.remove(&k)).collect()
+            })
+            .unwrap_or_default();
+        for perm in cancelled_perms {
+            let resp = match perm.kind {
+                PendingPermissionKind::Standard { .. } => json!({
+                    "jsonrpc": "2.0",
+                    "id": perm.rpc_id,
+                    "result": { "outcome": { "outcome": "cancelled" } }
+                }),
+                PendingPermissionKind::FsWriteTextFile { .. } => json!({
+                    "jsonrpc": "2.0",
+                    "id": perm.rpc_id,
+                    "error": { "code": -32003, "message": "Sessione chiusa" }
+                }),
+            };
+            write_json_reply(&self.stdin, &resp);
+        }
         let supports_close = self
             .capabilities
             .lock()
@@ -1210,6 +1252,38 @@ fn is_auth_required_error(code: i64, message: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
+const MAX_FS_READ_BYTES: u64 = 16 * 1024 * 1024;
+
+fn read_bounded_stdio_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> Option<String> {
+    let mut buf = Vec::new();
+    let mut limited = std::io::Read::take(&mut *reader, (max_bytes + 1) as u64);
+    let n = limited.read_until(b'\n', &mut buf).ok()?;
+    if n == 0 {
+        return None;
+    }
+    if buf.len() > max_bytes {
+        // Scarta il resto della riga oversized fino al prossimo newline senza consumare la riga successiva.
+        if !buf.ends_with(b"\n") {
+            loop {
+                let avail = match reader.fill_buf() {
+                    Ok(avail) if !avail.is_empty() => avail,
+                    Ok(_) => break,
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                };
+                if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+                    reader.consume(pos + 1);
+                    break;
+                }
+                let len = avail.len();
+                reader.consume(len);
+            }
+        }
+        return Some(String::new());
+    }
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
 fn select_permission_option(
     options: &[PermissionOptionInfo],
     decision: PermissionDecision,
@@ -1230,13 +1304,15 @@ fn select_permission_option(
     match decision {
         PermissionDecision::RejectOnce | PermissionDecision::RejectAlways => None,
         PermissionDecision::AllowOnce => options
-            .first()
+            .iter()
+            .find(|o| !o.kind.starts_with("reject"))
             .map(|o| o.option_id.clone())
-            .or_else(|| Some("allow_once".into())),
+            .or_else(|| options.is_empty().then(|| "allow_once".into())),
         PermissionDecision::AllowAlways => options
-            .first()
+            .iter()
+            .find(|o| !o.kind.starts_with("reject"))
             .map(|o| o.option_id.clone())
-            .or_else(|| Some("allow_always".into())),
+            .or_else(|| options.is_empty().then(|| "allow_always".into())),
     }
 }
 
@@ -1246,12 +1322,26 @@ fn execute_fs_write_text_file(
     path: &str,
     content: &str,
 ) {
-    let res = Path::new(path)
+    let target = Path::new(path);
+    if fs::symlink_metadata(target)
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        write_json_reply(
+            stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "error": { "code": -32003, "message": "Scrittura rifiutata su symlink" }
+            }),
+        );
+        return;
+    }
+    let res = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(fs::create_dir_all)
         .transpose()
-        .and_then(|_| fs::write(path, content));
+        .and_then(|_| fs::write(target, content));
 
     match res {
         Ok(()) => write_json_reply(
@@ -1269,6 +1359,36 @@ fn execute_fs_write_text_file(
     }
 }
 
+fn most_specific_write_rule_decision(
+    target_path: &Path,
+    rules: &[(PathBuf, PermissionDecision)],
+) -> Option<PermissionDecision> {
+    let mut best: Option<(usize, PermissionDecision)> = None;
+    for (dir, dec) in rules {
+        if !is_path_within_cwd(target_path, dir) {
+            continue;
+        }
+        let depth = dir.components().count();
+        match best {
+            None => best = Some((depth, *dec)),
+            Some((best_depth, best_dec)) => {
+                let is_reject = matches!(
+                    dec,
+                    PermissionDecision::RejectAlways | PermissionDecision::RejectOnce
+                );
+                let best_is_reject = matches!(
+                    best_dec,
+                    PermissionDecision::RejectAlways | PermissionDecision::RejectOnce
+                );
+                if depth > best_depth || (depth == best_depth && is_reject && !best_is_reject) {
+                    best = Some((depth, *dec));
+                }
+            }
+        }
+    }
+    best.map(|(_, dec)| dec)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_agent_request(
     method: &str,
@@ -1276,6 +1396,7 @@ fn handle_agent_request(
     params: Value,
     stdin: &Arc<Mutex<Option<ChildStdin>>>,
     pending_permissions: &Arc<Mutex<HashMap<String, PendingPermission>>>,
+    next_perm_id: &Arc<AtomicU64>,
     session_cwds: &Arc<Mutex<HashMap<String, PathBuf>>>,
     fallback_cwd: &Arc<Mutex<Option<PathBuf>>>,
     allowed_write_dirs: &Arc<Mutex<HashSet<PathBuf>>>,
@@ -1322,7 +1443,7 @@ fn handle_agent_request(
                             let opt_kind = item
                                 .get("kind")
                                 .and_then(Value::as_str)
-                                .unwrap_or("allow_once")
+                                .unwrap_or("")
                                 .to_string();
                             Some(PermissionOptionInfo {
                                 option_id,
@@ -1363,7 +1484,8 @@ fn handle_agent_request(
                 return;
             }
 
-            let request_id = format!("perm-{}", rpc_id_to_string(&rpc_id));
+            let seq = next_perm_id.fetch_add(1, Ordering::Relaxed);
+            let request_id = format!("perm-{seq}-{}", rpc_id_to_string(&rpc_id));
             if let Ok(mut guard) = pending_permissions.lock() {
                 guard.insert(
                     request_id.clone(),
@@ -1397,6 +1519,7 @@ fn handle_agent_request(
             });
         }
         "fs/read_text_file" => {
+            use std::io::Read as _;
             let path = params
                 .get("path")
                 .and_then(Value::as_str)
@@ -1412,7 +1535,57 @@ fn handle_agent_request(
                 );
                 return;
             }
-            match fs::read_to_string(path) {
+            let target_path = Path::new(path);
+            if !target_path.is_absolute() {
+                write_json_reply(
+                    stdin,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "error": { "code": -32602, "message": "Parametro 'path' deve essere assoluto" }
+                    }),
+                );
+                return;
+            }
+            let meta = match fs::metadata(target_path) {
+                Ok(m) => m,
+                Err(err) => {
+                    write_json_reply(
+                        stdin,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": rpc_id,
+                            "error": { "code": -32002, "message": err.to_string() }
+                        }),
+                    );
+                    return;
+                }
+            };
+            if !meta.file_type().is_file() {
+                write_json_reply(
+                    stdin,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "error": { "code": -32002, "message": "Il percorso indicato non è un file regolare" }
+                    }),
+                );
+                return;
+            }
+            let read_res = fs::File::open(target_path).and_then(|f| {
+                let mut bytes = Vec::new();
+                f.take(MAX_FS_READ_BYTES.saturating_add(1))
+                    .read_to_end(&mut bytes)?;
+                if bytes.len() as u64 > MAX_FS_READ_BYTES {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "File troppo grande (limite 16 MB)",
+                    ));
+                }
+                String::from_utf8(bytes)
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+            });
+            match read_res {
                 Ok(content) => {
                     let line_start = params
                         .get("line")
@@ -1482,42 +1655,27 @@ fn handle_agent_request(
                 .unwrap_or_default()
                 .to_string();
             let target_path = Path::new(path);
-            let session_cwd = {
-                let by_session = if !session_id.is_empty() {
-                    session_cwds
-                        .lock()
-                        .ok()
-                        .and_then(|map| map.get(&session_id).cloned())
-                } else {
-                    None
-                };
-                by_session.or_else(|| fallback_cwd.lock().ok().and_then(|g| g.clone()))
+            let session_cwd = if !session_id.is_empty() {
+                session_cwds
+                    .lock()
+                    .ok()
+                    .and_then(|map| map.get(&session_id).cloned())
+            } else {
+                fallback_cwd.lock().ok().and_then(|g| g.clone())
             };
 
-            let inside_cwd = session_cwd
-                .as_ref()
-                .is_some_and(|cwd| is_path_within_cwd(target_path, cwd));
-            let in_allowlist = allowed_write_dirs
-                .lock()
-                .ok()
-                .is_some_and(|dirs| dirs.iter().any(|dir| is_path_within_cwd(target_path, dir)));
-            let persisted_write_rules = (rule_hooks.list_write_rules)(harness_id);
-            let persisted_allowed = persisted_write_rules.iter().any(|(dir, dec)| {
-                matches!(dec, PermissionDecision::AllowAlways | PermissionDecision::AllowOnce)
-                    && is_path_within_cwd(target_path, dir)
-            });
-            let persisted_rejected = persisted_write_rules.iter().any(|(dir, dec)| {
-                matches!(dec, PermissionDecision::RejectAlways | PermissionDecision::RejectOnce)
-                    && is_path_within_cwd(target_path, dir)
-            });
             let profile_auto_allows =
                 evaluate_permission_policy((perm_provider)(), "external_write").is_some();
+            let persisted_write_rules = (rule_hooks.list_write_rules)(harness_id);
+            let most_specific_rule =
+                most_specific_write_rule_decision(target_path, &persisted_write_rules);
 
-            if inside_cwd || in_allowlist || persisted_allowed || profile_auto_allows {
-                execute_fs_write_text_file(stdin, &rpc_id, path, content);
-                return;
-            }
-            if persisted_rejected {
+            if !profile_auto_allows
+                && matches!(
+                    most_specific_rule,
+                    Some(PermissionDecision::RejectAlways | PermissionDecision::RejectOnce)
+                )
+            {
                 write_json_reply(
                     stdin,
                     &json!({
@@ -1532,8 +1690,26 @@ fn handle_agent_request(
                 return;
             }
 
+            let inside_cwd = session_cwd
+                .as_ref()
+                .is_some_and(|cwd| is_path_within_cwd(target_path, cwd));
+            let in_allowlist = allowed_write_dirs
+                .lock()
+                .ok()
+                .is_some_and(|dirs| dirs.iter().any(|dir| is_path_within_cwd(target_path, dir)));
+            let persisted_allowed = matches!(
+                most_specific_rule,
+                Some(PermissionDecision::AllowAlways | PermissionDecision::AllowOnce)
+            );
+
+            if inside_cwd || in_allowlist || persisted_allowed || profile_auto_allows {
+                execute_fs_write_text_file(stdin, &rpc_id, path, content);
+                return;
+            }
+
             let allowlist_dir = resolve_existing_ancestor_dir(target_path);
-            let request_id = format!("fswrite-{}", rpc_id_to_string(&rpc_id));
+            let seq = next_perm_id.fetch_add(1, Ordering::Relaxed);
+            let request_id = format!("fswrite-{seq}-{}", rpc_id_to_string(&rpc_id));
             if let Ok(mut guard) = pending_permissions.lock() {
                 guard.insert(
                     request_id.clone(),

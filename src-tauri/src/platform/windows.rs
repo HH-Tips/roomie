@@ -305,10 +305,14 @@ fn spawn_cursor_poller(
 
                 if fullscreen_suppressed.load(Ordering::Acquire) {
                     if !hot.ignoring.load(Ordering::Relaxed) {
-                        let _ = window.set_ignore_cursor_events(true);
                         hot.ignoring.store(true, Ordering::Relaxed);
-                        let _ = window.set_always_on_top(false);
-                        apply_win32_overlay_styles(hwnd, false, false);
+                        let win_cb = window.clone();
+                        let hwnd_val = hwnd_raw;
+                        let _ = window.run_on_main_thread(move || {
+                            let _ = win_cb.set_ignore_cursor_events(true);
+                            let _ = win_cb.set_always_on_top(false);
+                            apply_win32_overlay_styles(hwnd_val as HWND, false, false);
+                        });
                     }
                     continue;
                 }
@@ -344,9 +348,13 @@ fn spawn_cursor_poller(
 
                 if want_ignore != hot.ignoring.load(Ordering::Relaxed) {
                     let keep_topmost = !dialog_lowered.load(Ordering::Acquire);
-                    let _ = window.set_ignore_cursor_events(want_ignore);
                     hot.ignoring.store(want_ignore, Ordering::Relaxed);
-                    apply_win32_overlay_styles(hwnd, false, keep_topmost);
+                    let win_cb = window.clone();
+                    let hwnd_val = hwnd_raw;
+                    let _ = window.run_on_main_thread(move || {
+                        let _ = win_cb.set_ignore_cursor_events(want_ignore);
+                        apply_win32_overlay_styles(hwnd_val as HWND, false, keep_topmost);
+                    });
                 }
             }
         });
@@ -541,8 +549,12 @@ impl PlatformOverlay for WindowsOverlay {
                 applied_open.store(false, Ordering::Release);
                 let keep_topmost = !(dialog_lowered.load(Ordering::Acquire)
                     || fullscreen_suppressed.load(Ordering::Acquire));
-                let _ = win.set_always_on_top(keep_topmost);
-                let _ = apply_win32_input_region(&win, false, keep_topmost, &hot);
+                let win_cb = win.clone();
+                let hot_cb = Arc::clone(&hot);
+                let _ = win.run_on_main_thread(move || {
+                    let _ = win_cb.set_always_on_top(keep_topmost);
+                    let _ = apply_win32_input_region(&win_cb, false, keep_topmost, &hot_cb);
+                });
             });
         Ok(())
     }
@@ -774,10 +786,21 @@ impl ActiveWindowBackend for WindowsActiveWindow {
 
 pub struct WindowsNotifications;
 
+fn strip_xml_control_chars(s: &str) -> String {
+    s.chars()
+        .filter(|&ch| {
+            let code = ch as u32;
+            code > 0x1F || matches!(ch, '\t' | '\n' | '\r')
+        })
+        .collect()
+}
+
 impl NotificationBackend for WindowsNotifications {
     fn notify(&self, title: &str, body: &str, session_id: Option<&str>) -> AppResult<()> {
         // Invoca WinRT Toast Notification in modo non bloccante passando titolo/corpo via env
         // ed eseguendo l'escape XML tramite SecurityElement per evitare injection.
+        let safe_title = strip_xml_control_chars(title);
+        let safe_body = strip_xml_control_chars(body);
         let script = r#"
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null
@@ -795,10 +818,12 @@ $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
 "#;
         let mut cmd = Command::new("powershell");
         cmd.creation_flags(CREATE_NO_WINDOW)
-            .env("ROOMIE_NOTIFY_TITLE", title)
-            .env("ROOMIE_NOTIFY_BODY", body);
+            .env("ROOMIE_NOTIFY_TITLE", safe_title)
+            .env("ROOMIE_NOTIFY_BODY", safe_body);
         if let Some(sid) = session_id {
-            cmd.env("ROOMIE_NOTIFY_SESSION", sid);
+            cmd.env("ROOMIE_NOTIFY_SESSION", strip_xml_control_chars(sid));
+        } else {
+            cmd.env_remove("ROOMIE_NOTIFY_SESSION");
         }
         cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
             .stdin(Stdio::null())
@@ -902,23 +927,25 @@ impl TerminalLauncher for WindowsLauncher {
         cwd: &Path,
         command: &str,
     ) -> AppResult<()> {
-        if let Some(custom) = terminal_cmd.filter(|s| !s.trim().is_empty()) {
+        let encoded = crate::platform::encode_powershell_utf16le_base64(command);
+        if let Some(custom) = terminal_cmd.map(str::trim).filter(|s| !s.is_empty()) {
             Command::new(custom)
                 .current_dir(cwd)
-                .args(["-NoExit", "-Command", command])
+                .args(["-NoExit", "-EncodedCommand", &encoded])
                 .spawn()
                 .map_err(|e| AppError::Handoff(format!("avvio terminale '{custom}' fallito: {e}")))?;
             return Ok(());
         }
 
+        let wt_cwd = cwd.to_string_lossy().replace(';', "\\;");
         if Command::new("wt")
             .args([
                 "-d",
-                &cwd.to_string_lossy(),
+                &wt_cwd,
                 "powershell",
                 "-NoExit",
-                "-Command",
-                command,
+                "-EncodedCommand",
+                &encoded,
             ])
             .spawn()
             .is_ok()
@@ -928,7 +955,7 @@ impl TerminalLauncher for WindowsLauncher {
 
         Command::new("powershell")
             .current_dir(cwd)
-            .args(["-NoExit", "-Command", command])
+            .args(["-NoExit", "-EncodedCommand", &encoded])
             .spawn()
             .map_err(|e| AppError::Handoff(format!("avvio PowerShell fallito: {e}")))?;
         Ok(())
@@ -942,7 +969,8 @@ impl TerminalLauncher for WindowsLauncher {
         line: Option<u32>,
     ) -> AppResult<()> {
         let bin = ide_cmd
-            .filter(|s| !s.trim().is_empty())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             .unwrap_or("code");
         let mut cmd = Command::new(bin);
         crate::platform::hide_console_window(&mut cmd);
@@ -1331,7 +1359,7 @@ impl GlobalHotkeyBackend for WindowsGlobalHotkey {
                 Err(err)
             }
             Err(_) => {
-                let _ = join.join();
+                drop(join);
                 Err(AppError::Platform(
                     "timeout registrazione hotkey Windows".into(),
                 ))
@@ -1377,66 +1405,139 @@ fn mci_exec(cmd: &str) -> AppResult<()> {
     Ok(())
 }
 
+enum MciCommand {
+    Start(PathBuf, std::sync::mpsc::SyncSender<AppResult<()>>),
+    Stop(std::sync::mpsc::SyncSender<AppResult<Vec<u8>>>),
+    Cancel(std::sync::mpsc::SyncSender<()>),
+}
+
 /// Registrazione audio PCM 16 kHz mono WAV su Windows via `mciSendStringW` (`winmm.dll`).
+/// Tutte le chiamate MCI avvengono su un worker thread dedicato per rispettare la thread affinity.
 #[derive(Default)]
 pub struct WindowsAudioRecorder {
-    active_wav: Mutex<Option<PathBuf>>,
+    worker: Mutex<Option<std::sync::mpsc::Sender<MciCommand>>>,
+}
+
+impl WindowsAudioRecorder {
+    fn ensure_worker(&self) -> AppResult<std::sync::mpsc::Sender<MciCommand>> {
+        let mut guard = self
+            .worker
+            .lock()
+            .map_err(|_| AppError::Stt("mutex registratore audio corrotto".into()))?;
+        if let Some(tx) = guard.as_ref() {
+            return Ok(tx.clone());
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<MciCommand>();
+        std::thread::Builder::new()
+            .name("roomie-win32-mci".into())
+            .spawn(move || {
+                let mut active_wav: Option<PathBuf> = None;
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        MciCommand::Start(wav_path, reply) => {
+                            if active_wav.is_some() {
+                                let _ = reply.send(Err(AppError::Stt(
+                                    "registrazione già in corso".into(),
+                                )));
+                                continue;
+                            }
+                            let _ = mci_exec("close roomie_ptt");
+                            let res = mci_exec("open new type waveaudio alias roomie_ptt")
+                                .and_then(|()| {
+                                    mci_exec(
+                                        "set roomie_ptt bitspersample 16 samplespersec 16000 channels 1",
+                                    )
+                                })
+                                .and_then(|()| mci_exec("record roomie_ptt"));
+                            if res.is_ok() {
+                                active_wav = Some(wav_path);
+                            } else {
+                                let _ = mci_exec("close roomie_ptt");
+                            }
+                            let _ = reply.send(res);
+                        }
+                        MciCommand::Stop(reply) => {
+                            let Some(wav_path) = active_wav.take() else {
+                                let _ = reply.send(Err(AppError::Stt(
+                                    "nessuna registrazione attiva".into(),
+                                )));
+                                continue;
+                            };
+                            let _cleanup = TempAudioFile(wav_path.clone());
+                            let _ = mci_exec("stop roomie_ptt");
+                            let save_cmd = format!("save roomie_ptt \"{}\"", wav_path.display());
+                            let save_res = mci_exec(&save_cmd);
+                            let _ = mci_exec("close roomie_ptt");
+                            let result = save_res.and_then(|()| {
+                                let bytes = std::fs::read(&wav_path).map_err(|e| {
+                                    AppError::Stt(format!("lettura WAV Windows fallita: {e}"))
+                                })?;
+                                if bytes.is_empty() {
+                                    return Err(AppError::Stt(
+                                        "registrazione audio vuota".into(),
+                                    ));
+                                }
+                                Ok(bytes)
+                            });
+                            let _ = reply.send(result);
+                        }
+                        MciCommand::Cancel(reply) => {
+                            let _ = mci_exec("stop roomie_ptt");
+                            let _ = mci_exec("close roomie_ptt");
+                            if let Some(p) = active_wav.take() {
+                                let _ = std::fs::remove_file(p);
+                            }
+                            let _ = reply.send(());
+                        }
+                    }
+                }
+                let _ = mci_exec("stop roomie_ptt");
+                let _ = mci_exec("close roomie_ptt");
+                if let Some(p) = active_wav.take() {
+                    let _ = std::fs::remove_file(p);
+                }
+            })
+            .map_err(|e| AppError::Stt(format!("impossibile avviare thread MCI audio: {e}")))?;
+        *guard = Some(tx.clone());
+        Ok(tx)
+    }
 }
 
 impl AudioRecorderBackend for WindowsAudioRecorder {
     fn start_recording(&self) -> AppResult<()> {
-        let mut guard = self
-            .active_wav
-            .lock()
-            .map_err(|_| AppError::Stt("mutex registratore audio corrotto".into()))?;
-        if guard.is_some() {
-            return Err(AppError::Stt("registrazione già in corso".into()));
-        }
-        let wav_path = std::env::temp_dir().join(format!("roomie-ptt-{}.wav", uuid::Uuid::new_v4()));
-        let _ = mci_exec("close roomie_ptt");
-        mci_exec("open new type waveaudio alias roomie_ptt")?;
-        if let Err(err) = mci_exec("set roomie_ptt bitspersample 16 samplespersec 16000 channels 1")
-        {
-            let _ = mci_exec("close roomie_ptt");
-            return Err(err);
-        }
-        if let Err(err) = mci_exec("record roomie_ptt") {
-            let _ = mci_exec("close roomie_ptt");
-            return Err(err);
-        }
-        *guard = Some(wav_path);
-        Ok(())
+        let tx = self.ensure_worker()?;
+        let wav_path =
+            std::env::temp_dir().join(format!("roomie-ptt-{}.wav", uuid::Uuid::new_v4()));
+        let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+        tx.send(MciCommand::Start(wav_path, reply_tx))
+            .map_err(|_| AppError::Stt("thread audio Windows non disponibile".into()))?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| AppError::Stt("timeout avvio registrazione audio Windows".into()))?
     }
 
     fn stop_recording(&self) -> AppResult<Vec<u8>> {
-        let wav_path = self
-            .active_wav
+        let tx = self
+            .worker
             .lock()
             .map_err(|_| AppError::Stt("mutex registratore audio corrotto".into()))?
-            .take()
+            .clone()
             .ok_or_else(|| AppError::Stt("nessuna registrazione attiva".into()))?;
-        let _cleanup = TempAudioFile(wav_path.clone());
-
-        let _ = mci_exec("stop roomie_ptt");
-        let save_cmd = format!("save roomie_ptt \"{}\"", wav_path.display());
-        let save_res = mci_exec(&save_cmd);
-        let _ = mci_exec("close roomie_ptt");
-        save_res?;
-
-        let bytes = std::fs::read(&wav_path)
-            .map_err(|e| AppError::Stt(format!("lettura WAV Windows fallita: {e}")))?;
-        if bytes.is_empty() {
-            return Err(AppError::Stt("registrazione audio vuota".into()));
-        }
-        Ok(bytes)
+        let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+        tx.send(MciCommand::Stop(reply_tx))
+            .map_err(|_| AppError::Stt("thread audio Windows non disponibile".into()))?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|_| AppError::Stt("timeout arresto registrazione audio Windows".into()))?
     }
 
     fn cancel_recording(&self) {
-        let wav_path = self.active_wav.lock().ok().and_then(|mut g| g.take());
-        let _ = mci_exec("stop roomie_ptt");
-        let _ = mci_exec("close roomie_ptt");
-        if let Some(p) = wav_path {
-            let _ = std::fs::remove_file(p);
+        let maybe_tx = self.worker.lock().ok().and_then(|g| g.clone());
+        if let Some(tx) = maybe_tx {
+            let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+            if tx.send(MciCommand::Cancel(reply_tx)).is_ok() {
+                let _ = reply_rx.recv_timeout(Duration::from_secs(2));
+            }
         }
     }
 }

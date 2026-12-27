@@ -60,9 +60,11 @@ pub fn handoff_open_terminal(
 #[tauri::command]
 pub fn handoff_open_ide(
     state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
     cwd: String,
     file: Option<String>,
     line: Option<u32>,
+    session_id: Option<String>,
 ) -> AppResult<()> {
     let settings = state.get_settings()?;
     let ide_cmd = if settings.ide_command.trim().is_empty() {
@@ -71,10 +73,12 @@ pub fn handoff_open_ide(
         Some(settings.ide_command.as_str())
     };
     open_in_ide(
+        &acp,
         current_launcher().as_ref(),
         ide_cmd,
         Path::new(&cwd),
         file.as_deref().map(Path::new),
         line,
+        session_id.as_deref(),
     )
 }

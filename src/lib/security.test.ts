@@ -67,4 +67,34 @@ describe("security helpers", () => {
       "ROOMIE_PROVIDER_KEY_MY_PROVIDER_01",
     );
   });
+
+  it("handles truncated PEM, quoted .env comments, DB URL password-only check, and UTF-16 offsets", () => {
+    const truncatedPem =
+      "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234567890abcdef\n\nnext paragraph";
+    const pemRedacted = redactSecrets(truncatedPem, scanSecretsLocal(truncatedPem));
+    expect(pemRedacted).toBe("[REDACTED]\n\nnext paragraph");
+
+    const envWithComment =
+      'API_KEY="a9F3kLm2Np8Qr5Tv1Wx7" # production key\n';
+    const envRedacted = redactSecrets(envWithComment, scanSecretsLocal(envWithComment));
+    expect(envRedacted).toContain('API_KEY="[REDACTED]" # production key');
+    expect(envRedacted).not.toContain("a9F3kLm2Np8Qr5Tv1Wx7");
+
+    const dbPlaceholderHost =
+      "postgres://example:R3alS3cr3tP4ss!@db.example.com:5432/app";
+    const dbFindings = scanSecretsLocal(dbPlaceholderHost);
+    expect(dbFindings.length).toBeGreaterThanOrEqual(1);
+    expect(redactSecrets(dbPlaceholderHost, dbFindings)).not.toContain("R3alS3cr3tP4ss!");
+
+    const dbPlaceholderPwd =
+      "postgres://admin:your_example_password@db.internal:5432/app";
+    expect(scanSecretsLocal(dbPlaceholderPwd)).toHaveLength(0);
+
+    const unicode = "Ecco perché 🚀 è importante: sk-1234567890abcdef grazie!";
+    const uFindings = scanSecretsLocal(unicode);
+    expect(uFindings.length).toBe(1);
+    expect(redactSecrets(unicode, uFindings)).toBe(
+      "Ecco perché 🚀 è importante: [REDACTED] grazie!",
+    );
+  });
 });

@@ -17,7 +17,34 @@ import type {
   MascotMotionPreset,
 } from "@/types";
 
+const MAX_GLTF_CACHE_ENTRIES = 6;
 const gltfCache = new Map<string, Promise<GLTF>>();
+
+function disposeGltfResources(gltf: GLTF): void {
+  const textures = new Set<THREE.Texture>();
+  gltf.scene.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry) {
+      mesh.geometry.dispose();
+    }
+    const materials = Array.isArray(mesh.material)
+      ? mesh.material
+      : mesh.material
+        ? [mesh.material]
+        : [];
+    for (const mat of materials) {
+      for (const value of Object.values(mat)) {
+        if (value && typeof value === "object" && (value as THREE.Texture).isTexture) {
+          textures.add(value as THREE.Texture);
+        }
+      }
+      mat.dispose();
+    }
+  });
+  for (const tex of textures) {
+    tex.dispose();
+  }
+}
 
 function loadCustomMascotGltf(
   mascotId: string,
@@ -25,7 +52,12 @@ function loadCustomMascotGltf(
 ): Promise<GLTF> {
   const cacheKey = `${mascotId}:${glbHash ?? "v0"}`;
   const cached = gltfCache.get(cacheKey);
-  if (cached) return cached;
+  if (cached) {
+    // Refresh LRU order.
+    gltfCache.delete(cacheKey);
+    gltfCache.set(cacheKey, cached);
+    return cached;
+  }
 
   const promise = ipc
     .readMascotModelGlb(mascotId)
@@ -39,6 +71,15 @@ function loadCustomMascotGltf(
     });
 
   gltfCache.set(cacheKey, promise);
+  while (gltfCache.size > MAX_GLTF_CACHE_ENTRIES) {
+    const oldestKey = gltfCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestPromise = gltfCache.get(oldestKey);
+    gltfCache.delete(oldestKey);
+    if (oldestPromise) {
+      void oldestPromise.then(disposeGltfResources).catch(() => undefined);
+    }
+  }
   return promise;
 }
 
@@ -423,6 +464,7 @@ export function CustomMascot3D({
 
     let modelLoaded = false;
     let mixer: THREE.AnimationMixer | null = null;
+    let clonedRoot: THREE.Object3D | null = null;
     const clipMap = new Map<string, THREE.AnimationClip>();
     let currentAction: THREE.AnimationAction | null = null;
     let currentClipName: string | null = null;
@@ -704,6 +746,7 @@ export function CustomMascot3D({
         }
 
         mixer = new THREE.AnimationMixer(cloned);
+        clonedRoot = cloned;
         for (const clip of gltf.animations) {
           if (clip.name) clipMap.set(clip.name, clip);
         }
@@ -729,6 +772,10 @@ export function CustomMascot3D({
       triggerRenderRef.current = null;
       stopLoop();
       mixer?.stopAllAction();
+      if (mixer && clonedRoot) {
+        mixer.uncacheRoot(clonedRoot);
+        clonedRoot = null;
+      }
       window.removeEventListener("mousemove", handleMouseMove);
       container.removeEventListener("pointerdown", handlePointerDown);
       container.removeEventListener("pointermove", handlePointerMove);

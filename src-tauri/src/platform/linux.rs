@@ -555,17 +555,44 @@ fn private_runtime_dir() -> PathBuf {
     use std::os::unix::fs::DirBuilderExt;
     if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR") {
         let p = PathBuf::from(xdg);
-        if p.is_dir() {
+        if crate::platform::is_safe_private_dir(&p) {
             return p;
         }
     }
     let uid = unsafe { libc::geteuid() };
     let fallback = std::env::temp_dir().join(format!("roomie-runtime-{uid}"));
-    let _ = std::fs::DirBuilder::new()
-        .recursive(true)
+    if fallback.exists() || fallback.symlink_metadata().is_ok() {
+        if crate::platform::is_safe_private_dir(&fallback) {
+            return fallback;
+        }
+        let unique = std::env::temp_dir().join(format!(
+            "roomie-runtime-{uid}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::DirBuilder::new()
+            .recursive(false)
+            .mode(0o700)
+            .create(&unique);
+        return unique;
+    }
+    if std::fs::DirBuilder::new()
+        .recursive(false)
         .mode(0o700)
-        .create(&fallback);
-    fallback
+        .create(&fallback)
+        .is_ok()
+        && crate::platform::is_safe_private_dir(&fallback)
+    {
+        return fallback;
+    }
+    let unique = std::env::temp_dir().join(format!(
+        "roomie-runtime-{uid}-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let _ = std::fs::DirBuilder::new()
+        .recursive(false)
+        .mode(0o700)
+        .create(&unique);
+    unique
 }
 
 fn is_kde_session() -> bool {
@@ -1114,6 +1141,46 @@ impl Default for LinuxOverlay {
     }
 }
 
+fn install_kwin_fullscreen_probe_inner(
+    flag: Arc<AtomicBool>,
+) -> Option<(PathBuf, gtk::gio::DBusConnection, gtk::gio::RegistrationId)> {
+    let conn =
+        gtk::gio::bus_get_sync(gtk::gio::BusType::Session, gtk::gio::Cancellable::NONE).ok()?;
+    let unique_name = conn.unique_name()?;
+    let script_content = render_kwin_fullscreen_script(unique_name.as_str())?;
+    let node_info = gtk::gio::DBusNodeInfo::for_xml(FULLSCREEN_DBUS_XML).ok()?;
+    let iface_info = node_info.lookup_interface(FULLSCREEN_DBUS_INTERFACE)?;
+
+    let reg_id = conn
+        .register_object(FULLSCREEN_DBUS_PATH, &iface_info)
+        .method_call(
+            move |_conn, _sender, _path, _iface, method_name, parameters, invocation| {
+                if method_name == "SetFullscreen" {
+                    if let Some((active,)) = parameters.get::<(bool,)>() {
+                        flag.store(active, Ordering::Release);
+                    }
+                    invocation.return_value(None);
+                } else {
+                    invocation.return_error(
+                        gtk::gio::DBusError::UnknownMethod,
+                        "Metodo sconosciuto",
+                    );
+                }
+            },
+        )
+        .build()
+        .ok()?;
+
+    let Some(script_path) =
+        load_and_run_kwin_script(Some(&conn), KWIN_FULLSCREEN_SCRIPT_NAME, &script_content)
+    else {
+        let _ = conn.unregister_object(reg_id);
+        return None;
+    };
+
+    Some((script_path, conn, reg_id))
+}
+
 impl LinuxOverlay {
     fn install_kwin_top_anchor_script(&self) -> bool {
         if !is_kde_session() {
@@ -1127,69 +1194,39 @@ impl LinuxOverlay {
             return false;
         };
         if let Ok(mut guard) = self.kwin_script_path.lock() {
-            *guard = Some(script_path);
+            if let Some(prev) = guard.replace(script_path) {
+                let _ = std::fs::remove_file(prev);
+            }
         }
         true
     }
 
-    fn install_kwin_fullscreen_probe(&self) -> bool {
-        if !is_kde_session() || !gtk::glib::MainContext::default().is_owner() {
+    fn install_kwin_fullscreen_probe_on_window(&self, window: &tauri::WebviewWindow) -> bool {
+        if !is_kde_session() || self.kwin_fullscreen_probe_active.load(Ordering::Acquire) {
+            return self.kwin_fullscreen_probe_active.load(Ordering::Acquire);
+        }
+        let flag = Arc::clone(&self.kwin_fullscreen_active);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let res = run_on_gtk_main_sync(window, move || {
+            let result = install_kwin_fullscreen_probe_inner(flag);
+            let _ = tx.send(result);
+            Ok(())
+        });
+        if res.is_err() {
             return false;
         }
-        let Ok(conn) =
-            gtk::gio::bus_get_sync(gtk::gio::BusType::Session, gtk::gio::Cancellable::NONE)
-        else {
+        let Ok(Some((script_path, conn, reg_id))) = rx.try_recv() else {
             return false;
         };
-        let Some(unique_name) = conn.unique_name() else {
-            return false;
-        };
-        let Some(script_content) = render_kwin_fullscreen_script(unique_name.as_str()) else {
-            return false;
-        };
-        let Ok(node_info) = gtk::gio::DBusNodeInfo::for_xml(FULLSCREEN_DBUS_XML) else {
-            return false;
-        };
-        let Some(iface_info) = node_info.lookup_interface(FULLSCREEN_DBUS_INTERFACE) else {
-            return false;
-        };
-
-        let flag = Arc::clone(&self.kwin_fullscreen_active);
-        let reg_id = match conn
-            .register_object(FULLSCREEN_DBUS_PATH, &iface_info)
-            .method_call(
-                move |_conn, _sender, _path, _iface, method_name, parameters, invocation| {
-                    if method_name == "SetFullscreen" {
-                        if let Some((active,)) = parameters.get::<(bool,)>() {
-                            flag.store(active, Ordering::Release);
-                        }
-                        invocation.return_value(None);
-                    } else {
-                        invocation.return_error(
-                            gtk::gio::DBusError::UnknownMethod,
-                            "Metodo sconosciuto",
-                        );
-                    }
-                },
-            )
-            .build()
-        {
-            Ok(id) => id,
-            Err(_) => return false,
-        };
-
-        let Some(script_path) =
-            load_and_run_kwin_script(Some(&conn), KWIN_FULLSCREEN_SCRIPT_NAME, &script_content)
-        else {
-            let _ = conn.unregister_object(reg_id);
-            return false;
-        };
-
         if let Ok(mut guard) = self.kwin_fullscreen_script_path.lock() {
-            *guard = Some(script_path);
+            if let Some(prev) = guard.replace(script_path) {
+                let _ = std::fs::remove_file(prev);
+            }
         }
         if let Ok(mut guard) = self.fullscreen_dbus_registration.lock() {
-            *guard = Some((conn, reg_id));
+            if let Some((prev_conn, prev_reg)) = guard.replace((conn, reg_id)) {
+                let _ = prev_conn.unregister_object(prev_reg);
+            }
         }
         self.kwin_fullscreen_probe_active
             .store(true, Ordering::Release);
@@ -1213,7 +1250,7 @@ impl LinuxOverlay {
 
     fn configure_as_normal_window(
         &self,
-        _window: &tauri::WebviewWindow,
+        window: &tauri::WebviewWindow,
         _initial_height_px: u16,
     ) -> AppResult<()> {
         self.unload_kwin_anchor_script();
@@ -1223,7 +1260,7 @@ impl LinuxOverlay {
         self.drawer_open.store(true, Ordering::Relaxed);
         self.applied_open.store(true, Ordering::Release);
         if is_kde_session() && !self.kwin_fullscreen_probe_active.load(Ordering::Acquire) {
-            let _ = self.install_kwin_fullscreen_probe();
+            let _ = self.install_kwin_fullscreen_probe_on_window(window);
         }
         Ok(())
     }
@@ -1268,7 +1305,7 @@ impl LinuxOverlay {
             Ok(())
         })?;
         if is_kde_session() && !self.kwin_fullscreen_probe_active.load(Ordering::Acquire) {
-            let _ = self.install_kwin_fullscreen_probe();
+            let _ = self.install_kwin_fullscreen_probe_on_window(window);
         }
         if on_wayland && !self.install_kwin_top_anchor_script() {
             // Segnala il fallback: `create_or_replace_main_window` ricreerà la finestra
@@ -1420,6 +1457,7 @@ impl PlatformOverlay for LinuxOverlay {
         self.input_region_gen.fetch_add(1, Ordering::AcqRel);
         self.layer_shell_active.store(false, Ordering::Relaxed);
         self.layer_set_keyboard_mode.store(0, Ordering::Relaxed);
+        self.layer_set_layer.store(0, Ordering::Relaxed);
         self.normal_window_active
             .store(prefer_normal_window, Ordering::Release);
         self.applied_open
@@ -1450,32 +1488,38 @@ impl PlatformOverlay for LinuxOverlay {
             if !layer_ok || prefer_normal_window {
                 return self.configure_as_normal_window(window, initial_height_px);
             }
-            if let Some((set_keyboard_mode, set_layer)) = try_attach_gtk_layer_shell(window) {
-                self.layer_set_keyboard_mode
-                    .store(set_keyboard_mode as usize, Ordering::Relaxed);
-                self.layer_set_layer
-                    .store(set_layer as usize, Ordering::Relaxed);
-                self.layer_shell_active.store(true, Ordering::Relaxed);
-                let sized = resize_and_center_top_edge(window, initial_height_px)?;
-                if let Some((w, h)) = sized {
-                    apply_gtk_size_request(window, w, h);
+            let win = window.clone();
+            let initial_open = self.drawer_open.load(Ordering::Relaxed);
+            let fullscreen_suppressed = self.fullscreen_suppressed.load(Ordering::Acquire);
+            let (tx, rx) = std::sync::mpsc::channel::<Option<(usize, usize)>>();
+            let res = run_on_gtk_main_sync(window, move || {
+                if let Some((set_keyboard_mode, set_layer)) = try_attach_gtk_layer_shell(&win) {
+                    let sized = resize_and_center_top_edge(&win, initial_height_px)?;
+                    if let Some((w, h)) = sized {
+                        apply_gtk_size_request(&win, w, h);
+                    }
+                    win.set_always_on_top(true)
+                        .map_err(|e| AppError::Platform(e.to_string()))?;
+                    win.set_skip_taskbar(true)
+                        .map_err(|e| AppError::Platform(e.to_string()))?;
+                    let _ = win.set_visible_on_all_workspaces(true);
+                    win.show().map_err(|e| AppError::Platform(e.to_string()))?;
+                    apply_gtk_input_region(&win, initial_open, fullscreen_suppressed);
+                    let _ = tx.send(Some((set_keyboard_mode as usize, set_layer as usize)));
+                } else {
+                    let _ = tx.send(None);
                 }
-                window
-                    .set_always_on_top(true)
-                    .map_err(|e| AppError::Platform(e.to_string()))?;
-                window
-                    .set_skip_taskbar(true)
-                    .map_err(|e| AppError::Platform(e.to_string()))?;
-                let _ = window.set_visible_on_all_workspaces(true);
-                window.show().map_err(|e| AppError::Platform(e.to_string()))?;
-                let initial_open = self.drawer_open.load(Ordering::Relaxed);
+                Ok(())
+            });
+            res?;
+            if let Ok(Some((set_kb_addr, set_layer_addr))) = rx.try_recv() {
+                self.layer_set_keyboard_mode
+                    .store(set_kb_addr, Ordering::Relaxed);
+                self.layer_set_layer
+                    .store(set_layer_addr, Ordering::Relaxed);
+                self.layer_shell_active.store(true, Ordering::Relaxed);
                 self.input_region_gen.fetch_add(1, Ordering::AcqRel);
                 self.applied_open.store(initial_open, Ordering::Release);
-                apply_gtk_input_region(
-                    window,
-                    initial_open,
-                    self.fullscreen_suppressed.load(Ordering::Acquire),
-                );
                 return Ok(());
             }
             self.anchored_supported.store(false, Ordering::Release);
@@ -1484,8 +1528,8 @@ impl PlatformOverlay for LinuxOverlay {
 
         // X11 o KDE Plasma 6 (script KWin)
         self.anchored_supported.store(true, Ordering::Release);
-        if on_kde {
-            let _ = self.install_kwin_fullscreen_probe();
+        if on_kde && !self.kwin_fullscreen_probe_active.load(Ordering::Acquire) {
+            let _ = self.install_kwin_fullscreen_probe_on_window(window);
         }
         if prefer_normal_window {
             return self.configure_as_normal_window(window, initial_height_px);
@@ -1793,14 +1837,59 @@ impl ActiveWindowBackend for LinuxActiveWindow {
 /// Notifiche desktop Linux via `notify-send`.
 pub struct LinuxNotifications;
 
+const MAX_CONCURRENT_NOTIFY_WAITS: usize = 16;
+static ACTIVE_NOTIFY_WAITS: AtomicUsize = AtomicUsize::new(0);
+
+struct NotifyWaitGuard;
+
+impl NotifyWaitGuard {
+    fn try_acquire() -> Option<Self> {
+        let mut current = ACTIVE_NOTIFY_WAITS.load(Ordering::Relaxed);
+        loop {
+            if current >= MAX_CONCURRENT_NOTIFY_WAITS {
+                return None;
+            }
+            match ACTIVE_NOTIFY_WAITS.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(Self),
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
+impl Drop for NotifyWaitGuard {
+    fn drop(&mut self) {
+        ACTIVE_NOTIFY_WAITS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn escape_notify_body(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 impl NotificationBackend for LinuxNotifications {
     fn notify(&self, title: &str, body: &str, session_id: Option<&str>) -> AppResult<()> {
+        let safe_body = escape_notify_body(body);
         let mut cmd = Command::new("notify-send");
         cmd.arg("--app-name=roomie");
         if let Some(id) = session_id {
             cmd.arg(format!("--hint=string:x-roomie-session:{id}"));
         }
-        cmd.arg("--").arg(title).arg(body);
+        cmd.arg("--").arg(title).arg(safe_body);
         let status = cmd
             .status()
             .map_err(|e| AppError::Platform(format!("notify-send non disponibile: {e}")))?;
@@ -1820,11 +1909,16 @@ impl NotificationBackend for LinuxNotifications {
         let (Some(sid), Some(cb)) = (session_id.map(str::to_string), on_click) else {
             return self.notify(title, body, session_id);
         };
+        let Some(guard) = NotifyWaitGuard::try_acquire() else {
+            return self.notify(title, body, session_id);
+        };
         let title_owned = title.to_string();
-        let body_owned = body.to_string();
+        let body_owned = escape_notify_body(body);
+        let raw_body_owned = body.to_string();
         let spawn_res = std::thread::Builder::new()
             .name("roomie-notify-click".into())
             .spawn(move || {
+                let _guard = guard;
                 let output = Command::new("notify-send")
                     .arg("--app-name=roomie")
                     .arg("--wait")
@@ -1842,7 +1936,7 @@ impl NotificationBackend for LinuxNotifications {
                         }
                     }
                     _ => {
-                        let _ = LinuxNotifications.notify(&title_owned, &body_owned, Some(&sid));
+                        let _ = LinuxNotifications.notify(&title_owned, &raw_body_owned, Some(&sid));
                     }
                 }
             });
@@ -1874,7 +1968,7 @@ impl KeyringBackend for LinuxKeyring {
         #[cfg(not(feature = "native-keyring"))]
         {
             let out = Command::new("secret-tool")
-                .args(["lookup", "service", KEYRING_SERVICE, "account", account])
+                .args(["lookup", "--", "service", KEYRING_SERVICE, "account", account])
                 .output()
                 .map_err(|e| AppError::Keyring(format!("secret-tool non disponibile: {e}")))?;
             if out.status.success() {
@@ -1913,6 +2007,7 @@ impl KeyringBackend for LinuxKeyring {
                     "store",
                     "--label",
                     &label,
+                    "--",
                     "service",
                     KEYRING_SERVICE,
                     "account",
@@ -1950,34 +2045,44 @@ impl KeyringBackend for LinuxKeyring {
         #[cfg(not(feature = "native-keyring"))]
         {
             let _ = Command::new("secret-tool")
-                .args(["clear", "service", KEYRING_SERVICE, "account", account])
+                .args(["clear", "--", "service", KEYRING_SERVICE, "account", account])
                 .status();
             Ok(())
         }
     }
 }
 
+fn spawn_reaper(mut child: std::process::Child) {
+    let _ = std::thread::Builder::new()
+        .name("roomie-child-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+}
+
 /// Apre un URL già validato (`http`, `https`, `mailto`) nel browser/handler predefinito Linux.
 pub(crate) fn open_external_url(url: &str) -> AppResult<()> {
-    Command::new("xdg-open")
+    let child = Command::new("xdg-open")
         .arg(url)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|e| AppError::Platform(format!("impossibile aprire l'URL con xdg-open: {e}")))?;
+    spawn_reaper(child);
     Ok(())
 }
 
 /// Apre un file o una cartella locale già validati con il gestore predefinito Linux.
 pub(crate) fn open_local_path(path: &Path) -> AppResult<()> {
-    Command::new("xdg-open")
+    let child = Command::new("xdg-open")
         .arg(path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|e| AppError::Platform(format!("impossibile aprire il file con xdg-open: {e}")))?;
+    spawn_reaper(child);
     Ok(())
 }
 
@@ -1992,12 +2097,13 @@ impl TerminalLauncher for LinuxLauncher {
         command: &str,
     ) -> AppResult<()> {
         let cwd_str = cwd.to_string_lossy();
-        if let Some(custom) = terminal_cmd.filter(|s| !s.trim().is_empty()) {
-            Command::new(custom)
+        if let Some(custom) = terminal_cmd.map(str::trim).filter(|s| !s.is_empty()) {
+            let child = Command::new(custom)
                 .current_dir(cwd)
                 .args(["-e", "sh", "-lc", command])
                 .spawn()
                 .map_err(|e| AppError::Handoff(format!("avvio terminale '{custom}' fallito: {e}")))?;
+            spawn_reaper(child);
             return Ok(());
         }
 
@@ -2041,12 +2147,12 @@ impl TerminalLauncher for LinuxLauncher {
         ];
 
         for (bin, args) in candidates {
-            if Command::new(bin)
+            if let Ok(child) = Command::new(bin)
                 .current_dir(cwd)
                 .args(args)
                 .spawn()
-                .is_ok()
             {
+                spawn_reaper(child);
                 return Ok(());
             }
         }
@@ -2065,7 +2171,8 @@ impl TerminalLauncher for LinuxLauncher {
         line: Option<u32>,
     ) -> AppResult<()> {
         let bin = ide_cmd
-            .filter(|s| !s.trim().is_empty())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             .unwrap_or("code");
         let mut cmd = Command::new(bin);
         cmd.arg(cwd);
@@ -2076,8 +2183,10 @@ impl TerminalLauncher for LinuxLauncher {
                 cmd.arg(target_file);
             }
         }
-        cmd.spawn()
+        let child = cmd
+            .spawn()
             .map_err(|e| AppError::Handoff(format!("avvio IDE '{bin}' fallito: {e}")))?;
+        spawn_reaper(child);
         Ok(())
     }
 }
@@ -2229,6 +2338,10 @@ fn escape_desktop_exec_path(exe: &Path) -> String {
     let s = exe.to_string_lossy();
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
+        if ch == '%' {
+            out.push_str("%%");
+            continue;
+        }
         if matches!(ch, '\\' | '"' | '`' | '$') {
             out.push('\\');
         }
@@ -2502,7 +2615,7 @@ fn try_register_portal_global_shortcut(
             Err(err)
         }
         Err(_) => {
-            let _ = join.join();
+            drop(join);
             Err(AppError::Platform(
                 "timeout inizializzazione hotkey portal GlobalShortcuts".into(),
             ))
@@ -2539,15 +2652,40 @@ fn try_register_x11_global_hotkey(
     type FnXSync = unsafe extern "C" fn(*mut c_void, libc::c_int) -> libc::c_int;
     type FnXConnectionNumber = unsafe extern "C" fn(*mut c_void) -> libc::c_int;
     type FnXPending = unsafe extern "C" fn(*mut c_void) -> libc::c_int;
-    type FnXNextEvent = unsafe extern "C" fn(*mut c_void, *mut u8) -> libc::c_int;
+    type FnXNextEvent = unsafe extern "C" fn(*mut c_void, *mut XEventBuf) -> libc::c_int;
+    type XErrorHandler = unsafe extern "C" fn(*mut c_void, *mut c_void) -> libc::c_int;
+    type FnXSetErrorHandler = unsafe extern "C" fn(Option<XErrorHandler>) -> Option<XErrorHandler>;
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    struct XKeyEventHeader {
+    struct XKeyEvent {
         ev_type: libc::c_int,
-        _pad: [u8; std::mem::size_of::<usize>() * 7],
+        serial: libc::c_ulong,
+        send_event: libc::c_int,
+        display: *mut c_void,
+        window: libc::c_ulong,
+        root: libc::c_ulong,
+        subwindow: libc::c_ulong,
+        time: libc::c_ulong,
+        x: libc::c_int,
+        y: libc::c_int,
+        x_root: libc::c_int,
+        y_root: libc::c_int,
         state: libc::c_uint,
         keycode: libc::c_uint,
+        same_screen: libc::c_int,
+    }
+
+    #[repr(C)]
+    union XEventBuf {
+        key: XKeyEvent,
+        pad: [libc::c_long; 24],
+    }
+
+    static X11_GRAB_ERROR: AtomicBool = AtomicBool::new(false);
+    unsafe extern "C" fn ignore_x11_grab_error(_dpy: *mut c_void, _err: *mut c_void) -> libc::c_int {
+        X11_GRAB_ERROR.store(true, Ordering::Release);
+        0
     }
 
     let keysym_name = x11_keysym_name(&parsed.key);
@@ -2598,6 +2736,7 @@ fn try_register_x11_global_hotkey(
                 Some(x_conn_num),
                 Some(x_pending),
                 Some(x_next_event),
+                x_set_error_handler,
             ) = (
                 load_sym::<FnXOpenDisplay>(handle, b"XOpenDisplay\0"),
                 load_sym::<FnXCloseDisplay>(handle, b"XCloseDisplay\0"),
@@ -2610,6 +2749,7 @@ fn try_register_x11_global_hotkey(
                 load_sym::<FnXConnectionNumber>(handle, b"XConnectionNumber\0"),
                 load_sym::<FnXPending>(handle, b"XPending\0"),
                 load_sym::<FnXNextEvent>(handle, b"XNextEvent\0"),
+                load_sym::<FnXSetErrorHandler>(handle, b"XSetErrorHandler\0"),
             )
             else {
                 let _ = ready_tx.send(Err(AppError::Platform(
@@ -2647,10 +2787,27 @@ fn try_register_x11_global_hotkey(
 
             let root = x_default_root_window(dpy);
             let lock_masks: [libc::c_uint; 4] = [0, 2, 16, 18]; // none, CapsLock, NumLock, both
+            X11_GRAB_ERROR.store(false, Ordering::Release);
+            let prev_handler = x_set_error_handler.map(|f| f(Some(ignore_x11_grab_error)));
             for extra in lock_masks {
                 x_grab_key(dpy, libc::c_int::from(keycode), base_mods | extra, root, 0, 1, 1);
             }
             x_sync(dpy, 0);
+            if let (Some(f), Some(prev)) = (x_set_error_handler, prev_handler) {
+                f(prev);
+            }
+            if X11_GRAB_ERROR.load(Ordering::Acquire) {
+                for extra in lock_masks {
+                    x_ungrab_key(dpy, libc::c_int::from(keycode), base_mods | extra, root);
+                }
+                x_sync(dpy, 0);
+                x_close_display(dpy);
+                libc::close(read_fd);
+                let _ = ready_tx.send(Err(AppError::Platform(
+                    "hotkey X11 già registrata da un'altra applicazione".into(),
+                )));
+                return;
+            }
             let _ = ready_tx.send(Ok(()));
 
             let x11_fd = x_conn_num(dpy);
@@ -2666,20 +2823,25 @@ fn try_register_x11_global_hotkey(
                     revents: 0,
                 },
             ];
-            let mut ev_buf = [0u8; 192];
+            let mut ev_buf = XEventBuf { pad: [0; 24] };
             loop {
+                pfds[0].revents = 0;
+                pfds[1].revents = 0;
                 if libc::poll(pfds.as_mut_ptr(), 2, -1) < 0 {
                     continue;
                 }
-                if (pfds[1].revents & libc::POLLIN) != 0 {
+                if (pfds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
+                    break;
+                }
+                if (pfds[0].revents & (libc::POLLHUP | libc::POLLERR)) != 0 {
                     break;
                 }
                 while x_pending(dpy) > 0 {
-                    x_next_event(dpy, ev_buf.as_mut_ptr());
-                    let header = std::ptr::read_unaligned(ev_buf.as_ptr().cast::<XKeyEventHeader>());
+                    x_next_event(dpy, &mut ev_buf);
+                    let key_ev = ev_buf.key;
                     // KeyPress == 2
-                    if header.ev_type == 2 && header.keycode == libc::c_uint::from(keycode) {
-                        let masked = header.state & !18;
+                    if key_ev.ev_type == 2 && key_ev.keycode == libc::c_uint::from(keycode) {
+                        let masked = key_ev.state & !18;
                         if masked == base_mods {
                             on_trigger();
                         }
@@ -2714,9 +2876,11 @@ fn try_register_x11_global_hotkey(
         }
         Err(_) => {
             unsafe {
+                let b: u8 = 1;
+                let _ = libc::write(write_fd, (&b as *const u8).cast(), 1);
                 libc::close(write_fd);
             }
-            let _ = join.join();
+            drop(join);
             Err(AppError::Platform(
                 "timeout registrazione hotkey X11".into(),
             ))

@@ -111,7 +111,10 @@ impl HarnessAdapter for CustomAcpAdapter {
     fn resume_command(&self, _ctx: &AdapterContext, session_id: &str) -> String {
         let quoted_id = crate::platform::quote_shell_arg(session_id);
         if let Some(ref template) = self.config.resume_template {
-            return template.replace("{sessionId}", &quoted_id);
+            let normalized = template
+                .replace("'{sessionId}'", "{sessionId}")
+                .replace("\"{sessionId}\"", "{sessionId}");
+            return normalized.replace("{sessionId}", &quoted_id);
         }
         format!(
             "{} --session {}",
@@ -157,5 +160,18 @@ mod tests {
             resolve_env_placeholders("literal-value"),
             "literal-value"
         );
+
+        let quoted_tmpl = CustomAdapterConfig {
+            resume_template: Some("my-agent --resume '{sessionId}'".into()),
+            ..valid
+        };
+        let adapter = CustomAcpAdapter::new(quoted_tmpl);
+        let ctx = AdapterContext {
+            opencode_db_path: String::new(),
+            opencode_config_content: None,
+            ephemeral_secret_env: BTreeMap::new(),
+        };
+        let cmd = adapter.resume_command(&ctx, "x; id");
+        assert!(!cmd.contains("''x;"), "unexpected quote breakout: {cmd}");
     }
 }

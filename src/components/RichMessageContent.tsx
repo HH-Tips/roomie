@@ -93,7 +93,7 @@ const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 function normalizeSafeColorValue(raw: string): string | null {
   const value = raw.trim().toLowerCase();
   if (SEMANTIC_COLORS.has(value)) return value;
-  if (value in COLOR_ALIASES) return COLOR_ALIASES[value];
+  if (Object.hasOwn(COLOR_ALIASES, value)) return COLOR_ALIASES[value];
   if (HEX_COLOR_RE.test(value)) return value;
   return null;
 }
@@ -248,7 +248,7 @@ const SANITIZE_SCHEMA: typeof defaultSchema = {
   attributes: {
     ...defaultSchema.attributes,
     a: [...(defaultSchema.attributes?.a ?? []), "title"],
-    code: [...(defaultSchema.attributes?.code ?? []), "className"],
+    code: [...(defaultSchema.attributes?.code ?? []), ["className", /^language-[a-zA-Z0-9_+-]+$/]],
     div: [...(defaultSchema.attributes?.div ?? []), "align"],
     p: [...(defaultSchema.attributes?.p ?? []), "align"],
     span: [...(defaultSchema.attributes?.span ?? []), "title", COLOR_ATTR_SPEC, BG_ATTR_SPEC],
@@ -400,8 +400,12 @@ function isLocalFileHref(href: string | undefined): href is string {
   if (!href) return false;
   const trimmed = href.trim();
   if (!trimmed || trimmed.startsWith("#")) return false;
-  if (/^file:\/\//i.test(trimmed)) return true;
-  if (trimmed.startsWith("//")) return false;
+  if (trimmed.startsWith("//") || trimmed.startsWith("\\\\")) return false;
+  if (/^file:\/\//i.test(trimmed)) {
+    const afterScheme = trimmed.slice(7);
+    if (afterScheme.startsWith("/")) return true;
+    return /^localhost\//i.test(afterScheme);
+  }
   if (/^[a-zA-Z]:[\\/]/.test(trimmed)) return true;
   // Rifiuta qualsiasi altro schema URI (es. javascript:, data:, vbscript:, ftp:, http:, mailto:).
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return false;
@@ -413,6 +417,7 @@ function MarkdownLink({
   title,
   children,
   onClick,
+  onAuxClick,
   target: _target,
   rel: _rel,
   className: _className,
@@ -437,6 +442,12 @@ function MarkdownLink({
       rel={safeExternal ? "noopener noreferrer" : undefined}
       data-link-kind={safeExternal ? "external" : localFile ? "file" : undefined}
       className="md-link"
+      onAuxClick={(e) => {
+        onAuxClick?.(e);
+        if (!hashOnly) {
+          e.preventDefault();
+        }
+      }}
       onClick={(e) => {
         onClick?.(e);
         if (e.defaultPrevented || hashOnly) return;
@@ -580,8 +591,12 @@ const MARKDOWN_COMPONENTS: Components = {
     children,
     ...props
   }: ComponentPropsWithoutRef<"code"> & ExtraProps) {
+    const safeLangClass = className
+      ?.split(/\s+/)
+      .filter((tok) => /^language-[a-zA-Z0-9_+-]+$/.test(tok))
+      .join(" ");
     return (
-      <code className={className ? `${className} inline-code` : "inline-code"} {...props}>
+      <code className={safeLangClass ? `${safeLangClass} inline-code` : "inline-code"} {...props}>
         {children}
       </code>
     );

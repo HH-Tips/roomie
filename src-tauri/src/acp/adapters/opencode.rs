@@ -26,6 +26,9 @@ pub fn ensure_opencode_permission_delegation(raw_json: Option<&str>) -> String {
 
     if let Some(obj) = root.as_object_mut() {
         let perm_entry = obj.entry("permission").or_insert_with(|| json!({}));
+        if !perm_entry.is_object() {
+            *perm_entry = json!({});
+        }
         if let Some(perm_map) = perm_entry.as_object_mut() {
             for key in [
                 "edit",
@@ -130,7 +133,12 @@ impl HarnessAdapter for OpenCodeAdapter {
         }
 
         let mut env = BTreeMap::new();
-        // Isolamento DB SQLite obbligatorio (zero lock con OpenCode da terminale).
+        // Variabili d'ambiente effimere del solo subprocess figlio con API key dal keyring OS.
+        for (key, value) in &ctx.ephemeral_secret_env {
+            env.insert(key.clone(), value.clone());
+        }
+
+        // Isolamento DB SQLite obbligatorio (inserito dopo le env effimere per evitare override).
         env.insert("OPENCODE_DB".into(), ctx.opencode_db_path.clone());
 
         // Iniezione modelli API custom + delega permessi a `roomie` via OPENCODE_CONFIG_CONTENT
@@ -138,11 +146,6 @@ impl HarnessAdapter for OpenCodeAdapter {
         let config_json =
             ensure_opencode_permission_delegation(ctx.opencode_config_content.as_deref());
         env.insert("OPENCODE_CONFIG_CONTENT".into(), config_json);
-
-        // Variabili d'ambiente effimere del solo subprocess figlio con API key dal keyring OS.
-        for (key, value) in &ctx.ephemeral_secret_env {
-            env.insert(key.clone(), value.clone());
-        }
 
         Ok(SpawnSpec {
             command: "opencode".into(),

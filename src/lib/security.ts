@@ -132,7 +132,7 @@ export function scanSecretsLocal(text: string): SecretFinding[] {
     }
   }
 
-  // PEM private key blocks (extends through matching -----END ...----- line)
+  // PEM private key blocks (extends through matching -----END ...----- line, or blank line/EOF if truncated)
   let pemFrom = 0;
   while (pemFrom < text.length) {
     const start = text.indexOf("-----BEGIN ", pemFrom);
@@ -144,7 +144,13 @@ export function scanSecretsLocal(text: string): SecretFinding[] {
       end = closingDashes !== -1 ? closingDashes + 5 : text.indexOf("\n", endMarker);
       if (end === -1) end = text.length;
     } else {
-      end = findTokenEnd(text, start);
+      const blankIdx = text.search(/\r?\n[ \t]*\r?\n/);
+      const relBlank = text.slice(start).search(/\r?\n[ \t]*\r?\n/);
+      if (relBlank !== -1) {
+        end = start + relBlank;
+      } else {
+        end = blankIdx > start ? blankIdx : text.length;
+      }
     }
     const token = text.slice(start, end);
     findings.push({
@@ -185,14 +191,15 @@ export function scanSecretsLocal(text: string): SecretFinding[] {
     });
   }
 
-  // Database URLs with embedded credentials
+  // Database URLs with embedded credentials (check placeholder on password segment only)
   const dbUrlRegex =
-    /(?:postgres|postgresql|mysql|mariadb|mongodb|mongodb\+srv|redis|rediss|amqp|amqps):\/\/[^/\s:@]+:[^/\s@]+@[^\s"',;)\]}]+/gi;
+    /(?:postgres|postgresql|mysql|mariadb|mongodb|mongodb\+srv|redis|rediss|amqp|amqps):\/\/[^/\s:@]+:([^/\s@]+)@[^\s"',;)\]}]+/gi;
   for (const match of text.matchAll(dbUrlRegex)) {
     const start = match.index ?? -1;
     if (start < 0) continue;
     const token = match[0];
-    if (isPlaceholderSecret(token)) continue;
+    const password = match[1] ?? "";
+    if (isPlaceholderSecret(password)) continue;
     findings.push({
       rule: "Database URL credentials",
       preview: makePreview(token),
@@ -232,14 +239,25 @@ export function scanSecretsLocal(text: string): SecretFinding[] {
           let valStart: number;
           let valEnd: number;
           let value: string;
-          if (
-            valRaw.length >= 2 &&
-            ((valRaw.startsWith('"') && valRaw.endsWith('"')) ||
-              (valRaw.startsWith("'") && valRaw.endsWith("'")))
-          ) {
-            valStart = lineOffset + trimmedStart + sepIdx + 1 + leadingWs + 1;
-            valEnd = valStart + valRaw.length - 2;
-            value = valRaw.slice(1, -1);
+          if (valRaw.startsWith('"') || valRaw.startsWith("'")) {
+            const quote = valRaw[0];
+            const closingIdx = valRaw.indexOf(quote, 1);
+            if (closingIdx > 1) {
+              const trailing = valRaw.slice(closingIdx + 1).trimStart();
+              if (trailing === "" || trailing.startsWith("#")) {
+                valStart = lineOffset + trimmedStart + sepIdx + 1 + leadingWs + 1;
+                valEnd = valStart + closingIdx - 1;
+                value = valRaw.slice(1, closingIdx);
+              } else {
+                valStart = lineOffset + trimmedStart + sepIdx + 1 + leadingWs;
+                valEnd = findTokenEnd(text, valStart);
+                value = text.slice(valStart, valEnd);
+              }
+            } else {
+              valStart = lineOffset + trimmedStart + sepIdx + 1 + leadingWs;
+              valEnd = findTokenEnd(text, valStart);
+              value = text.slice(valStart, valEnd);
+            }
           } else {
             valStart = lineOffset + trimmedStart + sepIdx + 1 + leadingWs;
             valEnd = findTokenEnd(text, valStart);

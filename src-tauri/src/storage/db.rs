@@ -120,10 +120,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chat_messages_fts USING fts5(
 pub fn initialize_db(db_path: &Path) -> AppResult<rusqlite::Connection> {
     if let Some(parent) = db_path.parent() {
         std::fs::create_dir_all(parent)?;
+        crate::platform::restrict_private_dir_permissions(parent);
     }
     let conn = rusqlite::Connection::open(db_path)
         .map_err(|e| crate::error::AppError::Storage(format!("apertura roomie.db fallita: {e}")))?;
-    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+    crate::platform::restrict_private_file_permissions(db_path);
+    conn.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
         .map_err(|e| crate::error::AppError::Storage(format!("configurazione pragma roomie.db fallita: {e}")))?;
     conn.execute_batch(SCHEMA_SQL)
         .map_err(|e| crate::error::AppError::Storage(format!("inizializzazione schema fallita: {e}")))?;
@@ -548,6 +550,7 @@ fn build_fts5_query(raw: &str) -> Option<String> {
         .split(|c: char| !c.is_alphanumeric() && c != '_')
         .map(str::trim)
         .filter(|t| !t.is_empty())
+        .take(16)
         .map(|t| format!("\"{}\"*", t.replace('"', "")))
         .collect();
     if tokens.is_empty() {
@@ -555,6 +558,18 @@ fn build_fts5_query(raw: &str) -> Option<String> {
     } else {
         Some(tokens.join(" AND "))
     }
+}
+
+#[cfg(feature = "sqlite")]
+fn escape_like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(ch, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 /// Esegue una ricerca full-text (FTS5) sui messaggi e metadati in `roomie.db`.
@@ -610,12 +625,12 @@ pub fn search_history_sqlite(
         }
     }
 
-    let like_pattern = format!("%{}%", trimmed.to_lowercase());
+    let like_pattern = format!("%{}%", escape_like_pattern(&trimmed.to_lowercase()));
     let remaining = (limit - hits.len()) as i64;
     if remaining > 0 {
         if let Ok(mut stmt) = conn.prepare(
             "SELECT id, title FROM chat_sessions \
-             WHERE lower(title) LIKE ?1 OR lower(harness_id) LIKE ?1 OR lower(model_id) LIKE ?1 \
+             WHERE lower(title) LIKE ?1 ESCAPE '\\' OR lower(harness_id) LIKE ?1 ESCAPE '\\' OR lower(model_id) LIKE ?1 ESCAPE '\\' \
              ORDER BY sort_order ASC LIMIT ?2",
         ) {
             if let Ok(iter) = stmt.query_map(rusqlite::params![like_pattern, remaining * 2], |row| {
@@ -734,6 +749,17 @@ pub fn set_recent_cwd_pinned_sqlite(
 }
 
 #[cfg(feature = "sqlite")]
+pub fn unpin_recent_cwd_sqlite(db_path: &Path, path: &str) -> AppResult<Vec<RecentCwdEntry>> {
+    let conn = initialize_db(db_path)?;
+    conn.execute(
+        "UPDATE recent_cwds SET pinned = 0 WHERE path = ?1",
+        rusqlite::params![path],
+    )
+    .map_err(|e| crate::error::AppError::Storage(format!("rimozione pin recent_cwds fallita: {e}")))?;
+    list_recent_cwds_sqlite(db_path, 40)
+}
+
+#[cfg(feature = "sqlite")]
 pub fn remove_recent_cwd_sqlite(db_path: &Path, path: &str) -> AppResult<Vec<RecentCwdEntry>> {
     let conn = initialize_db(db_path)?;
     conn.execute(
@@ -766,6 +792,11 @@ pub fn set_recent_cwd_pinned_sqlite(
     _pinned: bool,
     _now_ts: i64,
 ) -> AppResult<Vec<RecentCwdEntry>> {
+    Ok(Vec::new())
+}
+
+#[cfg(not(feature = "sqlite"))]
+pub fn unpin_recent_cwd_sqlite(_db_path: &Path, _path: &str) -> AppResult<Vec<RecentCwdEntry>> {
     Ok(Vec::new())
 }
 
