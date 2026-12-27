@@ -4,15 +4,19 @@
 //! Alcuni harness ACP (es. OpenCode) ignorano i blocchi `audio` in `session/prompt`.
 //! Per questo la trascrizione avviene SEMPRE dentro `roomie` prima dell'invio del prompt.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::platform::AudioRecorderBackend;
+use crate::storage::StoragePaths;
+
+pub mod whisper;
 
 /// Account nel keyring OS usato per l'eventuale API key dell'endpoint STT OpenAI-compatibile.
 pub const STT_KEYRING_ACCOUNT: &str = "stt:openai_compatible";
@@ -23,6 +27,29 @@ pub enum SttBackendKind {
     LocalWhisper,
     OpenaiCompatibleApi,
     Disabled,
+}
+
+/// Dispositivo / memoria di destinazione per il caricamento del modello `whisper.cpp`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhisperComputeDevice {
+    /// Carica il modello in RAM e forza l'esecuzione su CPU (`-ng` / `--no-gpu`).
+    #[default]
+    CpuRam,
+    /// Usa l'accelerazione GPU/VRAM quando disponibile nella build di `whisper.cpp`.
+    GpuVram,
+}
+
+/// Numero di thread CPU logici rilevati sul sistema (almeno 1, limitato a 256).
+pub fn available_cpu_threads() -> u16 {
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 256) as u16)
+        .unwrap_or(4)
+}
+
+/// Numero di thread CPU predefinito per la trascrizione locale (max 4, o meno su CPU piccole).
+pub fn default_cpu_threads() -> u16 {
+    available_cpu_threads().min(4).max(1)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +64,10 @@ pub struct SttConfig {
     pub model: Option<String>,
     #[serde(default)]
     pub language: Option<String>,
+    #[serde(default)]
+    pub compute_device: WhisperComputeDevice,
+    #[serde(default = "default_cpu_threads")]
+    pub threads: u16,
 }
 
 impl Default for SttConfig {
@@ -47,6 +78,8 @@ impl Default for SttConfig {
             api_endpoint: None,
             model: Some("base".into()),
             language: Some("auto".into()),
+            compute_device: WhisperComputeDevice::CpuRam,
+            threads: default_cpu_threads(),
         }
     }
 }
@@ -59,7 +92,7 @@ pub struct TranscriptionResult {
     pub duration_ms: u64,
 }
 
-/// Valida la configurazione STT prima di avviare una trascrizione push-to-talk.
+/// Valida la configurazione STT prima del salvataggio o di avviare una trascrizione.
 pub fn validate_stt_config(config: &SttConfig) -> AppResult<()> {
     match config.backend {
         SttBackendKind::Disabled => Err(AppError::Stt(
@@ -74,8 +107,25 @@ pub fn validate_stt_config(config: &SttConfig) -> AppResult<()> {
             }
             Ok(())
         }
-        SttBackendKind::LocalWhisper => Ok(()),
+        SttBackendKind::LocalWhisper => {
+            if config.threads == 0 || config.threads > 256 {
+                return Err(AppError::Validation(
+                    "Il numero di thread CPU deve essere compreso tra 1 e 256".into(),
+                ));
+            }
+            Ok(())
+        }
     }
+}
+
+/// Verifica che il backend STT selezionato sia pronto all'uso (binario e modello presenti per Whisper locale).
+pub fn validate_stt_ready(config: &SttConfig, whisper_dir: &Path) -> AppResult<()> {
+    validate_stt_config(config)?;
+    if config.backend == SttBackendKind::LocalWhisper {
+        whisper::resolve_whisper_binary(config, whisper_dir)?;
+        whisper::resolve_whisper_model_path(config.model.as_deref(), whisper_dir)?;
+    }
+    Ok(())
 }
 
 /// Normalizza l'endpoint OpenAI-compatibile aggiungendo `/audio/transcriptions` se termina con `/v1`.
@@ -152,12 +202,45 @@ impl Drop for TempWavFile {
     }
 }
 
-/// Trascrive i byte WAV PCM usando il backend configurato (locale Whisper o API OpenAI-compatibile).
-pub fn transcribe_wav_bytes(
+/// Costruisce la lista di argomenti CLI per `whisper-cli` (inclusi `-ng` per CPU/RAM e `-t N`).
+pub fn build_whisper_cli_args(
+    wav_path: &Path,
+    model_path: &Path,
+    config: &SttConfig,
+) -> Vec<String> {
+    let threads = config.threads.clamp(1, 256);
+    let mut args = vec![
+        "-f".into(),
+        wav_path.to_string_lossy().into_owned(),
+        "-m".into(),
+        model_path.to_string_lossy().into_owned(),
+        "-np".into(),
+        "-nt".into(),
+        "-t".into(),
+        threads.to_string(),
+    ];
+    if config.compute_device == WhisperComputeDevice::CpuRam {
+        args.push("-ng".into());
+    }
+    if let Some(lang) = config
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+    {
+        args.push("-l".into());
+        args.push(lang.into());
+    }
+    args
+}
+
+/// Trascrive i byte WAV PCM usando il backend configurato e una specifica directory dati Whisper.
+pub fn transcribe_wav_bytes_with_dir(
     wav_bytes: &[u8],
     config: &SttConfig,
     api_key: Option<&str>,
     duration_ms: u64,
+    whisper_dir: &Path,
 ) -> AppResult<TranscriptionResult> {
     validate_stt_config(config)?;
     if wav_bytes.len() <= 44 {
@@ -171,12 +254,8 @@ pub fn transcribe_wav_bytes(
             ));
         }
         SttBackendKind::LocalWhisper => {
-            let bin = config
-                .whisper_binary
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("whisper-cli");
+            let bin_path = whisper::resolve_whisper_binary(config, whisper_dir)?;
+            let model_path = whisper::resolve_whisper_model_path(config.model.as_deref(), whisper_dir)?;
             let wav_path = std::env::temp_dir().join(format!(
                 "roomie-stt-in-{}.wav",
                 uuid::Uuid::new_v4()
@@ -184,36 +263,24 @@ pub fn transcribe_wav_bytes(
             std::fs::write(&wav_path, wav_bytes)?;
             let _cleanup = TempWavFile(wav_path.clone());
 
-            let mut cmd = Command::new(bin);
+            let args = build_whisper_cli_args(&wav_path, &model_path, config);
+            let mut cmd = Command::new(&bin_path);
             crate::platform::hide_console_window(&mut cmd);
-            cmd.arg("-f").arg(&wav_path).arg("-np").arg("-nt");
-            if let Some(model) = config
-                .model
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                cmd.arg("-m").arg(model);
-            }
-            if let Some(lang) = config
-                .language
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
-            {
-                cmd.arg("-l").arg(lang);
-            }
+            cmd.args(&args);
 
             let out = cmd.output().map_err(|e| {
-                AppError::Stt(format!("impossibile eseguire '{bin}': {e}"))
+                AppError::Stt(format!(
+                    "impossibile eseguire '{}': {e}",
+                    bin_path.display()
+                ))
             })?;
             if !out.status.success() {
                 let stderr = String::from_utf8_lossy(&out.stderr);
                 let msg = stderr.trim();
                 return Err(AppError::Stt(if msg.is_empty() {
-                    format!("'{bin}' terminato con stato {}", out.status)
+                    format!("'{}' terminato con stato {}", bin_path.display(), out.status)
                 } else {
-                    format!("'{bin}' fallito: {msg}")
+                    format!("'{}' fallito: {msg}", bin_path.display())
                 }));
             }
             clean_whisper_output(&String::from_utf8_lossy(&out.stdout))
@@ -265,10 +332,22 @@ pub fn transcribe_wav_bytes(
     })
 }
 
-/// Gestore runtime push-to-talk gestito da Tauri.
+/// Trascrive i byte WAV PCM usando il backend configurato (risolve `whisper_dir` dai percorsi runtime).
+pub fn transcribe_wav_bytes(
+    wav_bytes: &[u8],
+    config: &SttConfig,
+    api_key: Option<&str>,
+    duration_ms: u64,
+) -> AppResult<TranscriptionResult> {
+    let whisper_dir = StoragePaths::resolve()?.whisper_dir;
+    transcribe_wav_bytes_with_dir(wav_bytes, config, api_key, duration_ms, &whisper_dir)
+}
+
+/// Gestore runtime push-to-talk e download `whisper.cpp` gestito da Tauri.
 pub struct SttManager {
     recorder: Box<dyn AudioRecorderBackend>,
     started_at: Mutex<Option<Instant>>,
+    active_download_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl SttManager {
@@ -276,11 +355,12 @@ impl SttManager {
         Self {
             recorder,
             started_at: Mutex::new(None),
+            active_download_cancel: Mutex::new(None),
         }
     }
 
-    pub fn start_recording(&self, config: &SttConfig) -> AppResult<()> {
-        validate_stt_config(config)?;
+    pub fn start_recording(&self, config: &SttConfig, whisper_dir: &Path) -> AppResult<()> {
+        validate_stt_ready(config, whisper_dir)?;
         self.recorder.start_recording()?;
         if let Ok(mut guard) = self.started_at.lock() {
             *guard = Some(Instant::now());
@@ -292,6 +372,7 @@ impl SttManager {
         &self,
         config: &SttConfig,
         api_key: Option<&str>,
+        whisper_dir: &Path,
     ) -> AppResult<TranscriptionResult> {
         let wav_bytes = self.recorder.stop_recording()?;
         let duration_ms = self
@@ -301,7 +382,7 @@ impl SttManager {
             .and_then(|mut g| g.take())
             .map(|t| t.elapsed().as_millis() as u64)
             .unwrap_or(0);
-        transcribe_wav_bytes(&wav_bytes, config, api_key, duration_ms)
+        transcribe_wav_bytes_with_dir(&wav_bytes, config, api_key, duration_ms, whisper_dir)
     }
 
     pub fn cancel_recording(&self) {
@@ -309,6 +390,39 @@ impl SttManager {
             *guard = None;
         }
         self.recorder.cancel_recording();
+    }
+
+    pub fn begin_download(&self) -> AppResult<Arc<AtomicBool>> {
+        let mut guard = self
+            .active_download_cancel
+            .lock()
+            .map_err(|_| AppError::State("mutex download STT corrotto".into()))?;
+        if guard.is_some() {
+            return Err(AppError::Stt("Un altro download whisper.cpp è già in corso".into()));
+        }
+        let token = Arc::new(AtomicBool::new(false));
+        *guard = Some(Arc::clone(&token));
+        Ok(token)
+    }
+
+    pub fn finish_download(&self, token: &Arc<AtomicBool>) {
+        if let Ok(mut guard) = self.active_download_cancel.lock() {
+            if guard
+                .as_ref()
+                .map(|cur| Arc::ptr_eq(cur, token))
+                .unwrap_or(false)
+            {
+                *guard = None;
+            }
+        }
+    }
+
+    pub fn cancel_download(&self) {
+        if let Ok(guard) = self.active_download_cancel.lock() {
+            if let Some(ref token) = *guard {
+                token.store(true, Ordering::Relaxed);
+            }
+        }
     }
 }
 
@@ -356,17 +470,69 @@ mod tests {
         assert!(!String::from_utf8_lossy(&auto_body).contains("name=\"language\""));
     }
 
+    #[test]
+    fn build_whisper_cli_args_handles_cpu_gpu_threads_and_language() {
+        let wav = Path::new("/tmp/in.wav");
+        let model = Path::new("/tmp/ggml-base.bin");
+
+        let cpu_cfg = SttConfig {
+            backend: SttBackendKind::LocalWhisper,
+            whisper_binary: Some("whisper-cli".into()),
+            api_endpoint: None,
+            model: Some("base".into()),
+            language: Some("it".into()),
+            compute_device: WhisperComputeDevice::CpuRam,
+            threads: 6,
+        };
+        assert_eq!(
+            build_whisper_cli_args(wav, model, &cpu_cfg),
+            vec!["-f", "/tmp/in.wav", "-m", "/tmp/ggml-base.bin", "-np", "-nt", "-t", "6", "-ng", "-l", "it"]
+        );
+
+        let gpu_cfg = SttConfig {
+            compute_device: WhisperComputeDevice::GpuVram,
+            language: Some("auto".into()),
+            threads: 2,
+            ..cpu_cfg
+        };
+        assert_eq!(
+            build_whisper_cli_args(wav, model, &gpu_cfg),
+            vec!["-f", "/tmp/in.wav", "-m", "/tmp/ggml-base.bin", "-np", "-nt", "-t", "2"]
+        );
+    }
+
+    #[test]
+    fn stt_config_legacy_toml_uses_defaults() {
+        let legacy = r#"
+backend = "local_whisper"
+whisperBinary = "whisper-cli"
+model = "small"
+language = "it"
+"#;
+        let parsed: SttConfig = toml::from_str(legacy).expect("parse legacy stt config");
+        assert_eq!(parsed.compute_device, WhisperComputeDevice::CpuRam);
+        assert_eq!(parsed.threads, default_cpu_threads());
+        assert_eq!(parsed.model.as_deref(), Some("small"));
+    }
+
     #[cfg(unix)]
     #[test]
-    fn transcribe_wav_bytes_local_whisper_mock_script() {
+    fn transcribe_wav_bytes_local_whisper_mock_script_passes_flags() {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = std::env::temp_dir().join(format!("roomie-stt-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let models_dir = whisper::whisper_models_dir(&dir);
+        std::fs::create_dir_all(&models_dir).unwrap();
+        std::fs::write(models_dir.join("ggml-base.bin"), b"lmgg\x01\x02\x03\x04").unwrap();
+
+        let args_log = dir.join("args.txt");
         let script = dir.join("mock-whisper.sh");
         std::fs::write(
             &script,
-            "#!/bin/sh\necho '[00:00:00.000 --> 00:00:01.000]  hello from mock whisper'\n",
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\necho '[00:00:00.000 --> 00:00:01.000]  hello from mock whisper'\n",
+                args_log.display()
+            ),
         )
         .unwrap();
         let mut perms = std::fs::metadata(&script).unwrap().permissions();
@@ -379,12 +545,23 @@ mod tests {
             api_endpoint: None,
             model: Some("base".into()),
             language: Some("en".into()),
+            compute_device: WhisperComputeDevice::CpuRam,
+            threads: 3,
         };
         let wav = vec![0u8; 64];
-        let res = transcribe_wav_bytes(&wav, &cfg, None, 1234).expect("mock transcription ok");
+        let res = transcribe_wav_bytes_with_dir(&wav, &cfg, None, 1234, &dir)
+            .expect("mock transcription ok");
         assert_eq!(res.text, "hello from mock whisper");
         assert_eq!(res.backend, SttBackendKind::LocalWhisper);
         assert_eq!(res.duration_ms, 1234);
+
+        let recorded = std::fs::read_to_string(&args_log).unwrap();
+        let recorded_lines: Vec<&str> = recorded.lines().collect();
+        assert!(recorded_lines.contains(&"-ng"));
+        assert!(recorded_lines.contains(&"-t"));
+        assert!(recorded_lines.contains(&"3"));
+        assert!(recorded_lines.contains(&"-l"));
+        assert!(recorded_lines.contains(&"en"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

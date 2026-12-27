@@ -268,6 +268,7 @@ pub struct AppState {
     mascots_dir: Option<PathBuf>,
     history_file: Option<PathBuf>,
     roomie_db: Option<PathBuf>,
+    whisper_dir: Option<PathBuf>,
     pub opencode_db_path: Option<PathBuf>,
 }
 
@@ -309,6 +310,7 @@ impl AppState {
             mascots_dir: Some(paths.mascots_dir),
             history_file: Some(paths.history_file),
             roomie_db: Some(paths.roomie_db),
+            whisper_dir: Some(paths.whisper_dir),
             opencode_db_path: Some(paths.opencode_db),
         }
     }
@@ -325,6 +327,13 @@ impl AppState {
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default()
+    }
+
+    pub fn whisper_dir(&self) -> AppResult<PathBuf> {
+        if let Some(ref dir) = self.whisper_dir {
+            return Ok(dir.clone());
+        }
+        Ok(StoragePaths::resolve()?.whisper_dir)
     }
 
     pub fn load_history(&self) -> AppResult<Vec<serde_json::Value>> {

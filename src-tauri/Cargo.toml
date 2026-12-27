@@ -1,6 +1,6 @@
 [package]
 name = "roomie"
-version = "0.1.21"
+version = "0.1.22"
 description = "Assistente AI residente su desktop esposto come drawer a scomparsa sul bordo superiore"
 edition = "2021"
 rust-version = "1.77"
@@ -28,14 +28,17 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 base64 = "0.22"
+flate2 = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tar = "0.4"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 thiserror = "2"
 toml = "0.8"
 ureq = { version = "2.12", default-features = false, features = ["json", "tls"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 # Dipendenze opzionali abilitabili per backend nativi completi:
 keyring = { version = "3", optional = true }

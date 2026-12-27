@@ -41,6 +41,8 @@ import type {
   TurnUsage,
   UserQuestionRequest,
   UserQuestionResponse,
+  WhisperDownloadProgress,
+  WhisperEnvironmentStatus,
 } from "@/types";
 
 export const DEFAULT_DRAWER_SETTINGS: DrawerSettings = {
@@ -864,6 +866,8 @@ export const ipc = {
         whisperBinary: "whisper-cli",
         model: "base",
         language: "auto",
+        computeDevice: "cpu_ram",
+        threads: 4,
       };
     }
     return invoke<SttConfig>("stt_get_config");
@@ -906,6 +910,57 @@ export const ipc = {
       return;
     }
     await invoke<void>("stt_cancel_recording");
+  },
+
+  async getWhisperStatus(): Promise<WhisperEnvironmentStatus> {
+    requireTauri();
+    return invoke<WhisperEnvironmentStatus>("stt_whisper_status");
+  },
+
+  async downloadWhisperBinary(
+    preferGpu = false,
+  ): Promise<WhisperEnvironmentStatus> {
+    requireTauri();
+    return invoke<WhisperEnvironmentStatus>("stt_download_whisper_binary", {
+      preferGpu,
+    });
+  },
+
+  async downloadWhisperModel(
+    modelId: string,
+  ): Promise<WhisperEnvironmentStatus> {
+    requireTauri();
+    return invoke<WhisperEnvironmentStatus>("stt_download_whisper_model", {
+      modelId,
+    });
+  },
+
+  async deleteWhisperModel(modelId: string): Promise<WhisperEnvironmentStatus> {
+    requireTauri();
+    return invoke<WhisperEnvironmentStatus>("stt_delete_whisper_model", {
+      modelId,
+    });
+  },
+
+  async cancelWhisperDownload(): Promise<void> {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    await invoke<void>("stt_cancel_whisper_download");
+  },
+
+  async onSttDownloadProgress(
+    handler: (progress: WhisperDownloadProgress) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<WhisperDownloadProgress>(
+      "roomie://stt-download-progress",
+      (event) => {
+        handler(event.payload);
+      },
+    );
   },
 
   async onFocusComposer(handler: () => void): Promise<UnlistenFn> {

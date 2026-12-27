@@ -114,7 +114,9 @@ export function isSttConfigEqual(a: SttConfig, b: SttConfig): boolean {
     (a.whisperBinary ?? "") === (b.whisperBinary ?? "") &&
     (a.apiEndpoint ?? "") === (b.apiEndpoint ?? "") &&
     (a.model ?? "") === (b.model ?? "") &&
-    (a.language ?? "") === (b.language ?? "")
+    (a.language ?? "") === (b.language ?? "") &&
+    (a.computeDevice ?? "cpu_ram") === (b.computeDevice ?? "cpu_ram") &&
+    (a.threads ?? 4) === (b.threads ?? 4)
   );
 }
 

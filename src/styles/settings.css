@@ -927,3 +927,152 @@ textarea.text-input {
   background: var(--accent-blue-soft);
   border-color: var(--accent-blue-border);
 }
+
+/* Whisper.cpp STT Controls */
+.whisper-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.whisper-status-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.whisper-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-default);
+  background: var(--bg-panel-low);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.whisper-status-pill.is-ok {
+  color: var(--ok-green, #22c55e);
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.1);
+}
+
+.whisper-status-pill.is-warn {
+  color: var(--warning-amber);
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.whisper-path-code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-muted);
+  word-break: break-all;
+}
+
+.whisper-status-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.whisper-model-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.whisper-model-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.whisper-threads-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.whisper-threads-value {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  min-width: 68px;
+  text-align: right;
+}
+
+.whisper-warning-inline {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.08);
+  color: var(--warning-amber);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.whisper-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel-low);
+}
+
+.whisper-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.whisper-progress-track {
+  position: relative;
+  width: 100%;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.whisper-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--dot-blue);
+  transition: width 120ms linear;
+}
+
+.whisper-progress-fill.is-indeterminate {
+  width: 35%;
+  animation: whisper-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes whisper-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}

@@ -258,6 +258,8 @@ export function App() {
     whisperBinary: "whisper-cli",
     model: "base",
     language: "auto",
+    computeDevice: "cpu_ram",
+    threads: 4,
   });
   const [sttHasApiKey, setSttHasApiKey] = useState(false);
   const [pttState, setPttState] = useState<"idle" | "recording" | "transcribing">("idle");

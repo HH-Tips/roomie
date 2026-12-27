@@ -1306,6 +1306,11 @@ pub fn run() {
             commands::stt::stt_start_recording,
             commands::stt::stt_stop_and_transcribe,
             commands::stt::stt_cancel_recording,
+            commands::stt::stt_whisper_status,
+            commands::stt::stt_download_whisper_binary,
+            commands::stt::stt_download_whisper_model,
+            commands::stt::stt_delete_whisper_model,
+            commands::stt::stt_cancel_whisper_download,
         ]);
 
     let app = match builder.build(tauri::generate_context!()) {
@@ -1320,6 +1325,7 @@ pub fn run() {
         if let tauri::RunEvent::ExitRequested { .. } = event {
             if let Some(stt) = handle.try_state::<Arc<SttManager>>() {
                 stt.cancel_recording();
+                stt.cancel_download();
             }
             if let Some(hotkey) = handle.try_state::<Arc<dyn GlobalHotkeyBackend>>() {
                 hotkey.unregister();

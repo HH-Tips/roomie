@@ -642,6 +642,155 @@ pub fn home_env_var() -> &'static str {
     }
 }
 
+/// Metadati della piattaforma corrente per selezionare gli asset precompilati di `whisper.cpp`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WhisperReleasePlatform {
+    /// `"linux"`, `"windows"` o `"unsupported"`.
+    pub os: &'static str,
+    /// `"x64"`, `"arm64"`, `"x86"` o `"unsupported"`.
+    pub arch: &'static str,
+    /// Nome canonico del binario CLI (`"whisper-cli"` o `"whisper-cli.exe"`).
+    pub binary_filename: &'static str,
+    /// True se esistono build GPU precompilate nelle release ufficiali `ggml-org/whisper.cpp`.
+    pub supports_gpu_prebuilt: bool,
+}
+
+/// Restituisce la descrizione piattaforma corrente per il download di `whisper.cpp`.
+pub fn current_whisper_release_platform() -> WhisperReleasePlatform {
+    #[cfg(target_os = "linux")]
+    {
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "x64",
+            "aarch64" => "arm64",
+            _ => "unsupported",
+        };
+        WhisperReleasePlatform {
+            os: "linux",
+            arch,
+            binary_filename: "whisper-cli",
+            supports_gpu_prebuilt: false,
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "x64",
+            "aarch64" => "arm64",
+            "x86" => "x86",
+            _ => "unsupported",
+        };
+        WhisperReleasePlatform {
+            os: "windows",
+            arch,
+            binary_filename: "whisper-cli.exe",
+            supports_gpu_prebuilt: matches!(arch, "x64" | "arm64"),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        WhisperReleasePlatform {
+            os: "unsupported",
+            arch: "unsupported",
+            binary_filename: "whisper-cli",
+            supports_gpu_prebuilt: false,
+        }
+    }
+}
+
+/// Ritorna `true` se `path` è un file esistente eseguibile dalla piattaforma corrente.
+pub fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .map(|m| m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Imposta i permessi di esecuzione (`0o755`) su sistemi Unix; no-op su Windows.
+pub fn set_executable_permissions(path: &Path) -> AppResult<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(path)?.permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(path, perms)?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+/// Crea un symlink relativo su sistemi Unix; no-op su piattaforme non Unix.
+pub fn create_relative_symlink(link_path: &Path, target: &Path) -> AppResult<()> {
+    #[cfg(unix)]
+    {
+        if link_path.symlink_metadata().is_ok() {
+            let _ = std::fs::remove_file(link_path);
+        }
+        std::os::unix::fs::symlink(target, link_path)?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (link_path, target);
+    }
+    Ok(())
+}
+
+/// Cerca il primo eseguibile corrispondente in `PATH` e nelle directory extra di `roomie`.
+pub fn find_binary_in_path(names: &[&str]) -> Option<PathBuf> {
+    let mut search_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|raw| std::env::split_paths(&raw).collect())
+        .unwrap_or_default();
+
+    for extra in extra_binary_search_dirs() {
+        if !search_dirs.contains(&extra) {
+            search_dirs.push(extra);
+        }
+    }
+
+    for name in names {
+        let candidates = executable_candidates(name);
+        for dir in &search_dirs {
+            for candidate_name in &candidates {
+                let candidate = dir.join(candidate_name);
+                if is_executable_file(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Espande un eventuale prefisso `~` / `~/` / `~\` usando la home directory dell'utente.
+pub fn expand_home_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
+        if let Some(home) = std::env::var_os(home_env_var()) {
+            let rest = trimmed
+                .trim_start_matches('~')
+                .trim_start_matches(['/', '\\']);
+            return if rest.is_empty() {
+                PathBuf::from(home)
+            } else {
+                PathBuf::from(home).join(rest)
+            };
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
 /// Informazioni di integrazione della finestra overlay con il desktop OS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayBackend {

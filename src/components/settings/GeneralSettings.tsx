@@ -1,10 +1,18 @@
 import {
+  AlertTriangle,
   AppWindow,
+  CheckCircle2,
   Contrast,
+  Cpu,
+  Download,
   Languages,
   Moon,
   PanelTop,
+  RefreshCw,
   Sun,
+  Trash2,
+  X,
+  Zap,
 } from "lucide-react";
 import { CustomSelect } from "@/components/CustomSelect";
 import {
@@ -20,8 +28,17 @@ import type {
   SttBackendKind,
   SttConfig,
   ThemeMode,
+  WhisperComputeDevice,
+  WhisperDownloadProgress,
+  WhisperEnvironmentStatus,
   WindowMode,
 } from "@/types";
+
+const CUSTOM_MODEL_OPTION = "__custom__";
+
+function formatBytesMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 interface GeneralSettingsProps {
   generalDraft: GeneralDraft;
@@ -29,6 +46,10 @@ interface GeneralSettingsProps {
   sttApiKeyDraft: string;
   sttHasApiKey: boolean;
   sttSaving: boolean;
+  whisperStatus: WhisperEnvironmentStatus | null;
+  whisperStatusLoading: boolean;
+  whisperDownload: WhisperDownloadProgress | null;
+  whisperActionBusy: boolean;
   isNormalWindow: boolean;
   supportsAnchoredDrawer: boolean;
   onUpdateGeneralDraft: (patch: Partial<GeneralDraft>) => void;
@@ -36,6 +57,11 @@ interface GeneralSettingsProps {
   onSttApiKeyDraftChange: (value: string) => void;
   onSaveSttKey: () => Promise<void>;
   onDeleteSttKey: () => Promise<void>;
+  onRefreshWhisperStatus: () => Promise<void>;
+  onDownloadWhisperBinary: (preferGpu?: boolean) => Promise<void>;
+  onDownloadWhisperModel: (modelId: string) => Promise<void>;
+  onDeleteWhisperModel: (modelId: string) => Promise<void>;
+  onCancelWhisperDownload: () => Promise<void>;
 }
 
 export function GeneralSettings({
@@ -44,6 +70,10 @@ export function GeneralSettings({
   sttApiKeyDraft,
   sttHasApiKey,
   sttSaving,
+  whisperStatus,
+  whisperStatusLoading,
+  whisperDownload,
+  whisperActionBusy,
   isNormalWindow,
   supportsAnchoredDrawer,
   onUpdateGeneralDraft,
@@ -51,6 +81,11 @@ export function GeneralSettings({
   onSttApiKeyDraftChange,
   onSaveSttKey,
   onDeleteSttKey,
+  onRefreshWhisperStatus,
+  onDownloadWhisperBinary,
+  onDownloadWhisperModel,
+  onDeleteWhisperModel,
+  onCancelWhisperDownload,
 }: GeneralSettingsProps) {
   const { t } = useI18n();
 
@@ -59,6 +94,49 @@ export function GeneralSettings({
     { id: "light", label: t.settings.general.themeLight, icon: Sun },
     { id: "system", label: t.settings.general.themeSystem, icon: Contrast },
   ];
+
+  const models = whisperStatus?.models ?? [];
+  const currentModelValue = (sttDraft.model ?? "base").trim();
+  const matchedCatalogModel = models.find(
+    (m) => m.id === currentModelValue || m.filename === currentModelValue,
+  );
+  const isCustomModelSelected = models.length > 0 && !matchedCatalogModel;
+  const maxThreads = Math.max(1, whisperStatus?.cpuCount ?? 16);
+  const activeThreads = Math.min(maxThreads, Math.max(1, sttDraft.threads ?? 4));
+  const activeDevice: WhisperComputeDevice = sttDraft.computeDevice ?? "cpu_ram";
+
+  const binaryDownloadActive = whisperDownload?.kind === "binary";
+  const modelDownloadActive =
+    whisperDownload?.kind === "model" &&
+    matchedCatalogModel &&
+    whisperDownload.targetId === matchedCatalogModel.id;
+
+  const renderProgressLabel = (progress: WhisperDownloadProgress): string => {
+    if (progress.stage === "resolving") return t.settings.general.sttWhisperStageResolving;
+    if (progress.stage === "extracting") return t.settings.general.sttWhisperStageExtracting;
+    if (progress.stage === "cancelled") return t.settings.general.sttWhisperStageCancelled;
+    if (progress.stage === "done") return t.settings.general.sttWhisperStageDone;
+    const dl = formatBytesMb(progress.downloadedBytes);
+    const total = progress.totalBytes ? ` / ${formatBytesMb(progress.totalBytes)}` : "";
+    const pct = progress.percent !== null && progress.percent !== undefined ? ` (${progress.percent}%)` : "";
+    return `${t.settings.general.sttWhisperStageDownloading} ${dl}${total}${pct}`;
+  };
+
+  const whisperStatusLabel = (() => {
+    if (whisperStatusLoading && !whisperStatus) return t.settings.general.sttWhisperChecking;
+    switch (whisperStatus?.source) {
+      case "path":
+        return t.settings.general.sttWhisperStatusPath;
+      case "managed":
+        return whisperStatus.managedVersion
+          ? `${t.settings.general.sttWhisperStatusManaged} (${whisperStatus.managedVersion})`
+          : t.settings.general.sttWhisperStatusManaged;
+      case "custom":
+        return t.settings.general.sttWhisperStatusCustom;
+      default:
+        return t.settings.general.sttWhisperStatusMissing;
+    }
+  })();
 
   return (
     <div className="settings-stack">
@@ -371,55 +449,372 @@ export function GeneralSettings({
         </SettingsRow>
 
         {sttDraft.backend === "local_whisper" && (
-          <div className="settings-row stacked">
-            <div className="settings-compact-grid-3">
-              <label className="settings-field-label">
-                <span>{t.settings.general.sttWhisperBinaryTitle}</span>
-                <input
-                  type="text"
-                  className="text-input mono"
-                  value={sttDraft.whisperBinary ?? ""}
-                  placeholder="whisper-cli"
-                  aria-label={t.settings.general.sttWhisperBinaryTitle}
-                  onChange={(e) =>
-                    onUpdateSttDraft((prev) => ({
-                      ...prev,
-                      whisperBinary: e.target.value,
-                    }))
-                  }
-                />
-              </label>
-              <label className="settings-field-label">
-                <span>{t.settings.general.sttModelTitle}</span>
-                <input
-                  type="text"
-                  className="text-input mono"
-                  value={sttDraft.model ?? ""}
-                  placeholder="base"
-                  aria-label={t.settings.general.sttModelTitle}
-                  onChange={(e) =>
-                    onUpdateSttDraft((prev) => ({ ...prev, model: e.target.value }))
-                  }
-                />
-              </label>
-              <label className="settings-field-label">
-                <span>{t.settings.general.sttLanguageTitle}</span>
-                <input
-                  type="text"
-                  className="text-input mono"
-                  value={sttDraft.language ?? ""}
-                  placeholder="auto"
-                  aria-label={t.settings.general.sttLanguageTitle}
-                  onChange={(e) =>
-                    onUpdateSttDraft((prev) => ({
-                      ...prev,
-                      language: e.target.value,
-                    }))
-                  }
-                />
-              </label>
+          <>
+            <div className="settings-row stacked">
+              <div className="whisper-status-bar">
+                <div className="whisper-status-info">
+                  <span
+                    className={`whisper-status-pill${whisperStatus?.available ? " is-ok" : " is-warn"}`}
+                  >
+                    {whisperStatus?.available ? (
+                      <CheckCircle2 size={12} aria-hidden="true" />
+                    ) : (
+                      <AlertTriangle size={12} aria-hidden="true" />
+                    )}
+                    <span>{whisperStatusLabel}</span>
+                  </span>
+                  {whisperStatus?.resolvedBinaryPath && (
+                    <code className="whisper-path-code">
+                      {whisperStatus.resolvedBinaryPath}
+                    </code>
+                  )}
+                </div>
+                <div className="whisper-status-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary is-compact"
+                    disabled={whisperStatusLoading || whisperActionBusy}
+                    onClick={() => void onRefreshWhisperStatus()}
+                  >
+                    <RefreshCw size={12} aria-hidden="true" />
+                    <span>{t.settings.general.sttWhisperRefresh}</span>
+                  </button>
+                  {whisperStatus?.canDownloadBinary !== false && (
+                    <button
+                      type="button"
+                      className="btn-primary is-compact"
+                      disabled={whisperActionBusy}
+                      onClick={() => void onDownloadWhisperBinary(false)}
+                    >
+                      <Download size={12} aria-hidden="true" />
+                      <span>
+                        {whisperStatus?.managedBinary
+                          ? t.settings.general.sttWhisperReinstallBinary
+                          : t.settings.general.sttWhisperDownloadBinary}
+                      </span>
+                    </button>
+                  )}
+                  {whisperStatus?.downloadGpuAvailable && (
+                    <button
+                      type="button"
+                      className="btn-secondary is-compact"
+                      disabled={whisperActionBusy}
+                      onClick={() => void onDownloadWhisperBinary(true)}
+                    >
+                      <Zap size={12} aria-hidden="true" />
+                      <span>{t.settings.general.sttWhisperDownloadGpuBinary}</span>
+                    </button>
+                  )}
+                  {whisperStatus?.pathBinary &&
+                    whisperStatus?.managedBinary &&
+                    whisperStatus.source === "path" && (
+                      <button
+                        type="button"
+                        className="btn-secondary is-compact"
+                        disabled={whisperActionBusy}
+                        onClick={() =>
+                          onUpdateSttDraft((prev) => ({
+                            ...prev,
+                            whisperBinary: whisperStatus.managedBinary ?? "whisper-cli",
+                          }))
+                        }
+                      >
+                        {t.settings.general.sttWhisperUseManaged}
+                      </button>
+                    )}
+                  {whisperStatus?.pathBinary && whisperStatus.source === "managed" && (
+                    <button
+                      type="button"
+                      className="btn-secondary is-compact"
+                      disabled={whisperActionBusy}
+                      onClick={() =>
+                        onUpdateSttDraft((prev) => ({
+                          ...prev,
+                          whisperBinary: "whisper-cli",
+                        }))
+                      }
+                    >
+                      {t.settings.general.sttWhisperUsePath}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {binaryDownloadActive && whisperDownload && (
+                <div className="whisper-progress" role="status" aria-live="polite">
+                  <div className="whisper-progress-head">
+                    <span>{renderProgressLabel(whisperDownload)}</span>
+                    <button
+                      type="button"
+                      className="btn-secondary is-compact"
+                      onClick={() => void onCancelWhisperDownload()}
+                    >
+                      <X size={12} aria-hidden="true" />
+                      <span>{t.settings.general.sttWhisperCancel}</span>
+                    </button>
+                  </div>
+                  <div className="whisper-progress-track">
+                    <div
+                      className={`whisper-progress-fill${whisperDownload.percent === null || whisperDownload.percent === undefined ? " is-indeterminate" : ""}`}
+                      style={
+                        whisperDownload.percent !== null &&
+                        whisperDownload.percent !== undefined
+                          ? { width: `${whisperDownload.percent}%` }
+                          : undefined
+                      }
+                    />
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
+
+            <div className="settings-row stacked">
+              <div className="whisper-model-header">
+                <div className="settings-row-label">
+                  <div className="setting-title">{t.settings.general.sttModelTitle}</div>
+                  {matchedCatalogModel && (
+                    <div className="setting-desc">
+                      {matchedCatalogModel.downloaded
+                        ? t.settings.general.sttWhisperModelDownloaded
+                        : t.settings.general.sttWhisperModelMissing}
+                      {" · "}
+                      {formatMessage(t.settings.general.sttWhisperModelMemoryHint, {
+                        mb: matchedCatalogModel.memoryMb,
+                      })}
+                    </div>
+                  )}
+                </div>
+                <div className="whisper-model-controls">
+                  {models.length > 0 ? (
+                    <CustomSelect
+                      className="text-input settings-inline-input"
+                      ariaLabel={t.settings.general.sttModelTitle}
+                      value={
+                        isCustomModelSelected
+                          ? CUSTOM_MODEL_OPTION
+                          : matchedCatalogModel?.id ?? currentModelValue
+                      }
+                      options={[
+                        ...models.map((m) => ({
+                          value: m.id,
+                          label: `${m.downloaded ? "● " : "○ "}${m.label} (${m.sizeMb} MB)`,
+                        })),
+                        {
+                          value: CUSTOM_MODEL_OPTION,
+                          label: t.settings.general.sttWhisperModelCustomOption,
+                        },
+                      ]}
+                      onChange={(next) => {
+                        if (next === CUSTOM_MODEL_OPTION) {
+                          onUpdateSttDraft((prev) => ({
+                            ...prev,
+                            model: isCustomModelSelected ? prev.model ?? "" : "",
+                          }));
+                        } else {
+                          onUpdateSttDraft((prev) => ({ ...prev, model: next }));
+                        }
+                      }}
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      className="text-input mono settings-inline-input"
+                      value={sttDraft.model ?? ""}
+                      placeholder="base"
+                      aria-label={t.settings.general.sttModelTitle}
+                      onChange={(e) =>
+                        onUpdateSttDraft((prev) => ({ ...prev, model: e.target.value }))
+                      }
+                    />
+                  )}
+                  {matchedCatalogModel && !matchedCatalogModel.downloaded && (
+                    <button
+                      type="button"
+                      className="btn-primary is-compact"
+                      disabled={whisperActionBusy}
+                      onClick={() => void onDownloadWhisperModel(matchedCatalogModel.id)}
+                    >
+                      <Download size={12} aria-hidden="true" />
+                      <span>{t.settings.general.sttWhisperDownloadModel}</span>
+                    </button>
+                  )}
+                  {matchedCatalogModel?.downloaded && (
+                    <button
+                      type="button"
+                      className="btn-secondary is-compact"
+                      disabled={whisperActionBusy}
+                      aria-label={t.settings.general.sttWhisperDeleteModel}
+                      title={t.settings.general.sttWhisperDeleteModel}
+                      onClick={() => void onDeleteWhisperModel(matchedCatalogModel.id)}
+                    >
+                      <Trash2 size={12} aria-hidden="true" />
+                      <span>{t.settings.general.sttWhisperDeleteModel}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {isCustomModelSelected && (
+                <label className="settings-field-label">
+                  <span>{t.settings.general.sttWhisperModelCustomPathTitle}</span>
+                  <input
+                    type="text"
+                    className="text-input mono"
+                    value={sttDraft.model ?? ""}
+                    placeholder={t.settings.general.sttWhisperModelCustomPathPlaceholder}
+                    aria-label={t.settings.general.sttWhisperModelCustomPathTitle}
+                    onChange={(e) =>
+                      onUpdateSttDraft((prev) => ({ ...prev, model: e.target.value }))
+                    }
+                  />
+                </label>
+              )}
+
+              {modelDownloadActive && whisperDownload && (
+                <div className="whisper-progress" role="status" aria-live="polite">
+                  <div className="whisper-progress-head">
+                    <span>{renderProgressLabel(whisperDownload)}</span>
+                    <button
+                      type="button"
+                      className="btn-secondary is-compact"
+                      onClick={() => void onCancelWhisperDownload()}
+                    >
+                      <X size={12} aria-hidden="true" />
+                      <span>{t.settings.general.sttWhisperCancel}</span>
+                    </button>
+                  </div>
+                  <div className="whisper-progress-track">
+                    <div
+                      className={`whisper-progress-fill${whisperDownload.percent === null || whisperDownload.percent === undefined ? " is-indeterminate" : ""}`}
+                      style={
+                        whisperDownload.percent !== null &&
+                        whisperDownload.percent !== undefined
+                          ? { width: `${whisperDownload.percent}%` }
+                          : undefined
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <SettingsRow
+              title={t.settings.general.sttWhisperDeviceTitle}
+              desc={
+                activeDevice === "cpu_ram"
+                  ? t.settings.general.sttWhisperDeviceCpuDesc
+                  : t.settings.general.sttWhisperDeviceGpuDesc
+              }
+            >
+              <div
+                role="radiogroup"
+                aria-label={t.settings.general.sttWhisperDeviceTitle}
+                className="theme-grid"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={activeDevice === "cpu_ram"}
+                  className="theme-btn"
+                  onClick={() =>
+                    onUpdateSttDraft((prev) => ({ ...prev, computeDevice: "cpu_ram" }))
+                  }
+                >
+                  <Cpu size={13} aria-hidden="true" />
+                  <span>{t.settings.general.sttWhisperDeviceCpu}</span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={activeDevice === "gpu_vram"}
+                  className="theme-btn"
+                  onClick={() =>
+                    onUpdateSttDraft((prev) => ({ ...prev, computeDevice: "gpu_vram" }))
+                  }
+                >
+                  <Zap size={13} aria-hidden="true" />
+                  <span>{t.settings.general.sttWhisperDeviceGpu}</span>
+                </button>
+              </div>
+            </SettingsRow>
+
+            {activeDevice === "gpu_vram" && whisperStatus?.gpuSupportedHint === false && (
+              <div className="settings-row">
+                <div className="whisper-warning-inline" role="alert">
+                  <AlertTriangle size={13} aria-hidden="true" />
+                  <span>{t.settings.general.sttWhisperDeviceGpuUnsupportedWarn}</span>
+                </div>
+              </div>
+            )}
+
+            <SettingsRow
+              title={t.settings.general.sttWhisperThreadsTitle}
+              desc={formatMessage(t.settings.general.sttWhisperThreadsDesc, {
+                max: maxThreads,
+              })}
+            >
+              <div className="whisper-threads-control">
+                <input
+                  type="range"
+                  className="range-input settings-inline-range"
+                  min={1}
+                  max={maxThreads}
+                  step={1}
+                  value={activeThreads}
+                  aria-label={t.settings.general.sttWhisperThreadsTitle}
+                  onChange={(e) =>
+                    onUpdateSttDraft((prev) => ({
+                      ...prev,
+                      threads: Number(e.target.value),
+                    }))
+                  }
+                />
+                <span className="whisper-threads-value mono">
+                  {formatMessage(t.settings.general.sttWhisperThreadsValue, {
+                    count: activeThreads,
+                  })}
+                </span>
+              </div>
+            </SettingsRow>
+
+            <div className="settings-row stacked">
+              <div className="settings-compact-grid-2">
+                <label className="settings-field-label">
+                  <span>{t.settings.general.sttLanguageTitle}</span>
+                  <input
+                    type="text"
+                    className="text-input mono"
+                    value={sttDraft.language ?? ""}
+                    placeholder="auto"
+                    aria-label={t.settings.general.sttLanguageTitle}
+                    onChange={(e) =>
+                      onUpdateSttDraft((prev) => ({
+                        ...prev,
+                        language: e.target.value,
+                      }))
+                    }
+                  />
+                </label>
+                <label className="settings-field-label">
+                  <span>{t.settings.general.sttWhisperBinaryTitle}</span>
+                  <input
+                    type="text"
+                    className="text-input mono"
+                    value={sttDraft.whisperBinary ?? ""}
+                    placeholder="whisper-cli"
+                    title={t.settings.general.sttWhisperBinaryOverrideHint}
+                    aria-label={t.settings.general.sttWhisperBinaryTitle}
+                    onChange={(e) =>
+                      onUpdateSttDraft((prev) => ({
+                        ...prev,
+                        whisperBinary: e.target.value,
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+          </>
         )}
 
         {sttDraft.backend === "openai_compatible_api" && (

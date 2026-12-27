@@ -49,12 +49,58 @@ export type SttBackendKind =
   | "openai_compatible_api"
   | "disabled";
 
+export type WhisperComputeDevice = "cpu_ram" | "gpu_vram";
+
+export type WhisperBinarySource = "path" | "managed" | "custom" | "missing";
+
+export interface WhisperModelStatus {
+  id: string;
+  label: string;
+  filename: string;
+  sizeMb: number;
+  memoryMb: number;
+  multilingual: boolean;
+  quantized: boolean;
+  downloaded: boolean;
+  localPath?: string | null;
+  fileSizeBytes?: number | null;
+}
+
+export interface WhisperEnvironmentStatus {
+  available: boolean;
+  source: WhisperBinarySource;
+  resolvedBinaryPath?: string | null;
+  pathBinary?: string | null;
+  managedBinary?: string | null;
+  managedVersion?: string | null;
+  managedVariant?: string | null;
+  gpuSupportedHint?: boolean | null;
+  canDownloadBinary: boolean;
+  downloadGpuAvailable: boolean;
+  cpuCount: number;
+  recommendedThreads: number;
+  modelsDir: string;
+  models: WhisperModelStatus[];
+}
+
+export interface WhisperDownloadProgress {
+  kind: "binary" | "model" | string;
+  targetId: string;
+  stage: "resolving" | "downloading" | "extracting" | "done" | "cancelled" | "error" | string;
+  downloadedBytes: number;
+  totalBytes?: number | null;
+  percent?: number | null;
+  message?: string | null;
+}
+
 export interface SttConfig {
   backend: SttBackendKind;
   whisperBinary?: string;
   apiEndpoint?: string;
   model?: string;
   language?: string;
+  computeDevice?: WhisperComputeDevice;
+  threads?: number;
 }
 
 export interface TranscriptionResult {

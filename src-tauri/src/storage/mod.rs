@@ -96,6 +96,7 @@ pub struct StoragePaths {
     pub history_file: PathBuf,
     pub roomie_db: PathBuf,
     pub opencode_db: PathBuf,
+    pub whisper_dir: PathBuf,
 }
 
 impl StoragePaths {
@@ -111,6 +112,7 @@ impl StoragePaths {
             history_file: data_dir.join("history.json"),
             roomie_db: data_dir.join("roomie.db"),
             opencode_db: data_dir.join("opencode-roomie.db"),
+            whisper_dir: data_dir.join("whisper"),
             data_dir,
         })
     }
@@ -204,6 +206,11 @@ impl RoomieConfig {
             config.drawer.adapter_idle_timeout_mins.min(240);
         config.drawer.monospace_font =
             crate::drawer::sanitize_monospace_font(&config.drawer.monospace_font);
+        config.stt.threads = if config.stt.threads == 0 {
+            crate::stt::default_cpu_threads()
+        } else {
+            config.stt.threads.clamp(1, 256)
+        };
         config.drawer.validate()?;
         Ok(config)
     }

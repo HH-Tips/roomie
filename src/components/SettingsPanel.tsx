@@ -34,7 +34,7 @@ import { SkillsSettings } from "@/components/settings/SkillsSettings";
 import { SnippetsSettings } from "@/components/settings/SnippetsSettings";
 import { PermissionsSettings } from "@/components/settings/PermissionsSettings";
 import { useI18n } from "@/lib/i18n";
-import { formatIpcError } from "@/lib/ipc";
+import { formatIpcError, ipc, isTauriRuntime } from "@/lib/ipc";
 import type {
   BootstrapCheckResult,
   CustomAdapterConfig,
@@ -50,6 +50,8 @@ import type {
   SaveProviderResponse,
   SkillsOverview,
   SttConfig,
+  WhisperDownloadProgress,
+  WhisperEnvironmentStatus,
 } from "@/types";
 
 const UnsavedSettingsModal = lazy(() =>
@@ -199,6 +201,14 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
     const [generalNotice, setGeneralNotice] = useState<string | null>(null);
     const [generalError, setGeneralError] = useState<string | null>(null);
     const [sttSaving, setSttSaving] = useState(false);
+    const [whisperStatus, setWhisperStatus] = useState<WhisperEnvironmentStatus | null>(
+      null,
+    );
+    const [whisperStatusLoading, setWhisperStatusLoading] = useState(false);
+    const [whisperDownload, setWhisperDownload] = useState<WhisperDownloadProgress | null>(
+      null,
+    );
+    const [whisperActionBusy, setWhisperActionBusy] = useState(false);
     const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(
       null,
     );
@@ -241,7 +251,70 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       sttConfig.apiEndpoint,
       sttConfig.model,
       sttConfig.language,
+      sttConfig.computeDevice,
+      sttConfig.threads,
     ]);
+
+    const refreshWhisperStatus = async () => {
+      if (!isTauriRuntime()) return;
+      setWhisperStatusLoading(true);
+      try {
+        const status = await ipc.getWhisperStatus();
+        setWhisperStatus(status);
+      } catch (err) {
+        setGeneralError(formatIpcError(err));
+      } finally {
+        setWhisperStatusLoading(false);
+      }
+    };
+
+    useEffect(() => {
+      if (section !== "general" || sttDraft.backend !== "local_whisper") return;
+      if (!isTauriRuntime()) return;
+      let cancelled = false;
+      setWhisperStatusLoading(true);
+      ipc
+        .getWhisperStatus()
+        .then((status) => {
+          if (!cancelled) setWhisperStatus(status);
+        })
+        .catch(() => {
+          // ignore transient status errors on initial mount
+        })
+        .finally(() => {
+          if (!cancelled) setWhisperStatusLoading(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, [section, sttDraft.backend]);
+
+    useEffect(() => {
+      if (!isTauriRuntime()) return;
+      let unlisten: (() => void) | null = null;
+      let active = true;
+      ipc
+        .onSttDownloadProgress((progress) => {
+          if (!active) return;
+          if (progress.stage === "done" || progress.stage === "cancelled") {
+            setWhisperDownload(null);
+          } else {
+            setWhisperDownload(progress);
+          }
+        })
+        .then((fn) => {
+          if (active) {
+            unlisten = fn;
+          } else {
+            fn();
+          }
+        })
+        .catch(() => undefined);
+      return () => {
+        active = false;
+        unlisten?.();
+      };
+    }, []);
 
     const updateGeneralDraft = (patch: Partial<GeneralDraft>) => {
       setGeneralNotice(null);
@@ -266,6 +339,9 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
         }
         if (!isSttConfigEqual(sttDraft, sttConfig)) {
           await onUpdateSttConfig(sttDraft);
+          if (sttDraft.backend === "local_whisper") {
+            void refreshWhisperStatus();
+          }
         }
         setGeneralNotice(t.settings.general.changesSaved);
         return true;
@@ -328,6 +404,69 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
         setGeneralError(formatIpcError(err));
       } finally {
         setSttSaving(false);
+      }
+    };
+
+    const handleDownloadWhisperBinary = async (preferGpu = false) => {
+      if (!isTauriRuntime() || whisperActionBusy) return;
+      setWhisperActionBusy(true);
+      setGeneralNotice(null);
+      setGeneralError(null);
+      try {
+        const status = await ipc.downloadWhisperBinary(preferGpu);
+        setWhisperStatus(status);
+        setGeneralNotice(t.settings.general.sttWhisperStageDone);
+      } catch (err) {
+        const msg = formatIpcError(err);
+        if (!msg.toLowerCase().includes("annullat")) {
+          setGeneralError(msg);
+        }
+      } finally {
+        setWhisperDownload(null);
+        setWhisperActionBusy(false);
+      }
+    };
+
+    const handleDownloadWhisperModel = async (modelId: string) => {
+      if (!isTauriRuntime() || whisperActionBusy) return;
+      setWhisperActionBusy(true);
+      setGeneralNotice(null);
+      setGeneralError(null);
+      try {
+        const status = await ipc.downloadWhisperModel(modelId);
+        setWhisperStatus(status);
+        setGeneralNotice(t.settings.general.sttWhisperStageDone);
+      } catch (err) {
+        const msg = formatIpcError(err);
+        if (!msg.toLowerCase().includes("annullat")) {
+          setGeneralError(msg);
+        }
+      } finally {
+        setWhisperDownload(null);
+        setWhisperActionBusy(false);
+      }
+    };
+
+    const handleDeleteWhisperModel = async (modelId: string) => {
+      if (!isTauriRuntime() || whisperActionBusy) return;
+      setWhisperActionBusy(true);
+      setGeneralNotice(null);
+      setGeneralError(null);
+      try {
+        const status = await ipc.deleteWhisperModel(modelId);
+        setWhisperStatus(status);
+      } catch (err) {
+        setGeneralError(formatIpcError(err));
+      } finally {
+        setWhisperActionBusy(false);
+      }
+    };
+
+    const handleCancelWhisperDownload = async () => {
+      try {
+        await ipc.cancelWhisperDownload();
+      } catch {
+        // ignore cancel errors
       }
     };
 
@@ -415,6 +554,10 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
                 sttApiKeyDraft={sttApiKeyDraft}
                 sttHasApiKey={sttHasApiKey}
                 sttSaving={sttSaving}
+                whisperStatus={whisperStatus}
+                whisperStatusLoading={whisperStatusLoading}
+                whisperDownload={whisperDownload}
+                whisperActionBusy={whisperActionBusy}
                 isNormalWindow={isNormalWindow}
                 supportsAnchoredDrawer={supportsAnchoredDrawer}
                 onUpdateGeneralDraft={updateGeneralDraft}
@@ -422,6 +565,11 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
                 onSttApiKeyDraftChange={setSttApiKeyDraft}
                 onSaveSttKey={handleSaveSttKey}
                 onDeleteSttKey={handleDeleteSttKey}
+                onRefreshWhisperStatus={refreshWhisperStatus}
+                onDownloadWhisperBinary={handleDownloadWhisperBinary}
+                onDownloadWhisperModel={handleDownloadWhisperModel}
+                onDeleteWhisperModel={handleDeleteWhisperModel}
+                onCancelWhisperDownload={handleCancelWhisperDownload}
               />
             )}
 

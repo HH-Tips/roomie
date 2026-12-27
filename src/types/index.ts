@@ -42,6 +42,11 @@ export type {
   SttBackendKind,
   SttConfig,
   TranscriptionResult,
+  WhisperBinarySource,
+  WhisperComputeDevice,
+  WhisperDownloadProgress,
+  WhisperEnvironmentStatus,
+  WhisperModelStatus,
 } from "./context";
 
 export type {

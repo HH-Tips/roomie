@@ -523,6 +523,41 @@ export interface Translations {
       sttApiKeyPlaceholder: string;
       sttSaveKey: string;
       sttDeleteKey: string;
+      sttWhisperStatusPath: string;
+      sttWhisperStatusManaged: string;
+      sttWhisperStatusCustom: string;
+      sttWhisperStatusMissing: string;
+      sttWhisperChecking: string;
+      sttWhisperRefresh: string;
+      sttWhisperDownloadBinary: string;
+      sttWhisperReinstallBinary: string;
+      sttWhisperDownloadGpuBinary: string;
+      sttWhisperUseManaged: string;
+      sttWhisperUsePath: string;
+      sttWhisperCancel: string;
+      sttWhisperModelCustomOption: string;
+      sttWhisperModelCustomPathTitle: string;
+      sttWhisperModelCustomPathPlaceholder: string;
+      sttWhisperModelDownloaded: string;
+      sttWhisperModelMissing: string;
+      sttWhisperDownloadModel: string;
+      sttWhisperDeleteModel: string;
+      sttWhisperModelMemoryHint: string;
+      sttWhisperDeviceTitle: string;
+      sttWhisperDeviceCpu: string;
+      sttWhisperDeviceGpu: string;
+      sttWhisperDeviceCpuDesc: string;
+      sttWhisperDeviceGpuDesc: string;
+      sttWhisperDeviceGpuUnsupportedWarn: string;
+      sttWhisperThreadsTitle: string;
+      sttWhisperThreadsValue: string;
+      sttWhisperThreadsDesc: string;
+      sttWhisperBinaryOverrideHint: string;
+      sttWhisperStageResolving: string;
+      sttWhisperStageDownloading: string;
+      sttWhisperStageExtracting: string;
+      sttWhisperStageDone: string;
+      sttWhisperStageCancelled: string;
       sessionsGroup: string;
       permissionProfileTitle: string;
       permissionProfileDesc: string;
@@ -1263,6 +1298,41 @@ const en: Translations = {
       sttApiKeyPlaceholder: "sk-...",
       sttSaveKey: "Save key",
       sttDeleteKey: "Remove key",
+      sttWhisperStatusPath: "Found in PATH",
+      sttWhisperStatusManaged: "Installed by roomie",
+      sttWhisperStatusCustom: "Custom binary",
+      sttWhisperStatusMissing: "Not found",
+      sttWhisperChecking: "Checking…",
+      sttWhisperRefresh: "Recheck",
+      sttWhisperDownloadBinary: "Download whisper.cpp",
+      sttWhisperReinstallBinary: "Update binary",
+      sttWhisperDownloadGpuBinary: "Download GPU (CUDA)",
+      sttWhisperUseManaged: "Use downloaded",
+      sttWhisperUsePath: "Use PATH",
+      sttWhisperCancel: "Cancel",
+      sttWhisperModelCustomOption: "Custom file (.bin)…",
+      sttWhisperModelCustomPathTitle: "Custom GGML model path",
+      sttWhisperModelCustomPathPlaceholder: "/path/to/ggml-model.bin",
+      sttWhisperModelDownloaded: "Downloaded",
+      sttWhisperModelMissing: "Not downloaded",
+      sttWhisperDownloadModel: "Download model",
+      sttWhisperDeleteModel: "Delete model",
+      sttWhisperModelMemoryHint: "Estimated footprint: ~{mb} MB",
+      sttWhisperDeviceTitle: "Model memory / device",
+      sttWhisperDeviceCpu: "RAM (CPU)",
+      sttWhisperDeviceGpu: "VRAM (GPU)",
+      sttWhisperDeviceCpuDesc: "Loads the model in system RAM and passes -ng to force CPU execution.",
+      sttWhisperDeviceGpuDesc: "Uses GPU/VRAM acceleration when supported by your whisper.cpp build.",
+      sttWhisperDeviceGpuUnsupportedWarn: "The current whisper.cpp build looks CPU-only (no GPU backend detected). Transcription may fall back to CPU.",
+      sttWhisperThreadsTitle: "CPU threads",
+      sttWhisperThreadsValue: "{count} threads",
+      sttWhisperThreadsDesc: "Logical cores detected: {max}. Passed to whisper-cli with -t.",
+      sttWhisperBinaryOverrideHint: "Leave whisper-cli for automatic PATH / managed detection.",
+      sttWhisperStageResolving: "Finding latest whisper.cpp release…",
+      sttWhisperStageDownloading: "Downloading…",
+      sttWhisperStageExtracting: "Extracting archive…",
+      sttWhisperStageDone: "Completed",
+      sttWhisperStageCancelled: "Download cancelled",
       sessionsGroup: "Sessions",
       permissionProfileTitle: "Default permission profile",
       permissionProfileDesc: "ACP v1 is a cooperative protocol, not an operating system sandbox.",
@@ -2015,6 +2085,41 @@ const it: Translations = {
       sttApiKeyPlaceholder: "sk-...",
       sttSaveKey: "Salva chiave",
       sttDeleteKey: "Rimuovi chiave",
+      sttWhisperStatusPath: "Trovato nel PATH",
+      sttWhisperStatusManaged: "Installato da roomie",
+      sttWhisperStatusCustom: "Binario personalizzato",
+      sttWhisperStatusMissing: "Non trovato",
+      sttWhisperChecking: "Verifica in corso…",
+      sttWhisperRefresh: "Ricontrolla",
+      sttWhisperDownloadBinary: "Scarica whisper.cpp",
+      sttWhisperReinstallBinary: "Aggiorna binario",
+      sttWhisperDownloadGpuBinary: "Scarica GPU (CUDA)",
+      sttWhisperUseManaged: "Usa scaricato",
+      sttWhisperUsePath: "Usa PATH",
+      sttWhisperCancel: "Annulla",
+      sttWhisperModelCustomOption: "File personalizzato (.bin)…",
+      sttWhisperModelCustomPathTitle: "Percorso modello GGML personalizzato",
+      sttWhisperModelCustomPathPlaceholder: "/percorso/ggml-model.bin",
+      sttWhisperModelDownloaded: "Scaricato",
+      sttWhisperModelMissing: "Non scaricato",
+      sttWhisperDownloadModel: "Scarica modello",
+      sttWhisperDeleteModel: "Elimina modello",
+      sttWhisperModelMemoryHint: "Occupazione stimata: ~{mb} MB",
+      sttWhisperDeviceTitle: "Memoria / dispositivo modello",
+      sttWhisperDeviceCpu: "RAM (CPU)",
+      sttWhisperDeviceGpu: "VRAM (GPU)",
+      sttWhisperDeviceCpuDesc: "Carica il modello in RAM e passa -ng per forzare l'esecuzione su CPU.",
+      sttWhisperDeviceGpuDesc: "Usa l'accelerazione GPU/VRAM quando supportata dalla build di whisper.cpp.",
+      sttWhisperDeviceGpuUnsupportedWarn: "La build attuale di whisper.cpp sembra solo CPU (nessun backend GPU rilevato). La trascrizione potrebbe ripiegare sulla CPU.",
+      sttWhisperThreadsTitle: "Thread CPU",
+      sttWhisperThreadsValue: "{count} thread",
+      sttWhisperThreadsDesc: "Core logici rilevati: {max}. Passato a whisper-cli con -t.",
+      sttWhisperBinaryOverrideHint: "Lascia whisper-cli per rilevazione automatica su PATH o installazione gestita.",
+      sttWhisperStageResolving: "Ricerca ultima release whisper.cpp…",
+      sttWhisperStageDownloading: "Download in corso…",
+      sttWhisperStageExtracting: "Estrazione archivio…",
+      sttWhisperStageDone: "Completato",
+      sttWhisperStageCancelled: "Download annullato",
       sessionsGroup: "Sessioni",
       permissionProfileTitle: "Profilo permessi predefinito",
       permissionProfileDesc: "ACP v1 è un protocollo cooperativo, non una sandbox del sistema operativo.",

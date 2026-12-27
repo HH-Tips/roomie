@@ -131,7 +131,8 @@ To share global configuration, MCP servers, and existing authentication with ter
 
 ### 5.4 Voice Input / Push-to-Talk (STT)
 * Because some ACP harnesses ignore `audio` blocks in prompts, **transcription happens inside the widget before `session/prompt`**.
-* Holding the PTT button/shortcut records PCM audio, transcribes via the configured STT backend (local Whisper or remote compatible API), and inserts editable text into the composer.
+* Holding the PTT button/shortcut records PCM audio, transcribes via the configured STT backend (local `whisper.cpp` or remote OpenAI-compatible API), and inserts editable text into the composer.
+* For local `whisper.cpp`, `roomie` checks `PATH` (`whisper-cli` / `whisper-cpp`) and its managed runtime directory (`~/.local/share/roomie/whisper/` on Linux, `%LOCALAPPDATA%\roomie\whisper\` on Windows), supports in-app download of official `whisper.cpp` releases and GGML models with progress/cancellation, and lets users choose the model, memory/compute placement (**RAM (CPU)** with `-ng` vs **VRAM (GPU)**), and CPU **threads** (`-t N`).
 
 ### 5.5 Slash Commands, Diff/Tool Viewer & Parallel Sessions
 * **Slash Commands:** Populated dynamically from ACP `available_commands_update`.

@@ -318,6 +318,7 @@ cargo check --manifest-path src-tauri/Cargo.toml --features full
 | `roomie` metadata & history DB (SQLite FTS5) | `~/.local/share/roomie/roomie.db` | `%LOCALAPPDATA%\roomie\roomie.db` |
 | Legacy history (auto-migrated to `.migrated.bak`) | `~/.local/share/roomie/history.json` | `%LOCALAPPDATA%\roomie\history.json` |
 | Isolated OpenCode DB | `~/.local/share/roomie/opencode-roomie.db` | `%LOCALAPPDATA%\roomie\opencode-roomie.db` |
+| Managed `whisper.cpp` & GGML models | `~/.local/share/roomie/whisper/` | `%LOCALAPPDATA%\roomie\whisper\` |
 | Shared OpenCode config/auth | `~/.config/opencode/` + `~/.local/share/opencode/auth.json` | `%USERPROFILE%\.config\opencode\` |
 | OS keyring (`service`) | `roomie` (Secret Service) | `roomie` (Windows Credential Manager) |
 | Internal env vars | `ROOMIE_*` prefix | `ROOMIE_*` prefix |
@@ -644,6 +645,7 @@ cargo check --manifest-path src-tauri/Cargo.toml --features full
 | DB metadati e storico `roomie` (SQLite FTS5) | `~/.local/share/roomie/roomie.db` | `%LOCALAPPDATA%\roomie\roomie.db` |
 | Storico legacy (migrato in `.migrated.bak`) | `~/.local/share/roomie/history.json` | `%LOCALAPPDATA%\roomie\history.json` |
 | DB isolato OpenCode | `~/.local/share/roomie/opencode-roomie.db` | `%LOCALAPPDATA%\roomie\opencode-roomie.db` |
+| `whisper.cpp` e modelli GGML gestiti | `~/.local/share/roomie/whisper/` | `%LOCALAPPDATA%\roomie\whisper\` |
 | Config/auth OpenCode condivisi | `~/.config/opencode/` + `~/.local/share/opencode/auth.json` | `%USERPROFILE%\.config\opencode\` |
 | Keyring OS (`service`) | `roomie` (Secret Service) | `roomie` (Windows Credential Manager) |
 | Variabili ambiente interne | Prefisso `ROOMIE_*` | Prefisso `ROOMIE_*` |
