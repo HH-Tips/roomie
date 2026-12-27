@@ -6,6 +6,16 @@ import type {
   BitMascotReaction,
   BitMascotState,
 } from "@/components/BitMascot";
+import {
+  applyCharacterSpaceDelta,
+  buildForearmDeltaQuat,
+  buildUpperArmDeltaQuat,
+  captureBoneRest,
+  computeRoomieRigPose,
+  createNeutralRoomieRigPose,
+  dampRoomieRigPose,
+  type BoneRestTransform,
+} from "@/lib/roomieRigPose";
 
 const MODEL_URL = "/models/roomie.glb";
 
@@ -331,23 +341,6 @@ function createDropGeometry(): THREE.SphereGeometry {
   const g = new THREE.SphereGeometry(0.024, 10, 10);
   g.scale(0.85, 1.35, 0.7);
   return g;
-}
-
-interface NodeRest {
-  obj: THREE.Object3D;
-  pos: THREE.Vector3;
-  quat: THREE.Quaternion;
-  scale: THREE.Vector3;
-}
-
-function captureRest(obj: THREE.Object3D | null): NodeRest | null {
-  if (!obj) return null;
-  return {
-    obj,
-    pos: obj.position.clone(),
-    quat: obj.quaternion.clone(),
-    scale: obj.scale.clone(),
-  };
 }
 
 function findBoneNode(root: THREE.Object3D, name: string): THREE.Object3D | null {
@@ -965,11 +958,15 @@ export function RoomieMascot3D({
 
     // Rig references populated after GLB loads.
     let modelRoot: THREE.Object3D | null = null;
-    let rootRest: NodeRest | null = null;
-    let torsoRest: NodeRest | null = null;
-    let headRest: NodeRest | null = null;
-    let armLRest: NodeRest | null = null;
-    let armRRest: NodeRest | null = null;
+    let rootRest: BoneRestTransform | null = null;
+    let torsoRest: BoneRestTransform | null = null;
+    let headRest: BoneRestTransform | null = null;
+    let armLRest: BoneRestTransform | null = null;
+    let armRRest: BoneRestTransform | null = null;
+    let forearmLRest: BoneRestTransform | null = null;
+    let forearmRRest: BoneRestTransform | null = null;
+    const currentPose = createNeutralRoomieRigPose();
+    let poseInitialized = false;
     let eyeLPivot: THREE.Group | null = null;
     let eyeRPivot: THREE.Group | null = null;
     let mouthPivot: THREE.Group | null = null;
@@ -1285,84 +1282,61 @@ export function RoomieMascot3D({
         );
       }
 
-      // Root & Torso gentle breathing / hop / shake.
+      // Character-space pose computation with smooth damping across states/emotions.
+      const targetPose = computeRoomieRigPose({
+        state: p.state,
+        emotion: p.emotion,
+        reaction: p.reaction,
+        elapsed,
+        shouldAnimate,
+        pointerX: pointerRef.x,
+        pointerY: pointerRef.y,
+      });
+      const poseAlpha =
+        !poseInitialized || reduceMotion || dt === 0 ? 1 : Math.min(1, dt * 9);
+      poseInitialized = true;
+      dampRoomieRigPose(currentPose, targetPose, poseAlpha);
+
       if (rootRest) {
-        let dy = shouldAnimate ? Math.sin(elapsed * 2.0) * 0.012 : 0;
-        let dx = 0;
-        if (shouldAnimate && (isHappy || isLove)) {
-          dy += Math.abs(Math.sin(elapsed * 5.8)) * 0.04;
-        }
-        if (shouldAnimate && isError) {
-          dx = Math.sin(elapsed * 22) * 0.012;
-        }
         rootRest.obj.position.set(
-          rootRest.pos.x + dx,
-          rootRest.pos.y + dy,
+          rootRest.pos.x + currentPose.rootDx,
+          rootRest.pos.y + currentPose.rootDy,
           rootRest.pos.z,
         );
       }
 
       if (torsoRest) {
-        const leanX = isListening
-          ? 0.055
-          : isToolCall
-            ? 0.035
-            : isSad || isCry
-              ? 0.045
-              : 0;
-        const breath = shouldAnimate ? Math.sin(elapsed * 2.0) * 0.01 : 0;
-        tmpEuler.set(leanX + breath, 0, 0);
+        tmpEuler.set(currentPose.torsoLeanX, 0, 0, "YXZ");
         tmpQuat.setFromEuler(tmpEuler);
-        torsoRest.obj.quaternion.copy(torsoRest.quat).multiply(tmpQuat);
+        applyCharacterSpaceDelta(torsoRest, tmpQuat);
       }
 
-      // Head pose (mouse tracking + state/emotion tilts).
       if (headRest) {
-        let targetYaw = pointerRef.x * 0.26;
-        let targetPitch = pointerRef.y * 0.14;
-        let targetRoll = -pointerRef.x * 0.04;
-
-        if (isThinking) {
-          targetYaw += 0.16;
-          targetPitch -= 0.1;
-          targetRoll += 0.09;
-        } else if (isConfused) {
-          targetRoll += 0.2;
-        } else if (isSad || isCry) {
-          targetPitch += 0.14;
-        } else if (isPermission) {
-          targetPitch -= 0.07;
-        } else if (isPoke && shouldAnimate) {
-          targetRoll += Math.sin(elapsed * 14) * 0.13;
-        } else if (isToolCall && shouldAnimate) {
-          targetPitch += Math.sin(elapsed * 5.4) * 0.05;
-        } else if (isHappy && shouldAnimate) {
-          targetRoll += Math.sin(elapsed * 4.4) * 0.05;
-        } else if (shouldAnimate) {
-          targetRoll += Math.sin(elapsed * 1.3) * 0.018;
-        }
-
-        tmpEuler.set(targetPitch, targetYaw, targetRoll);
+        tmpEuler.set(
+          currentPose.headPitch,
+          currentPose.headYaw,
+          currentPose.headRoll,
+          "YXZ",
+        );
         tmpQuat.setFromEuler(tmpEuler);
-        headRest.obj.quaternion.copy(headRest.quat).multiply(tmpQuat);
+        applyCharacterSpaceDelta(headRest, tmpQuat);
       }
 
-      // Arms.
-      if (armLRest && armRRest) {
-        const idleSway = shouldAnimate ? Math.sin(elapsed * 2.0) * 0.035 : 0;
-        let waveR = 0;
-        if (shouldAnimate && (isHappy || isLove)) {
-          waveR = 0.52 + Math.sin(elapsed * 9.5) * 0.16;
-        } else if (shouldAnimate && isToolCall) {
-          waveR = 0.2 + Math.sin(elapsed * 6.5) * 0.12;
-        }
-        tmpEuler.set(idleSway, 0, 0);
-        tmpQuat.setFromEuler(tmpEuler);
-        armLRest.obj.quaternion.copy(armLRest.quat).multiply(tmpQuat);
-
-        tmpEuler.set(-waveR * 0.5 - idleSway, 0, waveR);
-        tmpQuat.setFromEuler(tmpEuler);
-        armRRest.obj.quaternion.copy(armRRest.quat).multiply(tmpQuat);
+      if (armLRest) {
+        buildUpperArmDeltaQuat(-1, currentPose.leftArm, tmpQuat);
+        applyCharacterSpaceDelta(armLRest, tmpQuat);
+      }
+      if (armRRest) {
+        buildUpperArmDeltaQuat(1, currentPose.rightArm, tmpQuat);
+        applyCharacterSpaceDelta(armRRest, tmpQuat);
+      }
+      if (forearmLRest) {
+        buildForearmDeltaQuat(-1, currentPose.leftArm, tmpQuat);
+        applyCharacterSpaceDelta(forearmLRest, tmpQuat);
+      }
+      if (forearmRRest) {
+        buildForearmDeltaQuat(1, currentPose.rightArm, tmpQuat);
+        applyCharacterSpaceDelta(forearmRRest, tmpQuat);
       }
     };
 
@@ -1524,17 +1498,23 @@ export function RoomieMascot3D({
           obj.material = Array.isArray(obj.material) ? updated : updated[0];
         });
 
+        cloned.updateMatrixWorld(true);
+
         const rootBone = findBoneNode(cloned, "Root");
         const torsoBone = findBoneNode(cloned, "Torso");
         const headBone = findBoneNode(cloned, "Head");
         const armLBone = findBoneNode(cloned, "UpperArm_L");
         const armRBone = findBoneNode(cloned, "UpperArm_R");
+        const forearmLBone = findBoneNode(cloned, "Forearm_L");
+        const forearmRBone = findBoneNode(cloned, "Forearm_R");
 
-        rootRest = captureRest(rootBone);
-        torsoRest = captureRest(torsoBone);
-        headRest = captureRest(headBone);
-        armLRest = captureRest(armLBone);
-        armRRest = captureRest(armRBone);
+        rootRest = captureBoneRest(rootBone);
+        torsoRest = captureBoneRest(torsoBone);
+        headRest = captureBoneRest(headBone);
+        armLRest = captureBoneRest(armLBone);
+        armRRest = captureBoneRest(armRBone);
+        forearmLRest = captureBoneRest(forearmLBone);
+        forearmRRest = captureBoneRest(forearmRBone);
 
         if (headBone) {
           headBone.add(earHaloL, earHaloR);
