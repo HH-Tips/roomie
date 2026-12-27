@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
+  BookmarkPlus,
   Check,
   ChevronDown,
   Copy,
@@ -9,6 +10,7 @@ import {
   GitBranch,
   GitFork,
   History,
+  MessageSquareDashed,
   Pencil,
   Pin,
   Search,
@@ -59,6 +61,7 @@ interface WorkspaceSidebarProps {
   cwd: string;
   cwdCopied: boolean;
   cwdChangeDisabled?: boolean;
+  isTemporaryCwd?: boolean;
   gitStatus?: GitCwdStatus | null;
   recentCwds?: RecentCwdEntry[];
   favorites?: PinnedFavorite[];
@@ -71,6 +74,7 @@ interface WorkspaceSidebarProps {
   onRemoveRecentCwd?: (path: string) => void;
   onSelectHarness: (harnessId: string) => void;
   onNewChat: () => void;
+  onNewTemporaryChat: () => void;
   items: HistoryItem[];
   activeId: string;
   query: string;
@@ -80,6 +84,7 @@ interface WorkspaceSidebarProps {
   onSelect: (id: string) => void;
   onRename?: (id: string, nextTitle: string) => void;
   onTogglePinChat?: (id: string) => void;
+  onSaveTemporaryChat?: (id: string) => void;
   onForkChat?: (id: string) => void;
   canForkHarness?: (harnessId: string) => boolean;
   onExportChat?: (id: string) => void;
@@ -106,6 +111,7 @@ export function WorkspaceSidebar({
   cwd,
   cwdCopied,
   cwdChangeDisabled = false,
+  isTemporaryCwd = false,
   gitStatus = null,
   recentCwds = [],
   favorites = [],
@@ -118,6 +124,7 @@ export function WorkspaceSidebar({
   onRemoveRecentCwd,
   onSelectHarness,
   onNewChat,
+  onNewTemporaryChat,
   items,
   activeId,
   query,
@@ -127,6 +134,7 @@ export function WorkspaceSidebar({
   onSelect,
   onRename,
   onTogglePinChat,
+  onSaveTemporaryChat,
   onForkChat,
   canForkHarness,
   onExportChat,
@@ -324,7 +332,7 @@ export function WorkspaceSidebar({
       ) {
         return true;
       }
-      if (searchHits !== undefined) {
+      if (searchHits !== undefined && !item.temporary) {
         return Boolean(searchHits[item.id]);
       }
       return item.messages.some((msg) =>
@@ -340,6 +348,7 @@ export function WorkspaceSidebar({
   const remainingCount = Math.max(0, filtered.length - pagedFiltered.length);
 
   const groups: HistoryTimeGroup[] = [
+    "temporary",
     "pinned",
     "today",
     "yesterday",
@@ -348,6 +357,8 @@ export function WorkspaceSidebar({
   ];
   const groupLabel = (group: HistoryTimeGroup) => {
     switch (group) {
+      case "temporary":
+        return t.history.groupTemporary;
       case "pinned":
         return t.history.groupPinned;
       case "today":
@@ -482,7 +493,7 @@ export function WorkspaceSidebar({
                 className="cwd-popover-anchor"
                 data-roomie-select-open={cwdPopoverOpen ? "true" : undefined}
               >
-                <div className={`cwd-pill${cwdCopied ? " is-copied" : ""}${cwdPopoverOpen ? " is-open" : ""}`}>
+                <div className={`cwd-pill${cwdCopied ? " is-copied" : ""}${cwdPopoverOpen ? " is-open" : ""}${isTemporaryCwd ? " is-temporary" : ""}`}>
                   <button
                     type="button"
                     className="cwd-pill-copy-btn"
@@ -532,7 +543,7 @@ export function WorkspaceSidebar({
                       <span className="cwd-popover-current-path" title={cwd}>
                         {cwd}
                       </span>
-                      {onTogglePinCwd && (
+                      {onTogglePinCwd && !isTemporaryCwd && (
                         <button
                           type="button"
                           className={`cwd-popover-icon-btn${currentCwdPinned ? " is-pinned" : ""}`}
@@ -697,20 +708,35 @@ export function WorkspaceSidebar({
           )}
 
           <div className="sidebar-actions">
-            <button
-              type="button"
-              className="sidebar-new-btn"
-              onClick={() => {
-                onNewChat();
-                if (isCompact) onClose();
-              }}
-            >
-              <span className="sidebar-new-btn-left">
-                <SquarePen size={14} aria-hidden="true" />
-                <span>{t.app.newChat}</span>
-              </span>
-              <kbd className="kbd-hint">Ctrl+N</kbd>
-            </button>
+            <div className="sidebar-new-row">
+              <button
+                type="button"
+                className="sidebar-new-btn"
+                onClick={() => {
+                  onNewChat();
+                  if (isCompact) onClose();
+                }}
+              >
+                <span className="sidebar-new-btn-left">
+                  <SquarePen size={14} aria-hidden="true" />
+                  <span>{t.app.newChat}</span>
+                </span>
+                <kbd className="kbd-hint">Ctrl+N</kbd>
+              </button>
+              <button
+                type="button"
+                className="sidebar-temp-btn"
+                title={t.app.newTemporaryChatTitle}
+                aria-label={t.app.newTemporaryChatTitle}
+                onClick={() => {
+                  onNewTemporaryChat();
+                  if (isCompact) onClose();
+                }}
+              >
+                <MessageSquareDashed size={14} aria-hidden="true" />
+                <span>{t.app.newTemporaryChat}</span>
+              </button>
+            </div>
 
             <div className="sidebar-search-wrap">
               <Search
@@ -806,7 +832,7 @@ export function WorkspaceSidebar({
                     return (
                       <div
                         key={item.id}
-                        className={`history-item-row${item.id === activeId ? " is-active" : ""}${isEditing ? " is-editing" : ""}`}
+                        className={`history-item-row${item.id === activeId ? " is-active" : ""}${item.temporary ? " is-temporary" : ""}${isEditing ? " is-editing" : ""}`}
                       >
                         {isEditing ? (
                           <form
@@ -863,6 +889,13 @@ export function WorkspaceSidebar({
                               onClick={() => onSelect(item.id)}
                             >
                               <span className="history-item-title-row">
+                                {item.temporary && (
+                                  <MessageSquareDashed
+                                    size={12}
+                                    className="history-temp-icon"
+                                    aria-hidden="true"
+                                  />
+                                )}
                                 {item.disconnected ? (
                                   <span
                                     className="history-unread-dot"
@@ -889,7 +922,21 @@ export function WorkspaceSidebar({
                               )}
                             </button>
                             <div className="history-item-actions">
-                              {onTogglePinChat && (
+                              {item.temporary && onSaveTemporaryChat && (
+                                <button
+                                  type="button"
+                                  className="history-action-btn is-confirm"
+                                  aria-label={formatMessage(
+                                    t.history.saveTempChatAriaLabel,
+                                    { title: item.title },
+                                  )}
+                                  title={t.app.temporarySaveTitle}
+                                  onClick={() => onSaveTemporaryChat(item.id)}
+                                >
+                                  <BookmarkPlus size={12} aria-hidden="true" />
+                                </button>
+                              )}
+                              {!item.temporary && onTogglePinChat && (
                                 <button
                                   type="button"
                                   className={`history-action-btn${item.pinned ? " is-pinned" : ""}`}

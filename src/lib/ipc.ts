@@ -549,6 +549,23 @@ export const ipc = {
     return invoke<string>("context_default_cwd");
   },
 
+  async createTempCwd(): Promise<string> {
+    if (!isTauriRuntime()) {
+      return "/tmp/roomie-temp/chat-preview";
+    }
+    return invoke<string>("context_create_temp_cwd");
+  },
+
+  async cleanupTempCwd(path: string): Promise<void> {
+    if (!isTauriRuntime() || !path.trim()) return;
+    await invoke<void>("context_cleanup_temp_cwd", { path });
+  },
+
+  async untrackTempCwd(path: string): Promise<void> {
+    if (!isTauriRuntime() || !path.trim()) return;
+    await invoke<void>("context_untrack_temp_cwd", { path });
+  },
+
   async pickDirectory(
     initialDir?: string,
     title?: string,

@@ -13,6 +13,17 @@ mod windows;
 /// Nome canonico del servizio nel keyring del sistema operativo.
 pub const KEYRING_SERVICE: &str = "roomie";
 
+/// Limita i permessi di una directory privata all'utente corrente (`0o700` su Unix).
+/// Best-effort: eventuali errori del filesystem vengono ignorati.
+#[cfg(unix)]
+pub fn restrict_private_dir_permissions(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+}
+
+#[cfg(not(unix))]
+pub fn restrict_private_dir_permissions(_path: &Path) {}
+
 /// Larghezza massima del drawer rispetto al monitor (e larghezza della finestra OS trasparente).
 pub const MAX_WINDOW_WIDTH_PERCENT: f64 = 70.0;
 

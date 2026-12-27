@@ -419,6 +419,21 @@ body.preview-stage .drawer-shell:not(.is-window-mode) .drawer-chassis {
   white-space: nowrap;
 }
 
+.topbar-temp-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--warning-bg);
+  border: 1px dashed var(--warning-border);
+  color: var(--accent-amber-text);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 /* Brand Lockup */
 .brand {
   display: inline-flex;
@@ -1164,6 +1179,16 @@ html.dark .perm-badge.full_auto {
   background: var(--accent-green-soft);
 }
 
+.cwd-pill.is-temporary {
+  border-style: dashed;
+  border-color: var(--warning-border);
+  background: color-mix(in srgb, var(--warning-bg) 55%, var(--bg-panel-low));
+}
+
+.cwd-pill.is-temporary .cwd-pill-icon {
+  color: var(--warning-amber);
+}
+
 .cwd-pill-copy-btn {
   flex: 1 1 auto;
   min-width: 0;
@@ -1345,8 +1370,15 @@ html.dark .perm-badge.full_auto {
   gap: 6px;
 }
 
+.sidebar-new-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .sidebar-new-btn {
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   height: 32px;
   padding: 0 9px;
   border-radius: var(--radius-sm);
@@ -1366,6 +1398,30 @@ html.dark .perm-badge.full_auto {
 .sidebar-new-btn:hover {
   background: var(--bg-surface-hover);
   border-color: var(--border-strong);
+}
+
+.sidebar-temp-btn {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--accent-amber-text);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-state),
+    border-color var(--duration-fast) var(--ease-state);
+}
+
+.sidebar-temp-btn:hover {
+  border-color: var(--warning-amber);
+  background: color-mix(in srgb, var(--warning-bg) 140%, var(--bg-surface));
 }
 
 .sidebar-new-btn-left {
@@ -1495,6 +1551,21 @@ html.dark .perm-badge.full_auto {
 .history-item-row.is-active {
   background: var(--bg-surface);
   border-color: var(--border-default);
+}
+
+.history-item-row.is-temporary {
+  border-style: dashed;
+  border-color: var(--warning-border);
+}
+
+.history-item-row.is-temporary.is-active {
+  background: color-mix(in srgb, var(--warning-bg) 55%, var(--bg-surface));
+  border-color: var(--warning-amber);
+}
+
+.history-temp-icon {
+  color: var(--warning-amber);
+  flex-shrink: 0;
 }
 
 .history-item-row.is-editing {

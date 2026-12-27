@@ -53,6 +53,17 @@ export interface Translations {
     openIn: string;
     openInTitle: string;
     newChat: string;
+    newTemporaryChat: string;
+    newTemporaryChatTitle: string;
+    temporaryChatTitle: string;
+    temporaryBadge: string;
+    temporaryBannerText: string;
+    temporaryEmptyDescPrefix: string;
+    temporarySaveBtn: string;
+    temporarySaveTitle: string;
+    temporaryDiscardBtn: string;
+    temporaryDiscardTitle: string;
+    temporaryChatSavedNotice: string;
     openHistoryAriaLabel: string;
     historyTitle: string;
     toggleSidebarAriaLabel: string;
@@ -72,6 +83,7 @@ export interface Translations {
       sidebar: string;
       history: string;
       newChat: string;
+      tempChat: string;
       settings: string;
       commands: string;
       files: string;
@@ -226,6 +238,7 @@ export interface Translations {
     closeAriaLabel: string;
     searchPlaceholder: string;
     searchAriaLabel: string;
+    groupTemporary: string;
     groupPinned: string;
     groupToday: string;
     groupYesterday: string;
@@ -235,6 +248,7 @@ export interface Translations {
     filterCurrentCwd: string;
     pinChatAriaLabel: string;
     unpinChatAriaLabel: string;
+    saveTempChatAriaLabel: string;
     forkChatAriaLabel: string;
     exportChatAriaLabel: string;
     favoritesLabel: string;
@@ -785,6 +799,17 @@ const en: Translations = {
     openIn: "Open in…",
     openInTitle: "Close ACP and open in external terminal or IDE",
     newChat: "New",
+    newTemporaryChat: "Temp",
+    newTemporaryChatTitle: "New temporary chat (uses a tmp folder, not saved to history — Ctrl+Shift+N)",
+    temporaryChatTitle: "Temporary chat",
+    temporaryBadge: "Temp",
+    temporaryBannerText: "Temporary chat — not saved to history; uses a managed tmp folder.",
+    temporaryEmptyDescPrefix: "Temporary chat (not saved to history). Working directory:",
+    temporarySaveBtn: "Save",
+    temporarySaveTitle: "Keep this conversation in history and preserve its folder",
+    temporaryDiscardBtn: "Discard",
+    temporaryDiscardTitle: "Close this temporary chat and clean up its tmp folder",
+    temporaryChatSavedNotice: "Temporary chat saved to history.",
     openHistoryAriaLabel: "Open chat history",
     historyTitle: "Chat history",
     toggleSidebarAriaLabel: "Toggle sidebar",
@@ -821,6 +846,7 @@ const en: Translations = {
       sidebar: "Sidebar",
       history: "Search",
       newChat: "New chat",
+      tempChat: "Temp chat",
       settings: "Settings",
       commands: "Commands",
       files: "Files",
@@ -996,6 +1022,7 @@ const en: Translations = {
     closeAriaLabel: "Close history",
     searchPlaceholder: "Search chats...",
     searchAriaLabel: "Search history",
+    groupTemporary: "Temporary",
     groupPinned: "Pinned",
     groupToday: "Today",
     groupYesterday: "Yesterday",
@@ -1005,6 +1032,7 @@ const en: Translations = {
     filterCurrentCwd: "This folder",
     pinChatAriaLabel: "Pin chat {title}",
     unpinChatAriaLabel: "Unpin chat {title}",
+    saveTempChatAriaLabel: "Save temporary chat {title} to history",
     forkChatAriaLabel: "Fork chat {title}",
     exportChatAriaLabel: "Export chat {title} as Markdown",
     favoritesLabel: "Presets",
@@ -1572,6 +1600,17 @@ const it: Translations = {
     openIn: "Apri in…",
     openInTitle: "Chiudi ACP e apri in terminale o IDE esterno",
     newChat: "Nuova",
+    newTemporaryChat: "Temp",
+    newTemporaryChatTitle: "Nuova chat temporanea (usa una cartella in tmp, non salvata in cronologia — Ctrl+Shift+N)",
+    temporaryChatTitle: "Chat temporanea",
+    temporaryBadge: "Temp",
+    temporaryBannerText: "Chat temporanea — non salvata in cronologia; usa una cartella gestita in tmp.",
+    temporaryEmptyDescPrefix: "Chat temporanea (non salvata in cronologia). Working directory:",
+    temporarySaveBtn: "Salva",
+    temporarySaveTitle: "Mantieni questa conversazione in cronologia e conserva la cartella",
+    temporaryDiscardBtn: "Elimina",
+    temporaryDiscardTitle: "Chiudi la chat temporanea e pulisci la cartella in tmp",
+    temporaryChatSavedNotice: "Chat temporanea salvata in cronologia.",
     openHistoryAriaLabel: "Apri cronologia chat",
     historyTitle: "Cronologia chat",
     toggleSidebarAriaLabel: "Mostra/nascondi barra laterale",
@@ -1608,6 +1647,7 @@ const it: Translations = {
       sidebar: "Barra laterale",
       history: "Cerca",
       newChat: "Nuova chat",
+      tempChat: "Chat temp",
       settings: "Impostazioni",
       commands: "Comandi",
       files: "File",
@@ -1783,6 +1823,7 @@ const it: Translations = {
     closeAriaLabel: "Chiudi cronologia",
     searchPlaceholder: "Cerca chat...",
     searchAriaLabel: "Cerca nella cronologia",
+    groupTemporary: "Temporanee",
     groupPinned: "Fissate",
     groupToday: "Oggi",
     groupYesterday: "Ieri",
@@ -1792,6 +1833,7 @@ const it: Translations = {
     filterCurrentCwd: "Questa cartella",
     pinChatAriaLabel: "Fissa chat {title}",
     unpinChatAriaLabel: "Rimuovi pin da {title}",
+    saveTempChatAriaLabel: "Salva chat temporanea {title} in cronologia",
     forkChatAriaLabel: "Dirama chat {title}",
     exportChatAriaLabel: "Esporta chat {title} in Markdown",
     favoritesLabel: "Preset",

@@ -263,6 +263,7 @@ pub struct AppState {
     pub stt_config: Mutex<SttConfig>,
     config_io_lock: Mutex<()>,
     history_io_lock: Mutex<()>,
+    temp_chat_dirs: Mutex<std::collections::BTreeSet<PathBuf>>,
     config_file: Option<PathBuf>,
     skills_dir: Option<PathBuf>,
     mascots_dir: Option<PathBuf>,
@@ -305,6 +306,7 @@ impl AppState {
             stt_config: Mutex::new(loaded.stt),
             config_io_lock: Mutex::new(()),
             history_io_lock: Mutex::new(()),
+            temp_chat_dirs: Mutex::new(std::collections::BTreeSet::new()),
             config_file: Some(paths.config_file),
             skills_dir: Some(paths.skills_dir),
             mascots_dir: Some(paths.mascots_dir),
@@ -350,19 +352,76 @@ impl AppState {
         crate::storage::load_history_json(path)
     }
 
+    pub fn create_temp_chat_dir(&self) -> AppResult<String> {
+        let dir = crate::context::create_temp_chat_dir()?;
+        let mut guard = self
+            .temp_chat_dirs
+            .lock()
+            .map_err(|_| AppError::State("mutex temp_chat_dirs corrotto".into()))?;
+        guard.insert(dir.clone());
+        Ok(dir.to_string_lossy().into_owned())
+    }
+
+    pub fn cleanup_temp_chat_dir(&self, path: &str) -> AppResult<()> {
+        let target = PathBuf::from(path);
+        let canonical = target.canonicalize().ok();
+        {
+            let mut guard = self
+                .temp_chat_dirs
+                .lock()
+                .map_err(|_| AppError::State("mutex temp_chat_dirs corrotto".into()))?;
+            guard.remove(&target);
+            if let Some(ref canon) = canonical {
+                guard.remove(canon);
+            }
+        }
+        crate::context::cleanup_temp_chat_dir(&target)
+    }
+
+    pub fn untrack_temp_chat_dir(&self, path: &str) -> AppResult<()> {
+        let target = PathBuf::from(path);
+        let canonical = target.canonicalize().ok();
+        let mut guard = self
+            .temp_chat_dirs
+            .lock()
+            .map_err(|_| AppError::State("mutex temp_chat_dirs corrotto".into()))?;
+        guard.remove(&target);
+        if let Some(ref canon) = canonical {
+            guard.remove(canon);
+        }
+        Ok(())
+    }
+
+    pub fn cleanup_all_temp_chat_dirs(&self) {
+        let dirs: Vec<PathBuf> = {
+            let Ok(mut guard) = self.temp_chat_dirs.lock() else {
+                return;
+            };
+            std::mem::take(&mut *guard).into_iter().collect()
+        };
+        for dir in dirs {
+            let _ = crate::context::cleanup_temp_chat_dir(&dir);
+        }
+    }
+
     pub fn save_history(&self, items: &[serde_json::Value]) -> AppResult<()> {
         let _io_guard = self
             .history_io_lock
             .lock()
             .map_err(|_| AppError::State("mutex history_io_lock corrotto".into()))?;
+        let persistent_items: Vec<serde_json::Value> = items
+            .iter()
+            .filter(|item| item.get("temporary").and_then(serde_json::Value::as_bool) != Some(true))
+            .cloned()
+            .collect();
         #[cfg(feature = "sqlite")]
         if let Some(ref db_path) = self.roomie_db {
-            return crate::storage::db::save_history_sqlite(db_path, items);
+            return crate::storage::db::save_history_sqlite(db_path, &persistent_items);
         }
         let Some(ref path) = self.history_file else {
             return Ok(());
         };
-        crate::storage::save_history_json(path, items)
+        crate::storage::save_history_json(path, &persistent_items)
     }
 
     pub fn search_history(
@@ -1279,5 +1338,58 @@ mod tests {
             .unwrap()
             .expect("should emit on transition to false");
         assert!(!exited.is_fullscreen_suppressed);
+    }
+
+    #[test]
+    fn temp_chat_dirs_track_untrack_and_cleanup_all() {
+        let state = AppState::default();
+        let kept = state.create_temp_chat_dir().expect("create kept temp dir");
+        let removed = state.create_temp_chat_dir().expect("create removed temp dir");
+        let kept_path = PathBuf::from(&kept);
+        let removed_path = PathBuf::from(&removed);
+        assert!(kept_path.is_dir());
+        assert!(removed_path.is_dir());
+
+        state.untrack_temp_chat_dir(&kept).expect("untrack kept");
+        state.cleanup_all_temp_chat_dirs();
+        assert!(kept_path.is_dir(), "untracked dir must survive cleanup_all");
+        assert!(!removed_path.exists(), "tracked dir must be deleted on cleanup_all");
+
+        let _ = crate::context::cleanup_temp_chat_dir(&kept_path);
+    }
+
+    #[test]
+    fn save_history_filters_out_temporary_sessions() {
+        let base = std::env::temp_dir().join(format!(
+            "roomie-drawer-history-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&base).expect("mkdir test base");
+        let history_file = base.join("history.json");
+        let state = AppState {
+            history_file: Some(history_file.clone()),
+            ..AppState::default()
+        };
+
+        let items = vec![
+            serde_json::json!({
+                "id": "persist-1",
+                "title": "Saved chat",
+                "temporary": false,
+                "messages": [{ "id": "m1", "role": "user", "content": "hi" }]
+            }),
+            serde_json::json!({
+                "id": "temp-1",
+                "title": "Temp chat",
+                "temporary": true,
+                "messages": [{ "id": "m2", "role": "user", "content": "secret" }]
+            }),
+        ];
+        state.save_history(&items).expect("save history");
+        let loaded = state.load_history().expect("load history");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].get("id").and_then(|v| v.as_str()), Some("persist-1"));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

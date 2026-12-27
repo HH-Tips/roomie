@@ -178,6 +178,10 @@ export interface HistoryItem {
   contextDirtyHarnesses?: string[];
   /** Opt-in per singola chat: abilita il tool MCP `capture_screen` (disattivato di default). */
   screenCaptureEnabled?: boolean;
+  /** Chat temporanea: non viene salvata su `roomie.db` / `history.json`. */
+  temporary?: boolean;
+  /** Directory temporanea gestita da `roomie` assegnata alla chat temporanea. */
+  tempCwd?: string;
   messages: ChatMessage[];
 }
 

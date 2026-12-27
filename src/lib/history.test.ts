@@ -3,6 +3,7 @@ import { MAX_PERSISTED_PREVIEW_CHARS } from "@/lib/attachments";
 import {
   buildConversationContextHint,
   classifyHistoryGroup,
+  createEmptySession,
   sanitizeHistoryForPersistence,
   sortHarnessesByOrder,
   summarizeTitle,
@@ -142,5 +143,32 @@ describe("history helpers", () => {
     expect(classifyHistoryGroup({ ...base, updatedAt: now - day }, now)).toBe("yesterday");
     expect(classifyHistoryGroup({ ...base, updatedAt: now - 4 * day }, now)).toBe("last7Days");
     expect(classifyHistoryGroup({ ...base, updatedAt: now - 14 * day }, now)).toBe("older");
+    expect(classifyHistoryGroup({ ...base, temporary: true, pinned: true, updatedAt: now }, now)).toBe("temporary");
+  });
+
+  it("excludes temporary chats from persistence and creates them with tempCwd", () => {
+    const temp = createEmptySession("opencode", "/tmp/roomie-temp/chat-abcd", "en", {
+      temporary: true,
+      tempCwd: "/tmp/roomie-temp/chat-abcd",
+    });
+    expect(temp.temporary).toBe(true);
+    expect(temp.tempCwd).toBe("/tmp/roomie-temp/chat-abcd");
+    expect(temp.cwd).toBe("/tmp/roomie-temp/chat-abcd");
+    expect(temp.title).toBe("Temporary chat");
+
+    const persistent: HistoryItem = {
+      ...createEmptySession("opencode", "/home/user/project", "en"),
+      id: "persist-1",
+      messages: [{ id: "m1", role: "user", content: "keep me", timestamp: "10:00" }],
+    };
+    const tempWithMsg: HistoryItem = {
+      ...temp,
+      messages: [{ id: "m2", role: "user", content: "drop me", timestamp: "10:01" }],
+    };
+    const sanitized = sanitizeHistoryForPersistence([persistent, tempWithMsg]);
+    expect(sanitized).toHaveLength(1);
+    expect(sanitized[0].id).toBe("persist-1");
+    expect("temporary" in sanitized[0]).toBe(false);
+    expect("tempCwd" in sanitized[0]).toBe(false);
   });
 });

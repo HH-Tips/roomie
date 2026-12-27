@@ -118,6 +118,7 @@ To share global configuration, MCP servers, and existing authentication with ter
 
 ### 5.1 Working Directory (`cwd`)
 * **Default:** `$HOME` (Linux) / `%USERPROFILE%` (Windows), overridable in Settings.
+* **Temporary Chats:** Temporary (non-persisted) chats default to a dedicated managed subdirectory under the OS temp folder (`<temp>/roomie-temp/chat-<id>`), cleaned up on close/prune and app exit unless promoted to persistent history.
 * **Quick Picker:** Header selector with recent and pinned directories.
 * **ACP Constraint:** `cwd` is always validated and passed as an **absolute path**.
 

@@ -47,6 +47,21 @@ pub fn context_default_cwd() -> AppResult<String> {
 }
 
 #[tauri::command]
+pub fn context_create_temp_cwd(state: State<'_, Arc<AppState>>) -> AppResult<String> {
+    state.create_temp_chat_dir()
+}
+
+#[tauri::command]
+pub fn context_cleanup_temp_cwd(state: State<'_, Arc<AppState>>, path: String) -> AppResult<()> {
+    state.cleanup_temp_chat_dir(&path)
+}
+
+#[tauri::command]
+pub fn context_untrack_temp_cwd(state: State<'_, Arc<AppState>>, path: String) -> AppResult<()> {
+    state.untrack_temp_chat_dir(&path)
+}
+
+#[tauri::command]
 pub async fn context_pick_directory(
     window: WebviewWindow,
     state: State<'_, Arc<AppState>>,

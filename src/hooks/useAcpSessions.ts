@@ -169,6 +169,7 @@ export function useAcpSessions({
   const liveToThreadRef = useRef<Record<string, string>>({});
   const pendingAvailableCommandsRef = useRef<Record<string, AvailableCommand[]>>({});
   const preconnectAttemptedRef = useRef<Set<string>>(new Set());
+  const creatingTempChatRef = useRef(false);
 
   const clearCompletedGlobalTimer = () => {
     if (completedTimerRef.current !== null) {
@@ -735,21 +736,54 @@ export function useAcpSessions({
     }
   };
 
-  const handleNewChat = (harnessId?: string) => {
+  const cleanupTempDirIfUnused = (
+    tempCwd: string | undefined,
+    remaining: HistoryItem[],
+  ) => {
+    if (!tauriConnected || !tempCwd) return;
+    if (remaining.some((s) => s.tempCwd === tempCwd)) return;
+    void ipc.cleanupTempCwd(tempCwd).catch(() => undefined);
+  };
+
+  const pruneEmptyThreads = (
+    prev: HistoryItem[],
+    keepId?: string,
+  ): { kept: HistoryItem[]; removed: HistoryItem[] } => {
+    const kept: HistoryItem[] = [];
+    const removed: HistoryItem[] = [];
+    for (const s of prev) {
+      if (s.id !== keepId && s.messages.length === 0 && !s.isRunning) {
+        removed.push(s);
+      } else {
+        kept.push(s);
+      }
+    }
+    return { kept, removed };
+  };
+
+  const closeRemovedEmptyThreads = (removed: HistoryItem[], kept: HistoryItem[]) => {
+    for (const s of removed) {
+      const liveId = acpSessionIdsRef.current[s.id];
+      if (liveId && tauriConnected) {
+        void ipc.closeSession(liveId).catch(() => undefined);
+        delete liveToThreadRef.current[liveId];
+      }
+      delete acpSessionIdsRef.current[s.id];
+      cleanupTempDirIfUnused(s.tempCwd, kept);
+    }
+  };
+
+  const resolveTargetHarnessId = (harnessId?: string): string => {
     const disabledSet = new Set(settings.disabledHarnesses ?? []);
     const fallbackHarness =
       orderedHarnesses.find((h) => h.available && !disabledSet.has(h.id))?.id ??
       orderedHarnesses.find((h) => !disabledSet.has(h.id))?.id ??
       activeThread.harnessId;
     const requested = harnessId ?? activeThread.harnessId;
-    const targetHarness =
-      harnessId || !disabledSet.has(requested) ? requested : fallbackHarness;
+    return harnessId || !disabledSet.has(requested) ? requested : fallbackHarness;
+  };
 
-    const fresh = createEmptySession(
-      targetHarness,
-      settings.defaultCwd || activeThread.cwd,
-      languageRef.current,
-    );
+  const hydrateFreshSessionConfig = (fresh: HistoryItem, targetHarness: string) => {
     const cached =
       lastHarnessConfigRef.current[targetHarness] ??
       (activeThread.harnessId === targetHarness &&
@@ -768,26 +802,89 @@ export function useAcpSessions({
     } else if (latestSettingsRef.current.lastModels?.[targetHarness]) {
       fresh.modelId = latestSettingsRef.current.lastModels[targetHarness];
     }
+  };
 
-    setHistory((prev) => {
-      const pruned = prev.filter((s) => {
-        if (s.messages.length === 0 && !s.isRunning) {
-          const liveId = acpSessionIdsRef.current[s.id];
-          if (liveId && tauriConnected) {
-            void ipc.closeSession(liveId).catch(() => undefined);
-            delete liveToThreadRef.current[liveId];
-          }
-          delete acpSessionIdsRef.current[s.id];
-          return false;
-        }
-        return true;
-      });
-      return [fresh, ...pruned];
-    });
+  const handleNewChat = (harnessId?: string) => {
+    const targetHarness = resolveTargetHarnessId(harnessId);
+    const fallbackCwd =
+      settings.defaultCwd ||
+      defaultCwdRef.current ||
+      (activeThread.temporary ? "" : activeThread.cwd);
+
+    const fresh = createEmptySession(
+      targetHarness,
+      fallbackCwd,
+      languageRef.current,
+    );
+    hydrateFreshSessionConfig(fresh, targetHarness);
+
+    const { kept, removed } = pruneEmptyThreads(historyRef.current);
+    closeRemovedEmptyThreads(removed, [fresh, ...kept]);
+    setHistory([fresh, ...kept]);
     setActiveHistoryId(fresh.id);
     if (isCompactViewport) setSidebarOpen(false);
     setActiveTab("chat");
     window.setTimeout(() => inputRef.current?.focus(), 40);
+  };
+
+  const handleNewTemporaryChat = async (harnessId?: string) => {
+    if (creatingTempChatRef.current) return;
+    creatingTempChatRef.current = true;
+    try {
+      const targetHarness = resolveTargetHarnessId(harnessId);
+      const tempDir = await ipc.createTempCwd();
+      const fresh = createEmptySession(
+        targetHarness,
+        tempDir,
+        languageRef.current,
+        { temporary: true, tempCwd: tempDir },
+      );
+      hydrateFreshSessionConfig(fresh, targetHarness);
+
+      const { kept, removed } = pruneEmptyThreads(historyRef.current);
+      closeRemovedEmptyThreads(removed, [fresh, ...kept]);
+      setHistory([fresh, ...kept]);
+      setActiveHistoryId(fresh.id);
+      if (isCompactViewport) setSidebarOpen(false);
+      setActiveTab("chat");
+      window.setTimeout(() => inputRef.current?.focus(), 40);
+    } catch (err) {
+      flashNotice(formatIpcError(err));
+    } finally {
+      creatingTempChatRef.current = false;
+    }
+  };
+
+  const handleSaveTemporarySession = (id: string) => {
+    const target = historyRef.current.find((s) => s.id === id);
+    if (!target?.temporary) return;
+    const savedTempCwd = target.tempCwd;
+    if (savedTempCwd && tauriConnected) {
+      void ipc.untrackTempCwd(savedTempCwd).catch(() => undefined);
+    }
+    const now = Date.now();
+    setHistory((prev) =>
+      prev.map((s) => {
+        if (s.id === id) {
+          return { ...s, temporary: false, tempCwd: undefined, updatedAt: now };
+        }
+        if (savedTempCwd && s.tempCwd === savedTempCwd) {
+          return { ...s, tempCwd: undefined };
+        }
+        return s;
+      }),
+    );
+    flashNotice(getTranslations(languageRef.current).app.temporaryChatSavedNotice);
+  };
+
+  const handleSelectSession = (id: string) => {
+    const { kept, removed } = pruneEmptyThreads(historyRef.current, id);
+    closeRemovedEmptyThreads(removed, kept);
+    setActiveHistoryId(id);
+    setHistory(kept.map((s) => (s.id === id ? { ...s, unread: false } : s)));
+    if (isCompactViewport) {
+      setSidebarOpen(false);
+    }
   };
 
   const handleSelectHarness = (harnessId: string) => {
@@ -990,13 +1087,23 @@ export function useAcpSessions({
       delete next[id];
       return next;
     });
+    const currentHistory = historyRef.current;
+    const closed = currentHistory.find((s) => s.id === id);
+    const remaining = currentHistory.filter((s) => s.id !== id);
+    cleanupTempDirIfUnused(closed?.tempCwd, remaining);
+
     setHistory((prev) => {
       const next = prev.filter((s) => s.id !== id);
       if (next.length === 0) {
-        const closed = prev.find((s) => s.id === id);
+        const closedPrev = prev.find((s) => s.id === id);
+        const fallbackCwd =
+          latestSettingsRef.current.defaultCwd ||
+          defaultCwdRef.current ||
+          (closedPrev?.temporary ? "" : closedPrev?.cwd) ||
+          "";
         const fresh = createEmptySession(
-          closed?.harnessId ?? "opencode",
-          latestSettingsRef.current.defaultCwd || closed?.cwd || "",
+          closedPrev?.harnessId ?? "opencode",
+          fallbackCwd,
           languageRef.current,
         );
         setActiveHistoryId(fresh.id);
@@ -1931,6 +2038,9 @@ export function useAcpSessions({
     liveToThreadRef,
     preconnectAttemptedRef,
     handleNewChat,
+    handleNewTemporaryChat,
+    handleSaveTemporarySession,
+    handleSelectSession,
     handleSelectHarness,
     handlePreconnectSession,
     handleCloseSession,

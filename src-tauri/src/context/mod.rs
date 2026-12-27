@@ -104,6 +104,92 @@ pub fn inspect_git_status(cwd: &Path) -> Option<GitCwdStatus> {
     Some(GitCwdStatus { branch, dirty })
 }
 
+/// Nome della directory radice sotto `std::env::temp_dir()` usata per le chat temporanee.
+pub const TEMP_CHAT_ROOT_DIR_NAME: &str = "roomie-temp";
+const TEMP_CHAT_DIR_PREFIX: &str = "chat-";
+
+/// Restituisce la directory radice per le working directory delle chat temporanee.
+pub fn temp_chats_root_dir() -> PathBuf {
+    std::env::temp_dir().join(TEMP_CHAT_ROOT_DIR_NAME)
+}
+
+/// Crea una nuova directory temporanea dedicata sotto `<temp>/roomie-temp/chat-<id>`.
+pub fn create_temp_chat_dir() -> AppResult<PathBuf> {
+    let root = temp_chats_root_dir();
+    fs::create_dir_all(&root)?;
+    crate::platform::restrict_private_dir_permissions(&root);
+
+    for _ in 0..8 {
+        let short_id = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = root.join(format!("{TEMP_CHAT_DIR_PREFIX}{short_id}"));
+        match fs::create_dir(&dir) {
+            Ok(()) => {
+                crate::platform::restrict_private_dir_permissions(&dir);
+                return validate_absolute_cwd(&dir);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err.into()),
+        }
+    }
+
+    Err(AppError::Context(
+        "impossibile creare una cartella temporanea univoca per la chat".into(),
+    ))
+}
+
+/// Rimuove in sicurezza una directory gestita di chat temporanea sotto `<temp>/roomie-temp/chat-*`.
+/// Rifiuta symlink, directory non valide o percorsi esterni alla radice `roomie-temp`.
+pub fn cleanup_temp_chat_dir(path: &Path) -> AppResult<()> {
+    if !path.is_absolute() {
+        return Err(AppError::Validation(
+            "la cartella temporanea deve essere un percorso assoluto".into(),
+        ));
+    }
+
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
+
+    if meta.file_type().is_symlink() {
+        return Err(AppError::Validation(
+            "rifiutata rimozione di un symlink come cartella temporanea".into(),
+        ));
+    }
+    if !meta.is_dir() {
+        return Err(AppError::Validation(format!(
+            "'{}' non è una directory temporanea",
+            path.display()
+        )));
+    }
+
+    let root = match temp_chats_root_dir().canonicalize() {
+        Ok(r) => r,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(AppError::Validation(
+                "la cartella indicata non appartiene a roomie-temp".into(),
+            ));
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let target = path.canonicalize()?;
+    let valid_parent = target.parent() == Some(root.as_path());
+    let valid_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with(TEMP_CHAT_DIR_PREFIX));
+    if !valid_parent || !valid_name {
+        return Err(AppError::Validation(format!(
+            "percorso fuori dal perimetro consentito delle chat temporanee: '{}'",
+            path.display()
+        )));
+    }
+
+    fs::remove_dir_all(&target)?;
+    Ok(())
+}
+
 /// Restituisce la directory home di default (`$HOME` su Linux, `%USERPROFILE%` su Windows).
 pub fn default_cwd() -> AppResult<PathBuf> {
     let var_name = crate::platform::home_env_var();
@@ -1085,5 +1171,44 @@ mod tests {
         assert!(!found.contains(&"sub/tmp/a.cache".to_string()));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn temp_chat_dir_create_and_guarded_cleanup() {
+        let root = temp_chats_root_dir();
+        let dir = create_temp_chat_dir().expect("create temp chat dir");
+        assert!(dir.is_absolute());
+        assert!(dir.is_dir());
+        assert_eq!(dir.parent(), Some(root.canonicalize().expect("root canon").as_path()));
+        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        assert!(name.starts_with(TEMP_CHAT_DIR_PREFIX), "unexpected name: {name}");
+
+        // Non-empty directory cleanup succeeds and is idempotent.
+        fs::write(dir.join("scratch.txt"), "hello").expect("write scratch");
+        cleanup_temp_chat_dir(&dir).expect("cleanup created temp dir");
+        assert!(!dir.exists());
+        cleanup_temp_chat_dir(&dir).expect("idempotent cleanup on missing dir");
+
+        // Rejects temp_dir(), root, relative paths, and outside dirs.
+        assert!(cleanup_temp_chat_dir(&std::env::temp_dir()).is_err());
+        assert!(cleanup_temp_chat_dir(&root).is_err());
+        assert!(cleanup_temp_chat_dir(Path::new("relative/chat-1234")).is_err());
+        let outside = make_temp_dir("outside-temp-chat");
+        assert!(cleanup_temp_chat_dir(&outside).is_err());
+        assert!(outside.exists());
+        let _ = fs::remove_dir_all(&outside);
+
+        // Rejects symlinks pointing to another directory.
+        #[cfg(unix)]
+        {
+            let target = make_temp_dir("symlink-target");
+            let link = root.join(format!("{TEMP_CHAT_DIR_PREFIX}symlink-test"));
+            let _ = fs::remove_file(&link);
+            std::os::unix::fs::symlink(&target, &link).expect("create symlink");
+            assert!(cleanup_temp_chat_dir(&link).is_err());
+            assert!(target.exists());
+            let _ = fs::remove_file(&link);
+            let _ = fs::remove_dir_all(&target);
+        }
     }
 }

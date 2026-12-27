@@ -30,6 +30,7 @@ export function nowTime(language: Language = DEFAULT_LANGUAGE): string {
 }
 
 export type HistoryTimeGroup =
+  | "temporary"
   | "pinned"
   | "today"
   | "yesterday"
@@ -47,6 +48,7 @@ export function classifyHistoryGroup(
   item: HistoryItem,
   nowMs: number = Date.now(),
 ): HistoryTimeGroup {
+  if (item.temporary) return "temporary";
   if (item.pinned) return "pinned";
   const ts =
     item.updatedAt ?? item.createdAt ?? extractTimestampFromSessionId(item.id);
@@ -70,19 +72,23 @@ export function createEmptySession(
   harnessId: string,
   cwd: string,
   language: Language = DEFAULT_LANGUAGE,
+  options?: { temporary?: boolean; tempCwd?: string },
 ): HistoryItem {
   const { app } = getTranslations(language);
   const now = Date.now();
+  const isTemporary = Boolean(options?.temporary);
   return {
     id: `session-${now}-${Math.random().toString(36).slice(2, 6)}`,
     group: "Oggi",
-    title: app.newSessionTitle,
+    title: isTemporary ? app.temporaryChatTitle : app.newSessionTitle,
     meta: formatMessage(app.newSessionMeta, { harness: harnessId }),
     harnessId,
     modelId: "",
     cwd,
     createdAt: now,
     updatedAt: now,
+    ...(isTemporary ? { temporary: true } : {}),
+    ...(isTemporary && options?.tempCwd ? { tempCwd: options.tempCwd } : {}),
     configOptions: [],
     availableCommands: [],
     messages: [],
@@ -285,32 +291,35 @@ export function sanitizeHistoryForPersistence(
   items: HistoryItem[],
 ): HistoryItem[] {
   return items
-    .filter((item) => item.messages.length > 0)
-    .map((item) => ({
-      ...item,
-      isRunning: false,
-      // Non persistere snapshot di configOptions (es. elenco modelli): vanno sempre
-      // letti live dall'harness ACP per evitare voci obsolete dopo modifiche a config/provider.
-      configOptions: undefined,
-      messages: item.messages.map((msg) => ({
-        ...msg,
-        streaming: false,
-        loadingLabel: undefined,
-        ...(msg.attachments && msg.attachments.length > 0
-          ? {
-              attachments: msg.attachments.map((att) => {
-                if (typeof att === "string") return att;
-                if (
-                  att.previewDataUrl &&
-                  att.previewDataUrl.length > MAX_PERSISTED_PREVIEW_CHARS
-                ) {
-                  const { previewDataUrl: _drop, ...rest } = att;
-                  return rest;
-                }
-                return att;
-              }),
-            }
-          : {}),
-      })),
-    }));
+    .filter((item) => !item.temporary && item.messages.length > 0)
+    .map((item) => {
+      const { temporary: _temporary, tempCwd: _tempCwd, ...persistedItem } = item;
+      return {
+        ...persistedItem,
+        isRunning: false,
+        // Non persistere snapshot di configOptions (es. elenco modelli): vanno sempre
+        // letti live dall'harness ACP per evitare voci obsolete dopo modifiche a config/provider.
+        configOptions: undefined,
+        messages: item.messages.map((msg) => ({
+          ...msg,
+          streaming: false,
+          loadingLabel: undefined,
+          ...(msg.attachments && msg.attachments.length > 0
+            ? {
+                attachments: msg.attachments.map((att) => {
+                  if (typeof att === "string") return att;
+                  if (
+                    att.previewDataUrl &&
+                    att.previewDataUrl.length > MAX_PERSISTED_PREVIEW_CHARS
+                  ) {
+                    const { previewDataUrl: _drop, ...rest } = att;
+                    return rest;
+                  }
+                  return att;
+                }),
+              }
+            : {}),
+        })),
+      };
+    });
 }

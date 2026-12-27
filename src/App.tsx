@@ -16,6 +16,7 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUpRight,
+  BookmarkPlus,
   Bug,
   ChevronUp,
   Command,
@@ -28,6 +29,7 @@ import {
   ListPlus,
   Loader2,
   MessageSquare,
+  MessageSquareDashed,
   Mic,
   Monitor,
   MonitorOff,
@@ -44,6 +46,7 @@ import {
   Square,
   Star,
   Terminal,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -491,6 +494,9 @@ export function App() {
     liveToThreadRef,
     preconnectAttemptedRef,
     handleNewChat,
+    handleNewTemporaryChat,
+    handleSaveTemporarySession,
+    handleSelectSession,
     handleSelectHarness,
     handlePreconnectSession,
     handleCloseSession,
@@ -1603,6 +1609,15 @@ export function App() {
         setCommandPaletteOpen((prev) => !prev);
         return;
       }
+      if (mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        if (activeTab === "settings" && settingsPanelRef.current) {
+          settingsPanelRef.current.requestLeave(() => void handleNewTemporaryChat());
+        } else {
+          void handleNewTemporaryChat();
+        }
+        return;
+      }
       if (mod && !e.altKey && !e.shiftKey) {
         const lower = e.key.toLowerCase();
         if (lower === "k") {
@@ -2686,6 +2701,13 @@ export function App() {
         onSelect: () => handleNewChat(),
       },
       {
+        id: "act-new-temp-chat",
+        group: t.palette.groups.actions,
+        title: t.app.temporaryChatTitle,
+        shortcut: "Ctrl+Shift+N",
+        onSelect: () => void handleNewTemporaryChat(),
+      },
+      {
         id: "act-settings",
         group: t.palette.groups.actions,
         title: t.app.tabSettings,
@@ -2712,6 +2734,24 @@ export function App() {
         onSelect: () => void handleCyclePermission(),
       },
     ];
+    if (activeThread.temporary) {
+      if (activeThread.messages.length > 0) {
+        list.push({
+          id: "act-save-temp-chat",
+          group: t.palette.groups.actions,
+          title: t.app.temporarySaveBtn,
+          subtitle: t.app.temporarySaveTitle,
+          onSelect: () => handleSaveTemporarySession(activeThread.id),
+        });
+      }
+      list.push({
+        id: "act-discard-temp-chat",
+        group: t.palette.groups.actions,
+        title: t.app.temporaryDiscardBtn,
+        subtitle: t.app.temporaryDiscardTitle,
+        onSelect: () => handleCloseSession(activeThread.id),
+      });
+    }
     if (!isNormalWindow) {
       list.push({
         id: "act-pin",
@@ -2774,7 +2814,7 @@ export function App() {
         id: `chat-${chat.id}`,
         group: t.palette.groups.chats,
         title: chat.title,
-        subtitle: `${chat.harnessId} · ${chat.cwd}`,
+        subtitle: `${chat.temporary ? `${t.app.temporaryBadge} · ` : ""}${chat.harnessId} · ${chat.cwd}`,
         onSelect: () => {
           setActiveHistoryId(chat.id);
           setActiveTab("chat");
@@ -2999,6 +3039,15 @@ export function App() {
                 <h1 className="topbar-thread-title" title={activeThread.title}>
                   {activeThread.title}
                 </h1>
+                {activeThread.temporary && (
+                  <span
+                    className="topbar-temp-pill"
+                    title={t.app.temporaryBannerText}
+                  >
+                    <MessageSquareDashed size={11} aria-hidden="true" />
+                    <span>{t.app.temporaryBadge}</span>
+                  </span>
+                )}
                 {!sidebarOpen && (
                   <span className="topbar-harness-pill">
                     {activeHarness?.displayName ?? activeThread.harnessId}
@@ -3095,6 +3144,11 @@ export function App() {
                 cwd={activeThread.cwd || settings.defaultCwd || ""}
                 cwdCopied={cwdCopied}
                 cwdChangeDisabled={activeThread.isRunning || isPickingCwd}
+                isTemporaryCwd={Boolean(
+                  activeThread.temporary &&
+                  activeThread.tempCwd &&
+                  activeThread.cwd === activeThread.tempCwd,
+                )}
                 gitStatus={gitStatus}
                 recentCwds={recentCwds}
                 favorites={favorites}
@@ -3124,36 +3178,17 @@ export function App() {
                 onChangeCwd={() => void handleChangeCwd()}
                 onSelectHarness={(harnessId) => handleSelectHarness(harnessId)}
                 onNewChat={() => handleNewChat()}
+                onNewTemporaryChat={() => void handleNewTemporaryChat()}
                 items={history}
                 activeId={activeThread.id}
                 query={historyQuery}
                 searchHits={historySearchHits}
                 searchFocusTick={searchFocusTick}
                 onQueryChange={setHistoryQuery}
-                onSelect={(id) => {
-                  setActiveHistoryId(id);
-                  setHistory((prev) =>
-                    prev
-                      .filter((s) => {
-                        if (s.id !== id && s.messages.length === 0 && !s.isRunning) {
-                          const liveId = acpSessionIdsRef.current[s.id];
-                          if (liveId && tauriConnected) {
-                            void ipc.closeSession(liveId).catch(() => undefined);
-                            delete liveToThreadRef.current[liveId];
-                          }
-                          delete acpSessionIdsRef.current[s.id];
-                          return false;
-                        }
-                        return true;
-                      })
-                      .map((s) => (s.id === id ? { ...s, unread: false } : s)),
-                  );
-                  if (isCompactViewport) {
-                    setSidebarOpen(false);
-                  }
-                }}
+                onSelect={handleSelectSession}
                 onRename={handleRenameSession}
                 onTogglePinChat={handleTogglePinSession}
+                onSaveTemporaryChat={handleSaveTemporarySession}
                 onForkChat={(id) => void handleForkSession(id)}
                 canForkHarness={(hid) =>
                   Boolean(
@@ -3170,6 +3205,34 @@ export function App() {
               />
 
               <div className="chat-main">
+                {activeThread.temporary && activeThread.messages.length > 0 && (
+                  <div className="temp-chat-banner" role="status">
+                    <span className="temp-chat-banner-left">
+                      <MessageSquareDashed size={13} aria-hidden="true" />
+                      <span>{t.app.temporaryBannerText}</span>
+                    </span>
+                    <div className="temp-chat-banner-actions">
+                      <button
+                        type="button"
+                        className="temp-chat-banner-btn is-save"
+                        title={t.app.temporarySaveTitle}
+                        onClick={() => handleSaveTemporarySession(activeThread.id)}
+                      >
+                        <BookmarkPlus size={12} aria-hidden="true" />
+                        <span>{t.app.temporarySaveBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="temp-chat-banner-btn is-discard"
+                        title={t.app.temporaryDiscardTitle}
+                        onClick={() => handleCloseSession(activeThread.id)}
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
+                        <span>{t.app.temporaryDiscardBtn}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div className="messages-feed-wrap">
                   <div
                     ref={feedRef}
@@ -3188,6 +3251,12 @@ export function App() {
                             interactive={drawerState.isOpen}
                           />
                         </div>
+                        {activeThread.temporary && (
+                          <span className="chat-empty-temp-pill">
+                            <MessageSquareDashed size={12} aria-hidden="true" />
+                            <span>{t.app.temporaryChatTitle}</span>
+                          </span>
+                        )}
                         <h2 className="chat-empty-title">
                           {activeHarness?.displayName ?? activeThread.harnessId}
                         </h2>
@@ -3203,6 +3272,11 @@ export function App() {
                               {t.app.binaryNotFoundPrefix}{" "}
                               <code>{activeHarness.command}</code>{" "}
                               {t.app.binaryNotFoundSuffix}
+                            </>
+                          ) : activeThread.temporary ? (
+                            <>
+                              {t.app.temporaryEmptyDescPrefix}{" "}
+                              <code>{activeThread.cwd || "/tmp"}</code>.
                             </>
                           ) : (
                             <>
@@ -3295,6 +3369,9 @@ export function App() {
                           </span>
                           <span>
                             <kbd className="kbd-hint">Ctrl+N</kbd> {t.app.shortcutsHint.newChat}
+                          </span>
+                          <span>
+                            <kbd className="kbd-hint">Ctrl+Shift+N</kbd> {t.app.shortcutsHint.tempChat}
                           </span>
                           <span>
                             <kbd className="kbd-hint">Ctrl+,</kbd> {t.app.shortcutsHint.settings}

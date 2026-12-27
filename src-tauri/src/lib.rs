@@ -1283,6 +1283,9 @@ pub fn run() {
             commands::providers::providers_remove_opencode_fallback,
             commands::providers::providers_test_agentic,
             commands::context::context_default_cwd,
+            commands::context::context_create_temp_cwd,
+            commands::context::context_cleanup_temp_cwd,
+            commands::context::context_untrack_temp_cwd,
             commands::context::context_pick_directory,
             commands::context::context_capture_region,
             commands::context::context_list_recent_cwds,
@@ -1332,6 +1335,9 @@ pub fn run() {
             }
             if let Some(acp) = handle.try_state::<Arc<AcpManager>>() {
                 acp.shutdown_all();
+            }
+            if let Some(state) = handle.try_state::<Arc<AppState>>() {
+                state.cleanup_all_temp_chat_dirs();
             }
             if let Some(monitor) = handle.try_state::<FullscreenMonitorStop>() {
                 let (lock, cvar) = &*monitor.stop;
