@@ -632,6 +632,22 @@ fn is_unc_or_device_path(raw: &str) -> bool {
     trimmed.starts_with(r"\\") || trimmed.starts_with("//")
 }
 
+/// Rimuove il prefisso verbatim di drive locale Windows (`\\?\C:\...`) restituito da `canonicalize()`,
+/// ignorando invece percorsi di rete o device (`\\?\UNC\...`, `\\?\GLOBALROOT\...`, `\\.\...`).
+pub(crate) fn strip_verbatim_local_drive_prefix(raw: &str) -> Option<&str> {
+    let rest = raw.strip_prefix(r"\\?\")?;
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        Some(rest)
+    } else {
+        None
+    }
+}
+
 /// Ritorna `true` se il file ha un'estensione eseguibile, script o shortcut che non deve essere lanciata direttamente.
 pub fn is_blocked_executable_path(path: &Path) -> bool {
     if path.is_dir() {
@@ -802,7 +818,10 @@ pub fn resolve_local_link_path(raw: &str, cwd: Option<&Path>) -> AppResult<PathB
         )));
     }
     let resolved = candidate.canonicalize().unwrap_or(candidate);
-    if is_unc_or_device_path(&resolved.to_string_lossy()) {
+    let resolved_str = resolved.to_string_lossy();
+    if is_unc_or_device_path(&resolved_str)
+        && strip_verbatim_local_drive_prefix(&resolved_str).is_none()
+    {
         return Err(crate::error::AppError::Validation(
             "Percorsi di rete UNC o device non consentiti".into(),
         ));
@@ -1855,5 +1874,22 @@ mod tests {
         assert!(is_blocked_executable_path(Path::new("/tmp/run.desktop")));
         assert!(is_blocked_executable_path(Path::new("/tmp/script.ps1")));
         assert!(!is_blocked_executable_path(Path::new("/tmp/notes.md")));
+        assert_eq!(
+            strip_verbatim_local_drive_prefix(r"\\?\C:\Users\test\note.md"),
+            Some(r"C:\Users\test\note.md")
+        );
+        assert_eq!(
+            strip_verbatim_local_drive_prefix(r"\\?\UNC\attacker.example\share\file.txt"),
+            None
+        );
+        assert_eq!(
+            strip_verbatim_local_drive_prefix(r"\\?\GLOBALROOT\Device\Harddisk0"),
+            None
+        );
+        assert_eq!(strip_verbatim_local_drive_prefix(r"\\.\pipe\test"), None);
+        assert_eq!(
+            strip_verbatim_local_drive_prefix(r"\\attacker.example\share\file.txt"),
+            None
+        );
     }
 }

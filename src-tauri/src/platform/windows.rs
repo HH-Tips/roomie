@@ -909,10 +909,17 @@ pub(crate) fn open_external_url(url: &str) -> AppResult<()> {
 
 /// Apre un file o una cartella locale già validati con il gestore predefinito Windows.
 pub(crate) fn open_local_path(path: &Path) -> AppResult<()> {
+    let display = path.to_string_lossy();
+    let launch_target: std::borrow::Cow<'_, Path> =
+        if let Some(stripped) = crate::platform::strip_verbatim_local_drive_prefix(&display) {
+            std::borrow::Cow::Owned(PathBuf::from(stripped))
+        } else {
+            std::borrow::Cow::Borrowed(path)
+        };
     Command::new("rundll32")
         .creation_flags(CREATE_NO_WINDOW)
         .arg("url.dll,FileProtocolHandler")
-        .arg(path)
+        .arg(launch_target.as_os_str())
         .spawn()
         .map_err(|e| AppError::Platform(format!("impossibile aprire il file su Windows: {e}")))?;
     Ok(())

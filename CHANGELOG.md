@@ -54,6 +54,7 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 - **Documentazione allineata (`README.md`, `SPECS.md`, `TODO.md`):** rimossi riferimenti obsoleti a visiera arancione `Full-Auto` e slider larghezza in Impostazioni; aggiornati i percorsi runtime ufficiali `roomie`/`opencode-roomie.db`, la struttura del repository (componenti 3D) e i criteri di accettazione in `SPECS.md`.
 
 ### Fixed
+- **Risoluzione link locali su Windows (`src-tauri/src/platform/mod.rs`, `src-tauri/src/platform/windows.rs`):** consentiti i percorsi canonici verbatim di drive locale (`\\?\<Drive>:\`) restituiti da `canonicalize()` continuando a bloccare `\\?\UNC\...`, device e percorsi UNC utente, con rimozione del prefisso `\\?\` prima del lancio via `rundll32`.
 - **Stabilità piattaforma, lifecycle e storage (`src-tauri/src/platform/linux.rs`, `src-tauri/src/platform/windows.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/drawer/mod.rs`, `src-tauri/src/storage/db.rs`, `src-tauri/src/commands/settings.rs`):**
   - Corretto il layout C di `XKeyEvent`, gestione errori `XGrabKey` via `XSetErrorHandler`, wakeup su `POLLHUP`/`POLLERR`/timeout in X11/portal hotkey, esecuzione `gtk-layer-shell`/probe KWin sul main thread GTK, reaping dei processi figli lanciati da URL/file/terminale/IDE e pulizia script KWin precedenti.
   - Su Windows: thread worker dedicato per `mciSendStringW` (`WindowsAudioRecorder`), dispatch sul main thread di `set_ignore_cursor_events`/stili Win32 ed evitato deadlock su `join()` in timeout hotkey. *Non compilato né testato su host Windows.*
