@@ -15,7 +15,7 @@ Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, wher
 > **Project status:**
 > - **Rust / Tauri v2 backend (`src-tauri/`):** compilation and automated test suite verified on Linux. Full-duplex ACP v1 client over stdio with real-time event streaming (`roomie://acp-stream`), cross-harness session persistence and resume, `session/request_permission`, `fs/read_text_file`, `fs/write_text_file`, `configOptions` normalization, `OPENCODE_DB` + `OPENCODE_CONFIG_CONTENT` injection with `{env:VAR_NAME}`, atomic persistence of `config.toml` and SQLite FTS5 history in `roomie.db` (auto-migrating legacy `history.json`), native fullscreen suppression (KWin 6 D-Bus + Hyprland/Sway/X11; Win32 `SHQueryUserNotificationState` implemented for Windows), **system tray** (`ksni` / Windows tray), **global hotkey** (`GlobalShortcuts` portal / X11 / Win32), **autostart on login** (`--autostart`), **pre-prompt PTT STT** (local Whisper CLI or OpenAI-compatible API), OS keyring, basic local TCP discovery, and built-in MCP servers (`roomie-screen`, `roomie-skills`).
 > - **React / TypeScript frontend (`src/`):** UI connected exclusively to the real Tauri backend, with **English (default) and Italian** localization, built-in **Roomie** (3D) and **Bit** (2D pixel-art) mascots plus custom **2D and 3D** mascot bundle support, new rounded Roomie app icon set, GFM Markdown and sanitized HTML rendering, in-app context menu, Wayland-compatible in-page tooltips, composer push-to-talk dictation (`Alt+M` / hold-to-talk / click-toggle), full **MCP** and **Skills** management, and handoff modal.
-> - **Pending verification:** full compilation and runtime verification on a Windows build (plus optional live desktop testing of Wayland portal shortcuts/tray/audio tools on Linux).
+> - **Pending verification:** end-to-end runtime verification on a Windows host (Windows compilation and NSIS/MSI packaging are verified in GitHub Actions CI; plus optional live desktop testing of Wayland portal shortcuts/tray/audio tools on Linux).
 > - **Top-center anchoring on Linux Wayland:** the OS window is sized up to 70% of the monitor's logical width and centered at the top edge. On Wayland it dynamically loads `libgtk-layer-shell.so.0` if installed; otherwise on KDE Plasma 6 it activates an automatic fallback via a KWin 6 script (`qdbus6`, removed on shutdown).
 
 ### Table of contents
@@ -136,7 +136,7 @@ sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayat
 
 - [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (preinstalled on Windows 11)
 - Visual Studio Build Tools with the **"Desktop development with C++"** workload
-- Note: compilation and overlay/capture behavior on Windows have not yet been verified end-to-end.
+- Note: Windows compilation and installer packaging are verified in CI; overlay/capture runtime behavior has not yet been verified end-to-end on a Windows host.
 
 #### 3. Clone and install dependencies
 
@@ -237,9 +237,9 @@ roomie/
 │       └── en/                 # English screenshots used in the English README section
 ├── src/                        # React + TypeScript + Vite frontend
 │   ├── components/             # BitMascot, CollapsedHandle, CommandPaletteModal, ContextMenu,
-│   │   │                       # CustomMascot3D, CustomSelect, HandoffModal, MascotDeleteModal,
-│   │   │                       # MascotEditModal, MascotPreviewModal, McpDeleteModal,
-│   │   │                       # McpSaveModal, MessageAttachments, MessageItem,
+│   │   │                       # CustomMascot3D, CustomSelect, ErrorBoundary, HandoffModal,
+│   │   │                       # MascotDeleteModal, MascotEditModal, MascotPreviewModal,
+│   │   │                       # McpDeleteModal, McpSaveModal, MessageAttachments, MessageItem,
 │   │   │                       # RichMessageContent, RoomieMascot3D, SettingsPanel,
 │   │   │                       # SkillDeleteModal, TooltipOverlay, UnsavedSettingsModal,
 │   │   │                       # WorkspaceSidebar
@@ -250,7 +250,8 @@ roomie/
 │   │                           # useModalFocusTrap
 │   ├── lib/                    # attachments, commandArgs, composerList, diff, exportMarkdown,
 │   │                           # history, i18n (en/it), ipc (single Tauri wrapper),
-│   │                           # mascotEmotion, mascotValidation, security (+ Vitest *.test.ts)
+│   │                           # mascotEmotion, mascotValidation, roomieRigPose, security
+│   │                           # (+ Vitest *.test.ts)
 │   ├── styles/                 # Modular CSS (tokens, shell, chat, settings, overlays)
 │   ├── types/                  # TS types mirrored with Rust (drawer, acp, providers, context, mascot)
 │   ├── App.tsx                 # Drawer shell + lazy modals/settings orchestration
@@ -342,7 +343,7 @@ Assistente AI residente su desktop esposto come **drawer a scomparsa sul bordo s
 > **Stato del progetto:**
 > - **Backend Rust / Tauri v2 (`src-tauri/`):** compilazione e suite di test automatici verificate su Linux. Client ACP v1 full-duplex su stdio con streaming eventi in tempo reale (`roomie://acp-stream`), persistenza e ripresa sessioni cross-harness, gestione `session/request_permission`, `fs/read_text_file`, `fs/write_text_file`, normalizzazione `configOptions`, iniezione `OPENCODE_DB` + `OPENCODE_CONFIG_CONTENT` con `{env:VAR_NAME}`, persistenza atomica di `config.toml` e storico SQLite FTS5 in `roomie.db` (con migrazione automatica di `history.json` legacy), soppressione fullscreen nativa (KWin 6 D-Bus + Hyprland/Sway/X11; Win32 `SHQueryUserNotificationState` implementato per Windows), **system tray** (`ksni` / tray Windows), **shortcut globale** (portal `GlobalShortcuts` / X11 / Win32), **autostart al login** (`--autostart`), **STT push-to-talk pre-prompt** (Whisper CLI locale o API OpenAI-compatibile), keyring OS, discovery TCP locale base e server MCP built-in (`roomie-screen`, `roomie-skills`).
 > - **Frontend React / TypeScript (`src/`):** UI collegata esclusivamente al backend Tauri reale, con localizzazione **Inglese (predefinito) e Italiano**, mascotte integrate **Roomie** (3D) e **Bit** (2D pixel-art) oltre al supporto a bundle mascotte **2D e 3D** custom, nuovo set di icone app arrotondate di Roomie, rendering Markdown GFM e HTML sanitizzato, menu contestuale in-app, tooltip in-page compatibili con Wayland, dettatura push-to-talk nel composer (`Alt+M` / hold-to-talk / click-toggle), gestione completa di **MCP** e **Skills** e modale di handoff.
-> - **Verifica pendente:** compilazione e verifica runtime completa su build Windows (più eventuale test live su desktop Wayland di portal shortcut/tray/audio su Linux).
+> - **Verifica pendente:** verifica runtime end-to-end su un host Windows (compilazione e packaging NSIS/MSI Windows sono verificati in CI GitHub Actions; più eventuale test live su desktop Wayland di portal shortcut/tray/audio su Linux).
 > - **Ancoraggio top-center su Linux Wayland:** la finestra OS viene dimensionata fino al 70% della larghezza logica del monitor e centrata in alto. Su Wayland carica dinamicamente `libgtk-layer-shell.so.0` se installata; altrimenti su KDE Plasma 6 attiva un fallback automatico via script KWin 6 (`qdbus6`, rimosso allo shutdown).
 
 ### Indice
@@ -463,7 +464,7 @@ sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayat
 
 - [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (preinstallato su Windows 11)
 - Visual Studio Build Tools con il carico di lavoro **"Desktop development with C++"**
-- Nota: la compilazione e il comportamento overlay/capture su Windows non sono ancora stati verificati end-to-end.
+- Nota: compilazione e packaging degli installer Windows sono verificati in CI; il comportamento runtime overlay/capture non è ancora stato verificato end-to-end su un host Windows.
 
 #### 3. Clonazione e installazione dipendenze
 
@@ -533,7 +534,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --release --features full
   - **User MCP:** aggiungi server `stdio` o `http` salvati in `config.toml`; per eventuali token negli header o `env`, usa placeholder `{env:VAR_NAME}`.
 - **Skills (`Impostazioni → Skills`):**
   - Gestisci le Agent Skills (`SKILL.md`) salvate nella cartella predefinita (`~/.config/roomie/skills/` su Linux, `%APPDATA%\roomie\skills\` su Windows) e nelle cartelle extra.
-  - Le skill **`skill-creator`**, **`mcp-manager`** e **`mascot-designer`** sono incluse in sola lettura (`Predefinita`): `skill-creator` guida l'agente nella creazione, aggiornamento ed eliminazione (sempre con modale di conferma) delle skill utente, `mcp-manager` lo istruisce su come aggiungere, modificare, abilitare/disabilitare ed eliminare (con modale di conferma) i server MCP utente a caldo senza riavvio (eccetto i built-in `roomie-screen` e `roomie-skills`), e `mascot-designer` consente di elencare, ispezionare, creare varianti o nuove mascotte pixel-art da zero, modificarle, attivarle o eliminarle (con modale di conferma; la mascotte `default` **Bit** è in sola lettura).
+  - Le skill **`skill-creator`**, **`mcp-manager`** e **`mascot-designer`** sono incluse in sola lettura (`Predefinita`): `skill-creator` guida l'agente nella creazione, aggiornamento ed eliminazione (sempre con modale di conferma) delle skill utente, `mcp-manager` lo istruisce su come aggiungere, modificare, abilitare/disabilitare ed eliminare (con modale di conferma) i server MCP utente a caldo senza riavvio (eccetto i built-in `roomie-screen` e `roomie-skills`), e `mascot-designer` consente di elencare, ispezionare, creare varianti o nuove mascotte custom 2D/3D da zero, modificarle, attivarle o eliminarle (con modale di conferma; entrambe le mascotte integrate `default` **Roomie** 3D e `bit` **Bit** 2D sono in sola lettura).
 - **Mascotte (`Impostazioni → Mascotte`):**
   - Visualizza in anteprima e seleziona la mascotte attiva (`default` **Roomie** 3D, `bit` **Bit** 2D pixel-art, più eventuali bundle custom **2D** o **3D** salvati in `~/.config/roomie/mascots/` / `%APPDATA%\roomie\mascots\`).
   - Ogni nuova mascotte — **sia 2D sia 3D** — è un **bundle completo aspetto + animazioni** che copre tutte le 15 emozioni e stati di `roomie` (`idle`, `blink`, `happy`, `sad`, `cry`, `surprised`, `confused`, `love`, `thinking`, `tool_call`, `listening`, `permission`, `full_auto`, `done`, `error`).
@@ -564,9 +565,9 @@ roomie/
 │       └── en/                 # Screenshot inglesi usati nella sezione inglese del README
 ├── src/                        # Frontend React + TypeScript + Vite
 │   ├── components/             # BitMascot, CollapsedHandle, CommandPaletteModal, ContextMenu,
-│   │   │                       # CustomMascot3D, CustomSelect, HandoffModal, MascotDeleteModal,
-│   │   │                       # MascotEditModal, MascotPreviewModal, McpDeleteModal,
-│   │   │                       # McpSaveModal, MessageAttachments, MessageItem,
+│   │   │                       # CustomMascot3D, CustomSelect, ErrorBoundary, HandoffModal,
+│   │   │                       # MascotDeleteModal, MascotEditModal, MascotPreviewModal,
+│   │   │                       # McpDeleteModal, McpSaveModal, MessageAttachments, MessageItem,
 │   │   │                       # RichMessageContent, RoomieMascot3D, SettingsPanel,
 │   │   │                       # SkillDeleteModal, TooltipOverlay, UnsavedSettingsModal,
 │   │   │                       # WorkspaceSidebar
@@ -577,7 +578,8 @@ roomie/
 │   │                           # useModalFocusTrap
 │   ├── lib/                    # attachments, commandArgs, composerList, diff, exportMarkdown,
 │   │                           # history, i18n (en/it), ipc (unico wrapper Tauri),
-│   │                           # mascotEmotion, mascotValidation, security (+ test Vitest *.test.ts)
+│   │                           # mascotEmotion, mascotValidation, roomieRigPose, security
+│   │                           # (+ test Vitest *.test.ts)
 │   ├── styles/                 # CSS modulare (tokens, shell, chat, settings, overlays)
 │   ├── types/                  # Tipi TS specchiati con Rust (drawer, acp, providers, context, mascot)
 │   ├── App.tsx                 # Shell drawer + orchestrazione lazy modali/impostazioni
@@ -588,7 +590,7 @@ roomie/
 │   │   ├── platform/           # Unico punto con API specifiche OS (linux.rs, windows.rs)
 │   │   ├── acp/                # Client ACP v1 full-duplex, AcpManager, adapters/,
 │   │   │                       # mcp_http.rs, screen_mcp.rs e skills_mcp.rs
-│   │   ├── mascot/             # Mascotte pixel-art custom: schema, validazione e persistenza
+│   │   ├── mascot/             # Bundle mascotte custom 2D/3D: schema, validazione e persistenza
 │   │   ├── providers/          # Registry provider remoti, discovery TCP locale, iniezione OpenCode
 │   │   ├── context/            # Validazione cwd, indexer @path, filtro anti-segreti
 │   │   ├── stt/                # Cattura audio push-to-talk e trascrizione STT pre-prompt

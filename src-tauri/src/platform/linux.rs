@@ -1958,11 +1958,11 @@ impl KeyringBackend for LinuxKeyring {
         {
             let entry = keyring::Entry::new(KEYRING_SERVICE, account)
                 .map_err(|e| AppError::Keyring(e.to_string()))?;
-            return match entry.get_password() {
+            match entry.get_password() {
                 Ok(secret) => Ok(Some(secret)),
                 Err(keyring::Error::NoEntry) => Ok(None),
                 Err(e) => Err(AppError::Keyring(e.to_string())),
-            };
+            }
         }
 
         #[cfg(not(feature = "native-keyring"))]
@@ -1991,9 +1991,9 @@ impl KeyringBackend for LinuxKeyring {
         {
             let entry = keyring::Entry::new(KEYRING_SERVICE, account)
                 .map_err(|e| AppError::Keyring(e.to_string()))?;
-            return entry
+            entry
                 .set_password(secret)
-                .map_err(|e| AppError::Keyring(e.to_string()));
+                .map_err(|e| AppError::Keyring(e.to_string()))
         }
 
         #[cfg(not(feature = "native-keyring"))]
@@ -2036,10 +2036,10 @@ impl KeyringBackend for LinuxKeyring {
         {
             let entry = keyring::Entry::new(KEYRING_SERVICE, account)
                 .map_err(|e| AppError::Keyring(e.to_string()))?;
-            return match entry.delete_credential() {
+            match entry.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
                 Err(e) => Err(AppError::Keyring(e.to_string())),
-            };
+            }
         }
 
         #[cfg(not(feature = "native-keyring"))]

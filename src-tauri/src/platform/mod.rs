@@ -960,19 +960,19 @@ pub fn current_whisper_release_platform() -> WhisperReleasePlatform {
 
 /// Ritorna `true` se `path` è un file esistente eseguibile dalla piattaforma corrente.
 pub fn is_executable_file(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        if !path.is_file() {
+            return false;
+        }
         std::fs::metadata(path)
             .map(|m| m.permissions().mode() & 0o111 != 0)
             .unwrap_or(false)
     }
     #[cfg(not(unix))]
     {
-        true
+        path.is_file()
     }
 }
 
