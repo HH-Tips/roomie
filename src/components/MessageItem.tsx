@@ -6,9 +6,11 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Compass,
   Copy,
   ExternalLink,
   FileDiff,
+  Hammer,
   HelpCircle,
   Reply,
   Send,
@@ -21,6 +23,7 @@ import { resolveMessageDisplay } from "@/lib/attachments";
 import { extractFirstHunkLine } from "@/lib/diff";
 import { formatIpcError, ipc, isTauriRuntime } from "@/lib/ipc";
 import { stripMascotEmotionTokens } from "@/lib/mascotEmotion";
+import { formatShortModel } from "@/lib/orchestrator";
 
 const RichMessageContent = lazy(() =>
   import("@/components/RichMessageContent").then((m) => ({
@@ -57,6 +60,8 @@ interface MessageItemProps {
     requestId: string,
     response: UserQuestionResponse,
   ) => void;
+  onApprovePlan?: (messageId: string, planId: string) => void;
+  onRejectPlan?: (messageId: string, planId: string) => void;
   onJumpToMessage?: (messageId: string) => void;
   onReply?: (message: ChatMessage) => void;
 }
@@ -562,6 +567,8 @@ export const MessageItem = memo(function MessageItem({
   onNotice,
   onResolvePermission,
   onResolveUserQuestion,
+  onApprovePlan,
+  onRejectPlan,
   onJumpToMessage,
   onReply,
 }: MessageItemProps) {
@@ -672,6 +679,49 @@ export const MessageItem = memo(function MessageItem({
         </div>
       )}
       <div className="msg-col">
+        {message.role === "assistant" && message.agentRole && (
+          <div className="msg-role-header">
+            <span
+              className={`msg-role-badge is-${message.agentRole}`}
+            >
+              {message.agentRole === "orchestrator" ? (
+                <Compass size={11} aria-hidden="true" />
+              ) : (
+                <Hammer size={11} aria-hidden="true" />
+              )}
+              <span>
+                {message.agentRole === "orchestrator"
+                  ? t.orchestrator.roleOrchestrator
+                  : t.orchestrator.roleExecutor}
+              </span>
+            </span>
+            {message.agentPhase && (
+              <span className="msg-role-phase">
+                {message.agentPhase === "planning"
+                  ? t.orchestrator.phasePlanning
+                  : message.agentPhase === "executing"
+                    ? formatMessage(t.orchestrator.phaseExecuting, {
+                        iteration: message.agentIteration ?? 1,
+                      })
+                    : formatMessage(t.orchestrator.phaseReviewing, {
+                        iteration: message.agentIteration ?? 1,
+                      })}
+              </span>
+            )}
+            {(message.agentHarnessId || message.agentModelId) && (
+              <span className="msg-role-model mono">
+                {[
+                  message.agentHarnessId,
+                  message.agentModelId
+                    ? formatShortModel(message.agentModelId, message.agentModelId)
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            )}
+          </div>
+        )}
         {message.thought && (
           <div className="thought-block">
             <button
@@ -817,6 +867,79 @@ export const MessageItem = memo(function MessageItem({
             }
           />
         )}
+
+        {message.planProposal && (() => {
+          const pp = message.planProposal;
+          const targetLabel = `${pp.executorHarnessId} · ${formatShortModel(pp.executorModelId, pp.executorHarnessId)}`;
+          return (
+            <div
+              className={`plan-card${pp.status !== "pending" ? ` is-${pp.status}` : ""}`}
+              role="region"
+              aria-label={t.orchestrator.planCardTitle}
+            >
+              <div className="plan-card-head">
+                <div className="plan-card-title-group">
+                  <Compass size={14} aria-hidden="true" />
+                  <strong>{t.orchestrator.planCardTitle}</strong>
+                </div>
+                {pp.status !== "pending" && (
+                  <span className={`plan-status-pill is-${pp.status}`}>
+                    {pp.status === "approved"
+                      ? t.orchestrator.planStatusApproved
+                      : t.orchestrator.planStatusRejected}
+                  </span>
+                )}
+              </div>
+              {pp.summary && <p className="plan-card-summary">{pp.summary}</p>}
+              <div className="plan-card-target mono">
+                {formatMessage(t.orchestrator.planCardTarget, {
+                  target: targetLabel,
+                })}
+              </div>
+              <div className="plan-card-body">
+                <Suspense
+                  fallback={
+                    <div className="msg-markdown">
+                      <p>{pp.plan}</p>
+                    </div>
+                  }
+                >
+                  <RichMessageContent content={pp.plan} cwd={cwd} />
+                </Suspense>
+                {pp.verification && (
+                  <div className="plan-card-verification">
+                    <span className="plan-card-verification-label">
+                      {t.orchestrator.planCardVerification}
+                    </span>
+                    <code className="plan-card-verification-cmd">
+                      {pp.verification}
+                    </code>
+                  </div>
+                )}
+              </div>
+              {pp.status === "pending" && (
+                <div className="plan-card-actions">
+                  <button
+                    type="button"
+                    className="plan-action approve"
+                    onClick={() => onApprovePlan?.(message.id, pp.planId)}
+                  >
+                    <Check size={12} aria-hidden="true" />
+                    <span>{t.orchestrator.planApproveAndBuild}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="plan-action reject"
+                    onClick={() => onRejectPlan?.(message.id, pp.planId)}
+                  >
+                    <X size={12} aria-hidden="true" />
+                    <span>{t.orchestrator.planReject}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {perm && (
           <div

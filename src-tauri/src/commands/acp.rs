@@ -7,13 +7,15 @@ use serde_json::Value;
 use tauri::{Emitter, State};
 
 use crate::acp::adapters::AdapterContext;
+use crate::acp::orchestrator::{AdapterContextBuilder, OrchestratorManager, OrchestratorMode, OrchestratorRunStatus};
+use crate::acp::orchestrator_mcp::{BUILTIN_ORCHESTRATOR_MCP_ID, ENV_ORCHESTRATOR_MCP_TOKEN};
 use crate::acp::screen_mcp::ENV_SCREEN_MCP_TOKEN;
 use crate::acp::skills_mcp::{
     SkillsMcpBridge, UserQuestionResponse, BUILTIN_SKILLS_MCP_ID, ENV_SKILLS_MCP_TOKEN,
 };
 use crate::acp::{
-    AcpManager, ContentBlock, CreateSessionResponse, HarnessDescriptor, PermissionDecision,
-    SessionInfo,
+    AcpManager, ConfigOption, ContentBlock, CreateSessionResponse, HarnessDescriptor,
+    PermissionDecision, SessionInfo,
 };
 use crate::acp::types::TurnUsage;
 use crate::context::{default_cwd, validate_absolute_cwd};
@@ -102,6 +104,25 @@ fn build_adapter_context(
                 }
                 ephemeral_secret_env.insert(ENV_SKILLS_MCP_TOKEN.into(), skills_token);
             }
+            if let Some((orch_url, orch_token)) = acp.opencode_orchestrator_mcp_config() {
+                let mcp_entry = obj
+                    .entry("mcp")
+                    .or_insert_with(|| serde_json::json!({}));
+                if let Some(mcp_map) = mcp_entry.as_object_mut() {
+                    mcp_map.insert(
+                        BUILTIN_ORCHESTRATOR_MCP_ID.into(),
+                        serde_json::json!({
+                            "type": "remote",
+                            "url": orch_url,
+                            "enabled": true,
+                            "headers": {
+                                "Authorization": format!("Bearer {{env:{ENV_ORCHESTRATOR_MCP_TOKEN}}}")
+                            }
+                        }),
+                    );
+                }
+                ephemeral_secret_env.insert(ENV_ORCHESTRATOR_MCP_TOKEN.into(), orch_token);
+            }
             if let Ok(user_mcps) = state.list_mcp_servers() {
                 let enabled_mcps: Vec<_> = user_mcps
                     .into_iter()
@@ -115,6 +136,7 @@ fn build_adapter_context(
                         for (id, entry) in enabled_mcps {
                             if id.eq_ignore_ascii_case(crate::acp::types::BUILTIN_SCREEN_MCP_ID)
                                 || id.eq_ignore_ascii_case(BUILTIN_SKILLS_MCP_ID)
+                                || id.eq_ignore_ascii_case(BUILTIN_ORCHESTRATOR_MCP_ID)
                             {
                                 continue;
                             }
@@ -482,4 +504,230 @@ pub fn acp_launch_terminal_auth(
     };
     current_launcher().open_terminal_with_command(terminal_cmd, &target_cwd, &auth_cmd)?;
     Ok(auth_cmd)
+}
+
+fn notify_orchestrator_outcome(
+    app: &tauri::AppHandle,
+    state: &Arc<AppState>,
+    overlay: &Arc<dyn PlatformOverlay>,
+    thread_id: &str,
+    outcome: &AppResult<OrchestratorRunStatus>,
+) {
+    let Ok(settings) = state.get_settings() else {
+        return;
+    };
+    let Ok(drawer) = state.get_drawer_state() else {
+        return;
+    };
+    let is_it = matches!(settings.language, crate::drawer::Language::It);
+    let (kind, title, body) = match outcome {
+        Ok(OrchestratorRunStatus::Completed) => (
+            crate::notifications::NotificationEventKind::TaskCompleted,
+            if is_it { "Risposta pronta" } else { "Response ready" },
+            if is_it {
+                "Turno orchestratore completato.".to_string()
+            } else {
+                "Orchestrator turn completed.".to_string()
+            },
+        ),
+        Ok(OrchestratorRunStatus::AwaitingPlanApproval) => (
+            crate::notifications::NotificationEventKind::PermissionRequested,
+            if is_it {
+                "Piano pronto per approvazione"
+            } else {
+                "Plan ready for approval"
+            },
+            if is_it {
+                "L'orchestratore attende la tua approvazione per procedere.".to_string()
+            } else {
+                "The orchestrator is waiting for your approval to proceed.".to_string()
+            },
+        ),
+        Ok(OrchestratorRunStatus::Cancelled) => return,
+        Ok(OrchestratorRunStatus::Failed) => (
+            crate::notifications::NotificationEventKind::TaskFailed,
+            if is_it {
+                "Orchestrazione non riuscita"
+            } else {
+                "Orchestration failed"
+            },
+            if is_it {
+                "Il turno orchestratore è fallito.".to_string()
+            } else {
+                "The orchestrator turn failed.".to_string()
+            },
+        ),
+        Err(err) => {
+            let err_text = err.to_string();
+            let lower = err_text.to_ascii_lowercase();
+            if lower.contains("cancelled") || lower.contains("canceled") {
+                return;
+            }
+            (
+                crate::notifications::NotificationEventKind::TaskFailed,
+                if is_it {
+                    "Orchestrazione non riuscita"
+                } else {
+                    "Orchestration failed"
+                },
+                err_text,
+            )
+        }
+    };
+
+    let focused = crate::get_main_window(app)
+        .and_then(|w| w.is_focused().ok())
+        .unwrap_or(false);
+    let app_click = app.clone();
+    let state_click = Arc::clone(state);
+    let overlay_click = Arc::clone(overlay);
+    let on_click: crate::platform::NotificationClickCallback =
+        Arc::new(move |clicked_id: String| {
+            if let Ok(next_drawer) = state_click.set_drawer_open(true) {
+                let _ = app_click.emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
+            }
+            if let Some(window) = crate::get_main_window(&app_click) {
+                let _ = overlay_click.set_drawer_input_region(&window, true);
+                let _ = overlay_click.show_drawer(&window);
+                let _ = window.set_focus();
+            }
+            let _ = app_click.emit(crate::OPEN_SESSION_EVENT, clicked_id);
+        });
+    let _ = crate::notifications::maybe_notify_with_action(
+        crate::platform::current_notifications().as_ref(),
+        settings.notifications_enabled,
+        drawer.is_open,
+        focused,
+        settings.language,
+        kind,
+        title,
+        &body,
+        Some(thread_id),
+        Some(on_click),
+    );
+}
+
+#[tauri::command]
+pub async fn orchestrator_probe_harness_options(
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    harness_id: String,
+    cwd: String,
+    model_id: Option<String>,
+    force_refresh: Option<bool>,
+) -> AppResult<Vec<ConfigOption>> {
+    let settings = state.get_settings()?;
+    let target_cwd = if !cwd.trim().is_empty() {
+        cwd
+    } else if !settings.default_cwd.trim().is_empty() {
+        settings.default_cwd
+    } else {
+        default_cwd()?
+            .to_string_lossy()
+            .into_owned()
+    };
+    let (ctx, injected_provider_ids) = build_adapter_context(&state, &acp, &harness_id)?;
+    let acp_arc = Arc::clone(&acp);
+    tauri::async_runtime::spawn_blocking(move || {
+        acp_arc.probe_harness_config_options(
+            &harness_id,
+            &ctx,
+            Path::new(&target_cwd),
+            &injected_provider_ids,
+            model_id.as_deref(),
+            force_refresh.unwrap_or(false),
+        )
+    })
+    .await
+    .map_err(|e| AppError::Acp(format!("errore task probe opzioni harness: {e}")))?
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn orchestrator_send_prompt(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    orchestrator: State<'_, Arc<OrchestratorManager>>,
+    overlay: State<'_, Arc<dyn PlatformOverlay>>,
+    thread_id: String,
+    cwd: String,
+    mode: OrchestratorMode,
+    prompt: Vec<ContentBlock>,
+    orchestrator_session_id: Option<String>,
+    executor_session_id: Option<String>,
+) -> AppResult<OrchestratorRunStatus> {
+    let config = state.get_orchestrator_config()?;
+    let state_ctx = Arc::clone(&state);
+    let acp_ctx = Arc::clone(&acp);
+    let ctx_builder: AdapterContextBuilder =
+        Arc::new(move |hid: &str| build_adapter_context(&state_ctx, &acp_ctx, hid));
+    let orch_arc = Arc::clone(&orchestrator);
+    let acp_arc = Arc::clone(&acp);
+    let tid_task = thread_id.clone();
+
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        orch_arc.run_user_turn(
+            &acp_arc,
+            &ctx_builder,
+            &tid_task,
+            &cwd,
+            config,
+            mode,
+            prompt,
+            orchestrator_session_id.as_deref(),
+            executor_session_id.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| AppError::Acp(format!("errore task orchestratore: {e}")))?;
+
+    notify_orchestrator_outcome(&app, &state, &overlay, &thread_id, &result);
+    result
+}
+
+#[tauri::command]
+pub async fn orchestrator_approve_plan(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    acp: State<'_, Arc<AcpManager>>,
+    orchestrator: State<'_, Arc<OrchestratorManager>>,
+    overlay: State<'_, Arc<dyn PlatformOverlay>>,
+    thread_id: String,
+    plan_id: String,
+) -> AppResult<OrchestratorRunStatus> {
+    let state_ctx = Arc::clone(&state);
+    let acp_ctx = Arc::clone(&acp);
+    let ctx_builder: AdapterContextBuilder =
+        Arc::new(move |hid: &str| build_adapter_context(&state_ctx, &acp_ctx, hid));
+    let orch_arc = Arc::clone(&orchestrator);
+    let acp_arc = Arc::clone(&acp);
+    let tid_task = thread_id.clone();
+
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        orch_arc.approve_plan_and_continue(&acp_arc, &ctx_builder, &tid_task, &plan_id)
+    })
+    .await
+    .map_err(|e| AppError::Acp(format!("errore task approvazione piano: {e}")))?;
+
+    notify_orchestrator_outcome(&app, &state, &overlay, &thread_id, &result);
+    result
+}
+
+#[tauri::command]
+pub fn orchestrator_reject_plan(
+    orchestrator: State<'_, Arc<OrchestratorManager>>,
+    thread_id: String,
+    plan_id: String,
+) -> bool {
+    orchestrator.reject_plan(&thread_id, &plan_id)
+}
+
+#[tauri::command]
+pub fn orchestrator_cancel(
+    orchestrator: State<'_, Arc<OrchestratorManager>>,
+    acp: State<'_, Arc<AcpManager>>,
+    thread_id: String,
+) {
+    orchestrator.cancel_thread(&thread_id, &acp);
 }

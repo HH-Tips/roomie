@@ -5,6 +5,14 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Added
+- **Modalità Orchestratore cross-harness con flusso `Plan` / `Build` e review automatica (`src-tauri/src/acp/orchestrator.rs`, `src-tauri/src/acp/orchestrator_mcp.rs`, `src-tauri/src/acp/manager.rs`, `src-tauri/src/acp/client.rs`, `src-tauri/src/acp/types.rs`, `src-tauri/src/storage/mod.rs`, `src-tauri/src/drawer/mod.rs`, `src-tauri/src/commands/`, `src-tauri/src/lib.rs`, `src-tauri/src/main.rs`, `src/components/OrchestratorConfigModal.tsx`, `src/components/WorkspaceSidebar.tsx`, `src/components/settings/HarnessesSettings.tsx`, `src/components/SettingsPanel.tsx`, `src/components/MessageItem.tsx`, `src/hooks/useAcpSessions.ts`, `src/lib/orchestrator.ts`, `src/lib/ipc.ts`, `src/lib/i18n.tsx`, `src/lib/history.ts`, `src/types/`, `src/App.tsx`, `src/styles/`):**
+  - Nuovo meta-harness opt-in **Orchestratore** attivabile da **Impostazioni → Agenti** e mostrato nella sidebar con pillola dedicata e pulsante ingranaggio per configurare `(harness, modello, reasoning effort)` sia per l'**Orchestratore** sia per l'**Esecutore** (anche sullo stesso harness con modelli distinti).
+  - Unico profilo permessi globale condiviso (`Ask` / `Auto-Edit` / `Full-Auto`) per entrambi i ruoli e risoluzione permessi instradata all'harness reale che ha emesso la richiesta.
+  - Nuovo bridge MCP loopback built-in **`roomie-orchestrator`** con tool istantaneo `submit_execution_plan` (zero timeout MCP, attivo solo durante i turni orchestratore e protetto da bearer token effimero + fallback testuale ```` ```roomie-plan ````).
+  - Selettore modalità **`Plan`** / **`Build`** nel composer: `Plan` mette in pausa con una card inline (**Approva e avvia Build** / **Rifiuta**), mentre `Build` avvia subito l'esecutore; al termine l'orchestratore riceve un report compatto (output + tool call/diff) e può iterare automaticamente fino a `max_iterations` (default `5`, range `1..=10`).
+  - Timeline con messaggi separati e badge ruolo (**Orchestratore** / **Esecutore**), tag fase, cache/probe dinamico delle `configOptions` e test automatici unitari e d'integrazione.
+
 ### Fixed
 - **Visualizzazione dropdown `cwd` nella sidebar (`src/components/WorkspaceSidebar.tsx`, `src/styles/shell.css`):**
   - Spostato `data-roomie-select-open="true"` dal wrapper `.cwd-popover-anchor` direttamente su `.cwd-popover`, così il menu non viene più racchiuso/tagliato dentro l'elemento trigger dalle regole di `[data-roomie-select-open="true"]` in `overlays.css` (mantenendo la sospensione dell'auto-collasso del drawer).

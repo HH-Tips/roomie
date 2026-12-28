@@ -40,6 +40,7 @@ import {
   Plus,
   Reply,
   RotateCcw,
+  Settings,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
@@ -109,10 +110,17 @@ import {
 import {
   DEFAULT_DRAWER_SETTINGS,
   DEFAULT_DRAWER_STATE,
+  DEFAULT_ORCHESTRATOR_CONFIG,
   formatIpcError,
   ipc,
   isTauriRuntime,
 } from "@/lib/ipc";
+import {
+  buildOrchestratorDescriptor,
+  buildOrchestratorModeOptions,
+  formatOrchestratorPairLabel,
+  isOrchestratorConfigured,
+} from "@/lib/orchestrator";
 import {
   downloadMarkdownFile,
   exportThreadToMarkdown,
@@ -120,6 +128,7 @@ import {
 } from "@/lib/exportMarkdown";
 import { redactSecrets, scanSecretsLocal } from "@/lib/security";
 import type { PaletteItem } from "@/components/CommandPaletteModal";
+import { OrchestratorConfigModal } from "@/components/OrchestratorConfigModal";
 import type {
   AttachedFileItem,
   ChatMessage,
@@ -128,6 +137,7 @@ import type {
   MascotDefinition,
   MascotDeleteRequest,
   MascotsOverview,
+  OrchestratorConfig,
   McpDeleteRequest,
   McpSaveRequest,
   DrawerActivityStatus,
@@ -155,6 +165,7 @@ import type {
   SttConfig,
   SkillsOverview,
 } from "@/types";
+import { ORCHESTRATOR_HARNESS_ID } from "@/types";
 
 const SettingsPanel = lazy(() =>
   import("@/components/SettingsPanel").then((m) => ({
@@ -204,6 +215,12 @@ export function App() {
   const drawerStateRef = useRef<DrawerState>(drawerState);
   drawerStateRef.current = drawerState;
   const [settings, setSettings] = useState<DrawerSettings>(DEFAULT_DRAWER_SETTINGS);
+  const [orchestratorConfig, setOrchestratorConfig] = useState<OrchestratorConfig>(
+    DEFAULT_ORCHESTRATOR_CONFIG,
+  );
+  const orchestratorConfigRef = useRef<OrchestratorConfig>(orchestratorConfig);
+  orchestratorConfigRef.current = orchestratorConfig;
+  const [orchestratorModalOpen, setOrchestratorModalOpen] = useState(false);
   const language: Language = settings.language === "it" ? "it" : "en";
   const t = getTranslations(language);
   const languageRef = useRef<Language>(language);
@@ -369,9 +386,71 @@ export function App() {
     [harnesses, settings.harnessOrder],
   );
 
+  const orchestratorDescriptor = useMemo(
+    () =>
+      buildOrchestratorDescriptor(
+        orchestratorConfig,
+        orderedHarnesses,
+        t.orchestrator.name,
+      ),
+    [orchestratorConfig, orderedHarnesses, t.orchestrator.name],
+  );
+
+  const sidebarHarnesses = useMemo(() => {
+    const enabled = orderedHarnesses.filter(
+      (h) => !(settings.disabledHarnesses ?? []).includes(h.id),
+    );
+    return orchestratorConfig.enabled
+      ? [...enabled, orchestratorDescriptor]
+      : enabled;
+  }, [
+    orderedHarnesses,
+    settings.disabledHarnesses,
+    orchestratorConfig.enabled,
+    orchestratorDescriptor,
+  ]);
+
+  const handleUpdateOrchestratorConfig = useCallback(
+    async (next: OrchestratorConfig) => {
+      const saved = tauriConnected
+        ? await ipc.updateOrchestratorConfig(next)
+        : next;
+      orchestratorConfigRef.current = saved;
+      setOrchestratorConfig(saved);
+      const nextPair = formatOrchestratorPairLabel(saved);
+      const tr = getTranslations(languageRef.current);
+      setHistory((prev) =>
+        prev.map((item) =>
+          item.harnessId === ORCHESTRATOR_HARNESS_ID
+            ? {
+                ...item,
+                modelId: nextPair,
+                configOptions:
+                  item.configOptions && item.configOptions.length > 0
+                    ? item.configOptions
+                    : buildOrchestratorModeOptions(
+                        item.orchestratorMode ?? saved.defaultMode ?? "plan",
+                        {
+                          modeLabel: tr.orchestrator.modeLabel,
+                          planLabel: tr.orchestrator.modePlan,
+                          buildLabel: tr.orchestrator.modeBuild,
+                        },
+                      ),
+              }
+            : item,
+        ),
+      );
+      flashNotice(tr.orchestrator.savedNotice);
+    },
+    [tauriConnected, flashNotice],
+  );
+
   const activeThread =
     history.find((item) => item.id === activeHistoryId) ?? history[0];
-  const activeHarness = harnesses.find((h) => h.id === activeThread.harnessId);
+  const activeHarness =
+    activeThread.harnessId === ORCHESTRATOR_HARNESS_ID
+      ? orchestratorDescriptor
+      : harnesses.find((h) => h.id === activeThread.harnessId);
 
   const pendingApprovalsCount = history.reduce(
     (sum, s) =>
@@ -515,6 +594,8 @@ export function App() {
     reconnectThread,
     syncOpencodeAfterProviderChange,
     handleCancelActivePrompt,
+    handleApproveOrchestratorPlan,
+    handleRejectOrchestratorPlan,
     submitPrompt,
   } = useAcpSessions({
     tauriConnected,
@@ -522,6 +603,10 @@ export function App() {
     historyRef,
     harnessesRef,
     latestSettingsRef,
+    orchestratorConfig,
+    orchestratorConfigRef,
+    onUpdateOrchestratorConfig: handleUpdateOrchestratorConfig,
+    onOpenOrchestratorConfig: () => setOrchestratorModalOpen(true),
     languageRef,
     defaultCwdRef,
     settings,
@@ -889,6 +974,7 @@ export function App() {
       ipc.loadTempHistory().catch(() => []),
       ipc.getSttConfig().catch(() => null),
       ipc.hasSttApiKey().catch(() => false),
+      ipc.getOrchestratorConfig().catch(() => DEFAULT_ORCHESTRATOR_CONFIG),
     ])
       .then(
         ([
@@ -910,8 +996,13 @@ export function App() {
           loadedTempHistory,
           loadedSttConfig,
           loadedSttHasKey,
+          loadedOrchestratorConfig,
         ]) => {
           if (!mounted) return;
+          if (loadedOrchestratorConfig) {
+            orchestratorConfigRef.current = loadedOrchestratorConfig;
+            setOrchestratorConfig(loadedOrchestratorConfig);
+          }
           if (loadedSttConfig) {
             setSttConfig(loadedSttConfig);
           }
@@ -2335,12 +2426,28 @@ export function App() {
 
   const handleOpenHandoff = async () => {
     const cwd = activeThread.cwd || settings.defaultCwd;
-    const liveId = acpSessionIdsRef.current[activeThread.id];
-    const targetSessionId =
+    let targetHarnessId = activeThread.harnessId;
+    let liveId = acpSessionIdsRef.current[activeThread.id];
+    let targetSessionId =
       liveId ?? activeThread.acpSessionIds?.[activeThread.harnessId];
+    if (activeThread.harnessId === ORCHESTRATOR_HARNESS_ID) {
+      const pair = activeThread.orchestratorSessions;
+      if (pair?.executorSessionId && pair.executorHarnessId) {
+        targetHarnessId = pair.executorHarnessId;
+        targetSessionId = pair.executorSessionId;
+        liveId = pair.executorSessionId;
+      } else if (pair?.orchestratorSessionId && pair.orchestratorHarnessId) {
+        targetHarnessId = pair.orchestratorHarnessId;
+        targetSessionId = pair.orchestratorSessionId;
+        liveId = pair.orchestratorSessionId;
+      } else {
+        flashNotice(t.orchestrator.notConfiguredNotice);
+        return;
+      }
+    }
     try {
       const plan = await ipc.previewHandoff(
-        activeThread.harnessId,
+        targetHarnessId,
         targetSessionId ?? activeThread.id,
         cwd,
       );
@@ -3275,9 +3382,7 @@ export function App() {
                 drawerIsOpen={drawerState.isOpen}
                 activeHarness={activeHarness}
                 activeHarnessId={activeThread.harnessId}
-                enabledHarnesses={orderedHarnesses.filter(
-                  (h) => !(settings.disabledHarnesses ?? []).includes(h.id),
-                )}
+                enabledHarnesses={sidebarHarnesses}
                 bitMascotState={bitMascotState}
                 activeMascotDef={activeMascotDef}
                 activeMascotEmotion={activeMascotEmotion}
@@ -3319,6 +3424,7 @@ export function App() {
                 }}
                 onChangeCwd={() => void handleChangeCwd()}
                 onSelectHarness={(harnessId) => handleSelectHarness(harnessId)}
+                onOpenOrchestratorConfig={() => setOrchestratorModalOpen(true)}
                 onNewChat={() => {
                   setSidebarHistoryView("saved");
                   handleNewChat();
@@ -3345,6 +3451,7 @@ export function App() {
                 }}
                 onForkChat={(id) => void handleForkSession(id)}
                 canForkHarness={(hid) =>
+                  hid !== ORCHESTRATOR_HARNESS_ID &&
                   Boolean(
                     harnesses.find((h) => h.id === hid)?.capabilities.session
                       .fork,
@@ -3582,6 +3689,12 @@ export function App() {
                               onNotice={flashNotice}
                               onResolvePermission={stableResolvePermission}
                               onResolveUserQuestion={stableResolveUserQuestion}
+                              onApprovePlan={(messageId, planId) =>
+                                void handleApproveOrchestratorPlan(messageId, planId)
+                              }
+                              onRejectPlan={(messageId, planId) =>
+                                void handleRejectOrchestratorPlan(messageId, planId)
+                              }
                               onJumpToMessage={handleJumpToMessage}
                               onReply={startReplyToMessage}
                             />
@@ -4400,7 +4513,25 @@ export function App() {
                                 </div>
                               );
                             })}
-                            {tauriConnected && activeThread.modelId && (
+                            {activeThread.harnessId === ORCHESTRATOR_HARNESS_ID && (
+                              <button
+                                type="button"
+                                className="composer-orch-pair-btn"
+                                title={t.orchestrator.configureTitle}
+                                aria-label={t.orchestrator.configureAriaLabel}
+                                onClick={() => setOrchestratorModalOpen(true)}
+                              >
+                                <Settings size={11} aria-hidden="true" />
+                                <span>
+                                  {isOrchestratorConfigured(orchestratorConfig)
+                                    ? formatOrchestratorPairLabel(orchestratorConfig)
+                                    : t.orchestrator.settingsConfigureButton}
+                                </span>
+                              </button>
+                            )}
+                            {tauriConnected &&
+                              activeThread.harnessId !== ORCHESTRATOR_HARNESS_ID &&
+                              activeThread.modelId && (
                               <button
                                 type="button"
                                 className={`composer-icon-btn${isCurrentFavorite ? " is-active" : ""}`}
@@ -4423,6 +4554,7 @@ export function App() {
                           </div>
                         ) : (
                           tauriConnected &&
+                          activeThread.harnessId !== ORCHESTRATOR_HARNESS_ID &&
                           activeHarness?.available &&
                           !activeLiveSessionId && (
                             <button
@@ -4454,7 +4586,9 @@ export function App() {
                               <ListPlus size={15} aria-hidden="true" />
                             </button>
                           )}
-                        {activeThread.isRunning && activeLiveSessionId ? (
+                        {activeThread.isRunning &&
+                        (activeLiveSessionId ||
+                          activeThread.harnessId === ORCHESTRATOR_HARNESS_ID) ? (
                           <button
                             type="button"
                             className="composer-stop-btn"
@@ -4499,6 +4633,7 @@ export function App() {
               opencodeFallbackStatus={opencodeFallbackStatus}
               harnesses={orderedHarnesses}
               customAdapters={customAdapters}
+              orchestratorConfig={orchestratorConfig}
               providers={providers}
               mcpServers={mcpServers}
               skillsOverview={skillsOverview}
@@ -4508,6 +4643,8 @@ export function App() {
               isNormalWindow={isNormalWindow}
               supportsAnchoredDrawer={Boolean(drawerState.supportsAnchoredDrawer)}
               onUpdate={(patch) => handleSettingsUpdate(patch)}
+              onUpdateOrchestratorConfig={handleUpdateOrchestratorConfig}
+              onOpenOrchestratorConfig={() => setOrchestratorModalOpen(true)}
               onUpdateSttConfig={handleUpdateSttConfig}
               onSetSttApiKey={handleSetSttApiKey}
               onDeleteSttApiKey={handleDeleteSttApiKey}
@@ -4732,6 +4869,15 @@ export function App() {
           }
         />
         </Suspense>
+      )}
+      {orchestratorModalOpen && (
+        <OrchestratorConfigModal
+          config={orchestratorConfig}
+          harnesses={orderedHarnesses}
+          cwd={activeThread.cwd || settings.defaultCwd || defaultCwdRef.current || ""}
+          onClose={() => setOrchestratorModalOpen(false)}
+          onSave={handleUpdateOrchestratorConfig}
+        />
       )}
       {contextMenu && drawerState.isOpen && !drawerState.isFullscreenSuppressed && (
         <ContextMenu

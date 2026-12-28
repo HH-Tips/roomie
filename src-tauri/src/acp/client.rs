@@ -329,6 +329,13 @@ impl AcpSubprocessClient {
             .unwrap_or(false)
     }
 
+    pub fn has_pending_permission(&self, request_id: &str) -> bool {
+        self.pending_permissions
+            .lock()
+            .map(|p| p.contains_key(request_id))
+            .unwrap_or(false)
+    }
+
     pub fn clear_allowed_write_dirs(&self) {
         if let Ok(mut allowed) = self.allowed_write_dirs.lock() {
             allowed.clear();
@@ -1510,6 +1517,7 @@ fn handle_agent_request(
                 request: PermissionRequestEvent {
                     request_id,
                     session_id,
+                    harness_id: Some(harness_id.to_string()),
                     tool_call_id,
                     title,
                     description,
@@ -1741,6 +1749,7 @@ fn handle_agent_request(
                 request: PermissionRequestEvent {
                     request_id: request_id.clone(),
                     session_id,
+                    harness_id: Some(harness_id.to_string()),
                     tool_call_id: request_id,
                     title: "Scrittura file fuori dalla cwd".into(),
                     description,

@@ -320,6 +320,52 @@ export interface Translations {
       caution: string;
     };
   };
+  orchestrator: {
+    name: string;
+    roleOrchestrator: string;
+    roleExecutor: string;
+    phasePlanning: string;
+    phaseExecuting: string;
+    phaseReviewing: string;
+    modeLabel: string;
+    modePlan: string;
+    modeBuild: string;
+    configureAriaLabel: string;
+    configureTitle: string;
+    settingsIntro: string;
+    settingsPairSummary: string;
+    settingsNotConfigured: string;
+    settingsConfigureButton: string;
+    modalTitle: string;
+    modalSubtitle: string;
+    harnessLabel: string;
+    modelLabel: string;
+    reasoningLabel: string;
+    reasoningAuto: string;
+    reasoningUnsupported: string;
+    modelDefault: string;
+    selectHarnessPlaceholder: string;
+    loadingOptions: string;
+    refreshModelsAriaLabel: string;
+    maxIterationsLabel: string;
+    saveButton: string;
+    cancelButton: string;
+    notConfiguredNotice: string;
+    savedNotice: string;
+    sharedPermissionNote: string;
+    planCardTitle: string;
+    planCardVerification: string;
+    planCardTarget: string;
+    planApproveAndBuild: string;
+    planReject: string;
+    planStatusApproved: string;
+    planStatusRejected: string;
+    forkUnavailableNotice: string;
+    handoffRoleNotice: string;
+    loadingStartingOrchestrator: string;
+    loadingExecuting: string;
+    loadingReviewing: string;
+  };
   handoff: {
     title: string;
     subtitleLivePrefix: string;
@@ -1109,6 +1155,55 @@ const en: Translations = {
       warning: "Warning",
       caution: "Caution",
     },
+  },
+  orchestrator: {
+    name: "Orchestrator",
+    roleOrchestrator: "Orchestrator",
+    roleExecutor: "Executor",
+    phasePlanning: "Planning",
+    phaseExecuting: "Step #{iteration}",
+    phaseReviewing: "Review #{iteration}",
+    modeLabel: "Mode",
+    modePlan: "Plan",
+    modeBuild: "Build",
+    configureAriaLabel: "Configure orchestrator",
+    configureTitle: "Configure orchestrator and executor",
+    settingsIntro:
+      "Show the cross-harness Orchestrator pill alongside available harnesses to pair a planning/review model with an execution model.",
+    settingsPairSummary: "Pair: {pair}",
+    settingsNotConfigured: "Not configured yet — choose an orchestrator and executor harness.",
+    settingsConfigureButton: "Configure",
+    modalTitle: "Orchestrator configuration",
+    modalSubtitle:
+      "Select the harness, model, and reasoning effort for each role. Both roles share the global permission profile (Ask / Auto-Edit / Full-Auto).",
+    harnessLabel: "Harness",
+    modelLabel: "Model",
+    reasoningLabel: "Reasoning effort",
+    reasoningAuto: "Default / Auto",
+    reasoningUnsupported: "This harness/model does not expose reasoning effort.",
+    modelDefault: "Harness default",
+    selectHarnessPlaceholder: "Select harness…",
+    loadingOptions: "Loading options…",
+    refreshModelsAriaLabel: "Refresh models",
+    maxIterationsLabel: "Max review iterations",
+    saveButton: "Save",
+    cancelButton: "Cancel",
+    notConfiguredNotice: "Configure both Orchestrator and Executor harnesses first.",
+    savedNotice: "Orchestrator configuration saved.",
+    sharedPermissionNote:
+      "The global permission profile (Ask / Auto-Edit / Full-Auto) applies equally to both roles.",
+    planCardTitle: "Execution plan",
+    planCardVerification: "Verification",
+    planCardTarget: "Target executor: {target}",
+    planApproveAndBuild: "Approve & Build",
+    planReject: "Reject",
+    planStatusApproved: "Approved",
+    planStatusRejected: "Rejected",
+    forkUnavailableNotice: "Fork is not available in Orchestrator mode.",
+    handoffRoleNotice: "Opening the {role} ACP session for handoff.",
+    loadingStartingOrchestrator: "Orchestrator planning…",
+    loadingExecuting: "Executor running…",
+    loadingReviewing: "Orchestrator reviewing…",
   },
   handoff: {
     title: "Open session in terminal or IDE",
@@ -1916,6 +2011,55 @@ const it: Translations = {
       warning: "Warning",
       caution: "Caution",
     },
+  },
+  orchestrator: {
+    name: "Orchestratore",
+    roleOrchestrator: "Orchestratore",
+    roleExecutor: "Esecutore",
+    phasePlanning: "Piano",
+    phaseExecuting: "Passo #{iteration}",
+    phaseReviewing: "Review #{iteration}",
+    modeLabel: "Modalità",
+    modePlan: "Plan",
+    modeBuild: "Build",
+    configureAriaLabel: "Configura orchestratore",
+    configureTitle: "Configura orchestratore ed esecutore",
+    settingsIntro:
+      "Mostra la pillola Orchestratore cross-harness insieme agli harness disponibili per abbinare un modello di pianificazione/review a un modello esecutore.",
+    settingsPairSummary: "Coppia: {pair}",
+    settingsNotConfigured: "Non ancora configurato — scegli un harness per orchestratore ed esecutore.",
+    settingsConfigureButton: "Configura",
+    modalTitle: "Configurazione orchestratore",
+    modalSubtitle:
+      "Seleziona harness, modello e reasoning effort per ciascun ruolo. Entrambi condividono il profilo permessi globale (Ask / Auto-Edit / Full-Auto).",
+    harnessLabel: "Harness",
+    modelLabel: "Modello",
+    reasoningLabel: "Reasoning effort",
+    reasoningAuto: "Predefinito / Auto",
+    reasoningUnsupported: "Questo harness/modello non espone il reasoning effort.",
+    modelDefault: "Predefinito harness",
+    selectHarnessPlaceholder: "Seleziona harness…",
+    loadingOptions: "Caricamento opzioni…",
+    refreshModelsAriaLabel: "Aggiorna modelli",
+    maxIterationsLabel: "Iterazioni massime di review",
+    saveButton: "Salva",
+    cancelButton: "Annulla",
+    notConfiguredNotice: "Configura prima gli harness di Orchestratore ed Esecutore.",
+    savedNotice: "Configurazione orchestratore salvata.",
+    sharedPermissionNote:
+      "Il profilo permessi globale (Ask / Auto-Edit / Full-Auto) si applica ugualmente a entrambi i ruoli.",
+    planCardTitle: "Piano di esecuzione",
+    planCardVerification: "Verifica",
+    planCardTarget: "Esecutore target: {target}",
+    planApproveAndBuild: "Approva e avvia Build",
+    planReject: "Rifiuta",
+    planStatusApproved: "Approvato",
+    planStatusRejected: "Rifiutato",
+    forkUnavailableNotice: "Il fork non è disponibile in modalità Orchestratore.",
+    handoffRoleNotice: "Apertura della sessione ACP di {role} per l'handoff.",
+    loadingStartingOrchestrator: "L'orchestratore sta pianificando…",
+    loadingExecuting: "L'esecutore sta lavorando…",
+    loadingReviewing: "L'orchestratore sta verificando…",
   },
   handoff: {
     title: "Apri sessione in terminale o IDE",

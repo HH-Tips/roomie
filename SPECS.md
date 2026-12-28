@@ -149,6 +149,16 @@ Each active session exposes an **"Open in..."** menu:
 * **External Terminal:** Closes the ACP session cleanly (`session/close`) to avoid write conflicts, then opens the configured terminal at `cwd` with the adapter's resume command (e.g., `OPENCODE_DB="<widget_db>" opencode --session <sessionId>` for OpenCode; adapter-defined resume CLI for `agy`, `codex`, and `claude`).
 * **External IDE:** Opens the session `cwd` (and optionally the selected diff file/line) in the configured editor.
 
+### 5.7 Cross-Harness Orchestrator Mode
+An opt-in meta-harness (`orchestrator`) enabled from **Settings → Agents** pairs an **Orchestrator** `(harness, model, reasoning)` with an **Executor** `(harness, model, reasoning)` (same or different ACP v1 harness):
+* **Shared permission profile:** Both roles share the single global `PermissionProfile` (`Ask` / `Auto-Edit` / `Full-Auto`); separate per-role profiles are not exposed.
+* **Instant-return MCP bridge (`roomie-orchestrator`):** A loopback MCP server protected by an ephemeral bearer token exposes `submit_execution_plan({ summary, plan, verification? })`, returning immediately so long executor runs never hit harness MCP timeouts. The tool rejects calls outside active orchestrator planning/review turns (guarding shared OpenCode MCP config). A fenced ```` ```roomie-plan ```` block fallback is also supported.
+* **In-chat `Plan` / `Build` modes:**
+  * **`Plan`:** Pauses after planning and displays an inline proposal card with **Approve & Build** and **Reject** before invoking the executor.
+  * **`Build`:** Auto-approves the submitted plan and dispatches immediately to the executor.
+* **Automatic review loop:** After each executor turn, the orchestrator receives a compact review report (executor output + captured tool calls/diffs) and can submit a follow-up plan (up to `max_iterations`, default `5`, range `1..=10`) or conclude with a final summary.
+* **Sidebar & timeline UX:** Appears as a pill in the harness switcher with a gear button opening the configuration modal; messages carry distinct **Orchestrator** / **Executor** role badges and phase tags.
+
 ---
 
 ## 6. Security, Privacy & Permissions

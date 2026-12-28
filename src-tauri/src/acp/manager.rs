@@ -10,10 +10,11 @@ use crate::acp::client::{
     normalize_available_commands, normalize_config_options, AcpSubprocessClient, EventSink,
     PermissionProfileProvider, PermissionRuleHooks,
 };
+use crate::acp::orchestrator_mcp::OrchestratorMcpBridge;
 use crate::acp::screen_mcp::ScreenCaptureBridge;
 use crate::acp::skills_mcp::SkillsMcpBridge;
 use crate::acp::types::{
-    AcpStreamEvent, AdapterConnectionState, ContentBlock, CreateSessionResponse,
+    AcpStreamEvent, AdapterConnectionState, ConfigOption, ContentBlock, CreateSessionResponse,
     CustomAdapterConfig, HarnessDescriptor, McpServerConfig, PermissionDecision, SessionInfo,
     TurnUsage,
 };
@@ -21,6 +22,8 @@ use crate::context::validate_absolute_cwd;
 use crate::drawer::PermissionProfile;
 use crate::error::{AppError, AppResult};
 use crate::providers::verify_opencode_bootstrap_ids;
+
+pub type TurnObserver = Arc<dyn Fn(&AcpStreamEvent) + Send + Sync>;
 
 /// Istruzioni compatte sulla formattazione supportata dalla chat di `roomie`,
 /// inviate una sola volta come primo blocco nelle nuove sessioni ACP.
@@ -73,6 +76,9 @@ pub struct AcpManager {
     session_meta: Mutex<BTreeMap<String, SessionProtocolMeta>>,
     session_to_chat: Mutex<BTreeMap<String, String>>,
     running_sessions: Arc<Mutex<HashSet<String>>>,
+    managed_orchestrator_sessions: Arc<Mutex<HashSet<String>>>,
+    cached_config_options: Mutex<BTreeMap<String, Vec<ConfigOption>>>,
+    turn_observers: Arc<Mutex<BTreeMap<String, TurnObserver>>>,
     custom_adapters: Mutex<Vec<CustomAdapterConfig>>,
     user_mcp_servers: Mutex<Vec<McpServerConfig>>,
     event_sink: Mutex<EventSink>,
@@ -80,6 +86,7 @@ pub struct AcpManager {
     permission_rule_hooks: Mutex<PermissionRuleHooks>,
     screen_bridge: Mutex<Option<Arc<ScreenCaptureBridge>>>,
     skills_bridge: Mutex<Option<Arc<SkillsMcpBridge>>>,
+    orchestrator_bridge: Mutex<Option<Arc<OrchestratorMcpBridge>>>,
 }
 
 impl Default for AcpManager {
@@ -99,6 +106,9 @@ impl AcpManager {
             session_meta: Mutex::new(BTreeMap::new()),
             session_to_chat: Mutex::new(BTreeMap::new()),
             running_sessions: Arc::new(Mutex::new(HashSet::new())),
+            managed_orchestrator_sessions: Arc::new(Mutex::new(HashSet::new())),
+            cached_config_options: Mutex::new(BTreeMap::new()),
+            turn_observers: Arc::new(Mutex::new(BTreeMap::new())),
             custom_adapters: Mutex::new(custom_adapters),
             user_mcp_servers: Mutex::new(Vec::new()),
             event_sink: Mutex::new(Arc::new(|_| {})),
@@ -106,6 +116,7 @@ impl AcpManager {
             permission_rule_hooks: Mutex::new(PermissionRuleHooks::default()),
             screen_bridge: Mutex::new(None),
             skills_bridge: Mutex::new(None),
+            orchestrator_bridge: Mutex::new(None),
         }
     }
 
@@ -119,6 +130,61 @@ impl AcpManager {
         if let Ok(mut guard) = self.skills_bridge.lock() {
             *guard = Some(bridge);
         }
+    }
+
+    pub fn set_orchestrator_bridge(&self, bridge: Arc<OrchestratorMcpBridge>) {
+        if let Ok(mut guard) = self.orchestrator_bridge.lock() {
+            *guard = Some(bridge);
+        }
+    }
+
+    pub fn orchestrator_bridge(&self) -> Option<Arc<OrchestratorMcpBridge>> {
+        self.orchestrator_bridge.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn opencode_orchestrator_mcp_config(&self) -> Option<(String, String)> {
+        let guard = self.orchestrator_bridge.lock().ok()?;
+        let bridge = guard.as_ref()?;
+        Some((bridge.mcp_http_url(), bridge.token().to_string()))
+    }
+
+    pub fn mark_orchestrator_managed_session(&self, session_id: &str) {
+        if let Ok(mut guard) = self.managed_orchestrator_sessions.lock() {
+            guard.insert(session_id.to_string());
+        }
+    }
+
+    pub fn unmark_orchestrator_managed_session(&self, session_id: &str) {
+        if let Ok(mut guard) = self.managed_orchestrator_sessions.lock() {
+            guard.remove(session_id);
+        }
+    }
+
+    pub fn is_orchestrator_managed_session(&self, session_id: &str) -> bool {
+        self.managed_orchestrator_sessions
+            .lock()
+            .map(|guard| guard.contains(session_id))
+            .unwrap_or(false)
+    }
+
+    pub fn register_turn_observer(&self, session_id: &str, observer: TurnObserver) {
+        if let Ok(mut guard) = self.turn_observers.lock() {
+            guard.insert(session_id.to_string(), observer);
+        }
+    }
+
+    pub fn unregister_turn_observer(&self, session_id: &str) {
+        if let Ok(mut guard) = self.turn_observers.lock() {
+            guard.remove(session_id);
+        }
+    }
+
+    pub fn get_session_config_options(&self, session_id: &str) -> Vec<ConfigOption> {
+        self.sessions
+            .lock()
+            .ok()
+            .and_then(|map| map.get(session_id).map(|s| s.config_options.clone()))
+            .unwrap_or_default()
     }
 
     pub fn opencode_skills_mcp_config(&self) -> Option<(String, String)> {
@@ -176,7 +242,12 @@ impl AcpManager {
         Some((bridge.mcp_http_url(), bridge.token().to_string()))
     }
 
-    fn active_mcp_servers(&self, chat_id: &str, prefer_http: bool) -> Vec<serde_json::Value> {
+    fn active_mcp_servers(
+        &self,
+        chat_id: &str,
+        prefer_http: bool,
+        include_orchestrator_mcp: bool,
+    ) -> Vec<serde_json::Value> {
         let mut servers = Vec::new();
         if let Ok(guard) = self.screen_bridge.lock() {
             if let Some(entry) = guard
@@ -192,6 +263,16 @@ impl AcpManager {
                 .and_then(|bridge| bridge.mcp_server_entry(prefer_http))
             {
                 servers.push(entry);
+            }
+        }
+        if include_orchestrator_mcp {
+            if let Ok(guard) = self.orchestrator_bridge.lock() {
+                if let Some(entry) = guard
+                    .as_ref()
+                    .and_then(|bridge| bridge.mcp_server_entry(prefer_http))
+                {
+                    servers.push(entry);
+                }
             }
         }
         if let Ok(guard) = self.user_mcp_servers.lock() {
@@ -423,6 +504,9 @@ impl AcpManager {
         if let Ok(mut activity) = self.last_activity.lock() {
             activity.remove(harness_id);
         }
+        if let Ok(mut cache) = self.cached_config_options.lock() {
+            cache.remove(harness_id);
+        }
         let removed = self
             .clients
             .lock()
@@ -649,7 +733,28 @@ impl AcpManager {
         let rule_hooks = self.current_rule_hooks();
         let sessions_ref = Arc::clone(&self.sessions);
         let clients_ref = Arc::clone(&self.clients);
+        let observers_ref = Arc::clone(&self.turn_observers);
         let wrapped_sink: EventSink = Arc::new(move |event: AcpStreamEvent| {
+            let observer = {
+                let sid = match &event {
+                    AcpStreamEvent::SessionTextDelta { session_id, .. }
+                    | AcpStreamEvent::SessionThoughtDelta { session_id, .. }
+                    | AcpStreamEvent::ToolCallUpdate { session_id, .. }
+                    | AcpStreamEvent::ConfigOptionsUpdated { session_id, .. }
+                    | AcpStreamEvent::AvailableCommandsUpdated { session_id, .. }
+                    | AcpStreamEvent::SessionInfoUpdated { session_id, .. }
+                    | AcpStreamEvent::SessionStatusUpdated { session_id, .. }
+                    | AcpStreamEvent::PromptCompleted { session_id, .. } => Some(session_id.as_str()),
+                    AcpStreamEvent::PermissionRequested { request } => {
+                        Some(request.session_id.as_str())
+                    }
+                    AcpStreamEvent::AdapterStateChanged { .. } => None,
+                };
+                sid.and_then(|id| observers_ref.lock().ok().and_then(|map| map.get(id).cloned()))
+            };
+            if let Some(obs) = observer {
+                obs(&event);
+            }
             if let AcpStreamEvent::AdapterStateChanged {
                 ref harness_id,
                 state: AdapterConnectionState::Disconnected,
@@ -785,6 +890,108 @@ impl AcpManager {
         if let Ok(mut activity) = self.last_activity.lock() {
             activity.clear();
         }
+        if let Ok(mut managed) = self.managed_orchestrator_sessions.lock() {
+            managed.clear();
+        }
+        if let Ok(mut cache) = self.cached_config_options.lock() {
+            cache.clear();
+        }
+        if let Ok(mut observers) = self.turn_observers.lock() {
+            observers.clear();
+        }
+    }
+
+    fn cache_config_options(&self, harness_id: &str, options: &[ConfigOption]) {
+        if !options.is_empty() {
+            if let Ok(mut cache) = self.cached_config_options.lock() {
+                cache.insert(harness_id.to_string(), options.to_vec());
+            }
+        }
+    }
+
+    /// Scopre dinamicamente le `configOptions` (modelli e reasoning effort) di un harness
+    /// aprendo una sessione di probe effimera (o riusando la cache quando consentito).
+    pub fn probe_harness_config_options(
+        &self,
+        harness_id: &str,
+        ctx: &AdapterContext,
+        cwd: &Path,
+        _injected_provider_ids: &[String],
+        model_id: Option<&str>,
+        force_refresh: bool,
+    ) -> AppResult<Vec<ConfigOption>> {
+        let model_filter = model_id.map(str::trim).filter(|m| !m.is_empty());
+        if !force_refresh && model_filter.is_none() {
+            if let Ok(cache) = self.cached_config_options.lock() {
+                if let Some(opts) = cache.get(harness_id).filter(|v| !v.is_empty()) {
+                    return Ok(opts.clone());
+                }
+            }
+            if let Ok(sessions) = self.sessions.lock() {
+                if let Some(found) = sessions
+                    .values()
+                    .find(|s| s.harness_id == harness_id && !s.config_options.is_empty())
+                {
+                    let opts = found.config_options.clone();
+                    drop(sessions);
+                    self.cache_config_options(harness_id, &opts);
+                    return Ok(opts);
+                }
+            }
+        }
+
+        let valid_cwd = validate_absolute_cwd(cwd)?;
+        let client = self.ensure_client(harness_id, ctx, &valid_cwd)?;
+        let cwd_str = valid_cwd.to_string_lossy().into_owned();
+        let created = client.new_session_with_mcp(&cwd_str, &[])?;
+        let probe_sid = created
+            .get("sessionId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| {
+                AppError::Acp(format!(
+                    "risposta session/new priva di sessionId per probe '{harness_id}'"
+                ))
+            })?;
+        let (mut config_options, uses_legacy_models, uses_legacy_modes) =
+            normalize_config_options(&created);
+
+        if let Some(desired_model) = model_filter {
+            if let Some(model_opt) = config_options
+                .iter()
+                .find(|o| o.category == "model" || o.id == "model")
+                .cloned()
+            {
+                if model_opt.current_value != desired_model
+                    && model_opt.options.iter().any(|c| c.value == desired_model)
+                {
+                    if let Ok(updated) = client.set_config_option_smart(
+                        &probe_sid,
+                        &model_opt.id,
+                        desired_model,
+                        uses_legacy_models,
+                        uses_legacy_modes,
+                    ) {
+                        let (next_opts, _, _) = normalize_config_options(&updated);
+                        if !next_opts.is_empty() {
+                            config_options = next_opts;
+                        } else {
+                            for opt in &mut config_options {
+                                if opt.id == model_opt.id {
+                                    opt.current_value = desired_model.to_string();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let _ = client.close_session(&probe_sid);
+        if model_filter.is_none() {
+            self.cache_config_options(harness_id, &config_options);
+        }
+        Ok(config_options)
     }
 
     /// Garantisce che l'adapter sia avviato e inizializzato (spawn lazy) e crea una sessione ACP.
@@ -796,6 +1003,25 @@ impl AcpManager {
         injected_provider_ids: &[String],
         chat_id: Option<&str>,
     ) -> AppResult<CreateSessionResponse> {
+        self.create_session_with_options(
+            harness_id,
+            ctx,
+            cwd,
+            injected_provider_ids,
+            chat_id,
+            false,
+        )
+    }
+
+    pub fn create_session_with_options(
+        &self,
+        harness_id: &str,
+        ctx: &AdapterContext,
+        cwd: &Path,
+        injected_provider_ids: &[String],
+        chat_id: Option<&str>,
+        include_orchestrator_mcp: bool,
+    ) -> AppResult<CreateSessionResponse> {
         let valid_cwd = validate_absolute_cwd(cwd)?;
         let client = self.ensure_client(harness_id, ctx, &valid_cwd)?;
         let cwd_str = valid_cwd.to_string_lossy().into_owned();
@@ -804,7 +1030,8 @@ impl AcpManager {
             .lock()
             .map(|c| c.supports_mcp_http)
             .unwrap_or(false);
-        let mcp_servers = self.active_mcp_servers(chat_id.unwrap_or(""), prefer_http);
+        let mcp_servers =
+            self.active_mcp_servers(chat_id.unwrap_or(""), prefer_http, include_orchestrator_mcp);
         let created = client.new_session_with_mcp(&cwd_str, &mcp_servers)?;
 
         let session_id = created
@@ -819,6 +1046,7 @@ impl AcpManager {
 
         let (config_options, uses_legacy_models, uses_legacy_modes) =
             normalize_config_options(&created);
+        self.cache_config_options(harness_id, &config_options);
         let available_commands = normalize_available_commands(&created);
         let capabilities = client
             .capabilities
@@ -906,6 +1134,28 @@ impl AcpManager {
         injected_provider_ids: &[String],
         chat_id: Option<&str>,
     ) -> AppResult<CreateSessionResponse> {
+        self.resume_session_with_options(
+            harness_id,
+            session_id,
+            ctx,
+            cwd,
+            injected_provider_ids,
+            chat_id,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn resume_session_with_options(
+        &self,
+        harness_id: &str,
+        session_id: &str,
+        ctx: &AdapterContext,
+        cwd: &Path,
+        injected_provider_ids: &[String],
+        chat_id: Option<&str>,
+        include_orchestrator_mcp: bool,
+    ) -> AppResult<CreateSessionResponse> {
         let valid_cwd = validate_absolute_cwd(cwd)?;
         let client = self.ensure_client(harness_id, ctx, &valid_cwd)?;
         let cwd_str = valid_cwd.to_string_lossy().into_owned();
@@ -914,8 +1164,11 @@ impl AcpManager {
             .lock()
             .map(|c| c.clone())
             .unwrap_or_default();
-        let mcp_servers =
-            self.active_mcp_servers(chat_id.unwrap_or(""), capabilities.supports_mcp_http);
+        let mcp_servers = self.active_mcp_servers(
+            chat_id.unwrap_or(""),
+            capabilities.supports_mcp_http,
+            include_orchestrator_mcp,
+        );
 
         let resumed = if capabilities.session.resume {
             match client.resume_session_with_mcp(session_id, &cwd_str, &mcp_servers) {
@@ -1039,8 +1292,11 @@ impl AcpManager {
                 "l'harness '{harness_id}' non annuncia session/fork"
             )));
         }
-        let mcp_servers =
-            self.active_mcp_servers(chat_id.unwrap_or(""), capabilities.supports_mcp_http);
+        let mcp_servers = self.active_mcp_servers(
+            chat_id.unwrap_or(""),
+            capabilities.supports_mcp_http,
+            false,
+        );
         let forked = client.fork_session_with_mcp(session_id, &cwd_str, &mcp_servers)?;
 
         let new_session_id = forked
@@ -1338,13 +1594,29 @@ impl AcpManager {
         request_id: &str,
         decision: PermissionDecision,
     ) -> AppResult<()> {
-        let client = self
-            .clients
-            .lock()
-            .map_err(|_| AppError::State("mutex clients ACP corrotto".into()))?
-            .get(harness_id)
-            .cloned()
-            .ok_or_else(|| AppError::Acp(format!("adapter '{harness_id}' non avviato")))?;
+        let client = {
+            let clients = self
+                .clients
+                .lock()
+                .map_err(|_| AppError::State("mutex clients ACP corrotto".into()))?;
+            if let Some(c) = clients.get(harness_id) {
+                if c.has_pending_permission(request_id) {
+                    Some(Arc::clone(c))
+                } else {
+                    clients
+                        .values()
+                        .find(|other| other.has_pending_permission(request_id))
+                        .cloned()
+                        .or_else(|| Some(Arc::clone(c)))
+                }
+            } else {
+                clients
+                    .values()
+                    .find(|other| other.has_pending_permission(request_id))
+                    .cloned()
+            }
+        }
+        .ok_or_else(|| AppError::Acp(format!("adapter '{harness_id}' non avviato")))?;
         client.resolve_permission(request_id, decision)
     }
 }

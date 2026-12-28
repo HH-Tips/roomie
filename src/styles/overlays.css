@@ -942,3 +942,121 @@ ul[role="listbox"].custom-select-menu,
   color: rgba(203, 213, 225, 0.72);
   text-align: center;
 }
+
+/* Orchestrator configuration modal */
+.orch-config-modal {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.orch-config-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 8px;
+}
+
+.orch-role-section {
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel-low);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.orch-role-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.orch-role-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.orch-refresh-btn {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.orch-refresh-btn:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--bg-surface-hover);
+}
+
+.orch-role-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.orch-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.orch-field:last-child {
+  grid-column: 1 / -1;
+}
+
+.orch-field-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.orch-loading-note {
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+
+.orch-field-hint {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.orch-role-error {
+  margin: 0;
+  font-size: 11.5px;
+  color: #f87171;
+}
+
+.orch-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 4px;
+}
+
+.orch-iterations-input {
+  width: 72px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-panel-low);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.orch-shared-perm-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}

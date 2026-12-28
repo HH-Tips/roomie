@@ -162,6 +162,8 @@ pub enum PermissionDecision {
 pub struct PermissionRequestEvent {
     pub request_id: String,
     pub session_id: String,
+    #[serde(default)]
+    pub harness_id: Option<String>,
     pub tool_call_id: String,
     pub title: String,
     pub description: String,
@@ -417,6 +419,7 @@ impl McpServerConfig {
         }
         if id.eq_ignore_ascii_case(BUILTIN_SCREEN_MCP_ID)
             || id.eq_ignore_ascii_case(crate::acp::skills_mcp::BUILTIN_SKILLS_MCP_ID)
+            || id.eq_ignore_ascii_case(crate::acp::orchestrator_mcp::BUILTIN_ORCHESTRATOR_MCP_ID)
         {
             return Err(AppError::Validation(format!(
                 "L'ID '{id}' è riservato a Roomie MCP."

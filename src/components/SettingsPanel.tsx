@@ -46,6 +46,7 @@ import type {
   MascotsOverview,
   McpServerConfig,
   OpencodeFallbackStatus,
+  OrchestratorConfig,
   PermissionRuleEntry,
   PromptSnippet,
   SaveProviderResponse,
@@ -76,6 +77,7 @@ interface SettingsPanelProps {
   opencodeFallbackStatus: OpencodeFallbackStatus;
   harnesses: HarnessDescriptor[];
   customAdapters: CustomAdapterConfig[];
+  orchestratorConfig: OrchestratorConfig;
   providers: CustomProviderConfig[];
   mcpServers: McpServerConfig[];
   skillsOverview: SkillsOverview;
@@ -85,6 +87,8 @@ interface SettingsPanelProps {
   isNormalWindow: boolean;
   supportsAnchoredDrawer: boolean;
   onUpdate: (patch: Partial<DrawerSettings>) => Promise<void> | void;
+  onUpdateOrchestratorConfig: (next: OrchestratorConfig) => Promise<void>;
+  onOpenOrchestratorConfig: () => void;
   onUpdateSttConfig: (config: SttConfig) => Promise<void>;
   onSetSttApiKey: (secret: string) => Promise<void>;
   onDeleteSttApiKey: () => Promise<void>;
@@ -135,6 +139,7 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       opencodeFallbackStatus,
       harnesses,
       customAdapters,
+      orchestratorConfig,
       providers,
       mcpServers,
       skillsOverview,
@@ -144,6 +149,8 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
       isNormalWindow,
       supportsAnchoredDrawer,
       onUpdate,
+      onUpdateOrchestratorConfig,
+      onOpenOrchestratorConfig,
       onUpdateSttConfig,
       onSetSttApiKey,
       onDeleteSttApiKey,
@@ -592,10 +599,13 @@ export const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>
                 settings={settings}
                 harnesses={harnesses}
                 customAdapters={customAdapters}
+                orchestratorConfig={orchestratorConfig}
                 opencodeDbPath={opencodeDbPath}
                 opencodeBootstrapCheck={opencodeBootstrapCheck}
                 opencodeFallbackStatus={opencodeFallbackStatus}
                 onUpdate={onUpdate}
+                onUpdateOrchestratorConfig={onUpdateOrchestratorConfig}
+                onOpenOrchestratorConfig={onOpenOrchestratorConfig}
                 onInitializeHarness={onInitializeHarness}
                 onSaveCustomAdapter={onSaveCustomAdapter}
                 onDeleteCustomAdapter={onDeleteCustomAdapter}

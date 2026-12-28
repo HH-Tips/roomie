@@ -16,7 +16,8 @@ use std::sync::Arc;
 use tauri::{Emitter, Manager};
 
 use crate::acp::{
-    AcpManager, AcpStreamEvent, ScreenCaptureBridge, SkillsMcpBridge, ACP_STREAM_EVENT,
+    AcpManager, AcpStreamEvent, OrchestratorManager, OrchestratorMcpBridge, ScreenCaptureBridge,
+    SkillsMcpBridge, ACP_STREAM_EVENT, ORCHESTRATOR_EVENT,
 };
 use crate::drawer::AppState;
 use crate::notifications::{maybe_notify_with_action, NotificationEventKind};
@@ -431,7 +432,8 @@ pub fn run() {
                         session_id,
                         stop_reason,
                         ..
-                    } if stop_reason == "error" || stop_reason == "failed" => (
+                    } if (stop_reason == "error" || stop_reason == "failed")
+                        && !acp_for_notify.is_orchestrator_managed_session(session_id) => (
                         Some(NotificationEventKind::TaskFailed),
                         String::new(),
                         session_id.clone(),
@@ -441,7 +443,8 @@ pub fn run() {
                         session_id,
                         stop_reason,
                         ..
-                    } if stop_reason != "cancelled" => (
+                    } if stop_reason != "cancelled"
+                        && !acp_for_notify.is_orchestrator_managed_session(session_id) => (
                         Some(NotificationEventKind::TaskCompleted),
                         String::new(),
                         session_id.clone(),
@@ -614,6 +617,18 @@ pub fn run() {
                 acp_for_setup.set_screen_bridge(Arc::clone(&bridge));
                 app.manage(bridge);
             }
+
+            if let Ok(orch_bridge) = OrchestratorMcpBridge::start() {
+                let orch_bridge = Arc::new(orch_bridge);
+                acp_for_setup.set_orchestrator_bridge(Arc::clone(&orch_bridge));
+                app.manage(orch_bridge);
+            }
+            let orchestrator_mgr = Arc::new(OrchestratorManager::default());
+            let app_for_orch = app.handle().clone();
+            orchestrator_mgr.set_event_sink(Arc::new(move |event| {
+                let _ = app_for_orch.emit(ORCHESTRATOR_EVENT, &event);
+            }));
+            app.manage(orchestrator_mgr);
 
             let state_for_skills = Arc::clone(&state_for_setup);
             let default_skills_dir = state_for_setup.skills_dir().unwrap_or_default();
@@ -1229,6 +1244,8 @@ pub fn run() {
             commands::settings::settings_get,
             commands::settings::settings_update,
             commands::settings::settings_runtime_info,
+            commands::settings::orchestrator_get_config,
+            commands::settings::orchestrator_update_config,
             commands::settings::mcp_list,
             commands::settings::mcp_save,
             commands::settings::mcp_set_enabled,
@@ -1274,6 +1291,11 @@ pub fn run() {
             commands::acp::acp_resolve_permission,
             commands::acp::acp_resolve_user_question,
             commands::acp::acp_launch_terminal_auth,
+            commands::acp::orchestrator_probe_harness_options,
+            commands::acp::orchestrator_send_prompt,
+            commands::acp::orchestrator_approve_plan,
+            commands::acp::orchestrator_reject_plan,
+            commands::acp::orchestrator_cancel,
             commands::providers::providers_list,
             commands::providers::providers_save,
             commands::providers::providers_refresh_models,
@@ -1341,6 +1363,9 @@ pub fn run() {
                 hotkey.unregister();
             }
             if let Some(acp) = handle.try_state::<Arc<AcpManager>>() {
+                if let Some(orchestrator) = handle.try_state::<Arc<OrchestratorManager>>() {
+                    orchestrator.cancel_all(&acp);
+                }
                 acp.shutdown_all();
             }
             if let Some(state) = handle.try_state::<Arc<AppState>>() {

@@ -14,6 +14,7 @@ import {
   Pencil,
   Pin,
   Search,
+  Settings,
   SquarePen,
   Star,
   Trash2,
@@ -39,6 +40,7 @@ import type {
   PinnedFavorite,
   RecentCwdEntry,
 } from "@/types";
+import { ORCHESTRATOR_HARNESS_ID } from "@/types";
 
 const HISTORY_PAGE_SIZE = 40;
 export const SIDEBAR_DEFAULT_WIDTH = 252;
@@ -73,6 +75,7 @@ interface WorkspaceSidebarProps {
   onTogglePinCwd?: (path: string, pinned: boolean) => void;
   onRemoveRecentCwd?: (path: string) => void;
   onSelectHarness: (harnessId: string) => void;
+  onOpenOrchestratorConfig?: () => void;
   onNewChat: () => void;
   onNewTemporaryChat: () => void;
   historyView: "saved" | "temporary";
@@ -126,6 +129,7 @@ export function WorkspaceSidebar({
   onTogglePinCwd,
   onRemoveRecentCwd,
   onSelectHarness,
+  onOpenOrchestratorConfig,
   onNewChat,
   onNewTemporaryChat,
   historyView,
@@ -479,6 +483,42 @@ export function WorkspaceSidebar({
                       : h.available
                         ? "blue"
                         : "muted";
+                  if (h.id === ORCHESTRATOR_HARNESS_ID) {
+                    return (
+                      <div
+                        key={h.id}
+                        className={`harness-chip harness-chip-orchestrator${selected ? " is-selected" : ""}`}
+                      >
+                        <button
+                          type="button"
+                          className="harness-chip-main"
+                          aria-pressed={selected}
+                          title={h.displayName}
+                          onClick={() => onSelectHarness(h.id)}
+                        >
+                          <span
+                            className={`status-dot ${dotClass}`}
+                            aria-hidden="true"
+                          />
+                          <span className="harness-chip-label">{h.displayName}</span>
+                        </button>
+                        {onOpenOrchestratorConfig && (
+                          <button
+                            type="button"
+                            className="harness-chip-gear-btn"
+                            aria-label={t.orchestrator.configureAriaLabel}
+                            title={t.orchestrator.configureTitle}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenOrchestratorConfig();
+                            }}
+                          >
+                            <Settings size={11} aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }
                   return (
                     <button
                       key={h.id}

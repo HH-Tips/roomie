@@ -812,3 +812,430 @@ fn acp_manager_shutdown_sends_session_close_and_reaps_idle_adapters() {
     let _ = std::fs::remove_file(&marker);
 }
 
+
+type MockOrchestratorFixture = (
+    Arc<roomie_lib::acp::AcpManager>,
+    Arc<roomie_lib::acp::OrchestratorManager>,
+    Arc<Mutex<Vec<roomie_lib::acp::OrchestratorEvent>>>,
+    roomie_lib::acp::orchestrator::AdapterContextBuilder,
+);
+
+fn build_mock_orchestrator_manager(
+    mock_adapters: Vec<roomie_lib::acp::CustomAdapterConfig>,
+) -> MockOrchestratorFixture {
+    let acp = Arc::new(roomie_lib::acp::AcpManager::with_custom_adapters(mock_adapters));
+    let bridge = Arc::new(roomie_lib::acp::OrchestratorMcpBridge::start().expect("bridge start"));
+    acp.set_orchestrator_bridge(bridge);
+
+    let orch = Arc::new(roomie_lib::acp::OrchestratorManager::default());
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let events_sink = Arc::clone(&events);
+    orch.set_event_sink(Arc::new(move |ev| {
+        events_sink.lock().unwrap().push(ev);
+    }));
+
+    let ctx_builder: roomie_lib::acp::orchestrator::AdapterContextBuilder = Arc::new(|_| {
+        Ok((
+            roomie_lib::acp::adapters::AdapterContext {
+                opencode_db_path: String::new(),
+                opencode_config_content: None,
+                ephemeral_secret_env: BTreeMap::new(),
+            },
+            Vec::new(),
+        ))
+    });
+
+    (acp, orch, events, ctx_builder)
+}
+
+#[test]
+fn orchestrator_build_mode_cross_and_same_harness() {
+    let mock_bin = env!("CARGO_BIN_EXE_mock_acp_server").to_string();
+    let cwd = std::env::temp_dir().join(format!("roomie-orch-build-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&cwd).expect("cwd");
+    let cwd_str = cwd.to_string_lossy().into_owned();
+
+    let adapters = vec![
+        roomie_lib::acp::CustomAdapterConfig {
+            id: "mock_orch".into(),
+            display_name: "Mock Orch".into(),
+            command: mock_bin.clone(),
+            args: vec![],
+            env: BTreeMap::new(),
+            resume_template: None,
+        },
+        roomie_lib::acp::CustomAdapterConfig {
+            id: "mock_exec".into(),
+            display_name: "Mock Exec".into(),
+            command: mock_bin,
+            args: vec![],
+            env: BTreeMap::new(),
+            resume_template: None,
+        },
+    ];
+
+    // Cross-harness Build mode.
+    let (acp, orch, events, ctx_builder) = build_mock_orchestrator_manager(adapters.clone());
+    let cfg = roomie_lib::storage::OrchestratorConfig {
+        enabled: true,
+        orchestrator: roomie_lib::storage::OrchestratorRoleConfig {
+            harness_id: "mock_orch".into(),
+            model_id: "mock/orch".into(),
+            reasoning: Some("high".into()),
+        },
+        executor: roomie_lib::storage::OrchestratorRoleConfig {
+            harness_id: "mock_exec".into(),
+            model_id: "mock/exec".into(),
+            reasoning: Some("low".into()),
+        },
+        default_mode: "build".into(),
+        max_iterations: 5,
+    };
+    let status = orch
+        .run_user_turn(
+            &acp,
+            &ctx_builder,
+            "thread-cross",
+            &cwd_str,
+            cfg.clone(),
+            roomie_lib::acp::OrchestratorMode::Build,
+            vec![ContentBlock::Text {
+                text: "__orch_plan_once__".into(),
+            }],
+            None,
+            None,
+        )
+        .expect("cross-harness build ok");
+    assert_eq!(status, roomie_lib::acp::OrchestratorRunStatus::Completed);
+
+    let recorded = events.lock().unwrap().clone();
+    let phases: Vec<_> = recorded
+        .iter()
+        .filter_map(|e| match e {
+            roomie_lib::acp::OrchestratorEvent::PhaseStarted { phase, .. } => Some(*phase),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        phases,
+        vec![
+            roomie_lib::acp::OrchestratorPhase::Planning,
+            roomie_lib::acp::OrchestratorPhase::Executing,
+            roomie_lib::acp::OrchestratorPhase::Reviewing,
+        ]
+    );
+    acp.shutdown_all();
+
+    // Same-harness two-model Build mode.
+    let (acp2, orch2, events2, ctx_builder2) = build_mock_orchestrator_manager(adapters);
+    let mut same_cfg = cfg;
+    same_cfg.executor.harness_id = "mock_orch".into();
+    let status2 = orch2
+        .run_user_turn(
+            &acp2,
+            &ctx_builder2,
+            "thread-same",
+            &cwd_str,
+            same_cfg,
+            roomie_lib::acp::OrchestratorMode::Build,
+            vec![ContentBlock::Text {
+                text: "__orch_plan_once__".into(),
+            }],
+            None,
+            None,
+        )
+        .expect("same-harness build ok");
+    assert_eq!(status2, roomie_lib::acp::OrchestratorRunStatus::Completed);
+    let evs2 = events2.lock().unwrap().clone();
+    let sessions_updated = evs2
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            roomie_lib::acp::OrchestratorEvent::SessionsUpdated {
+                orchestrator_session_id,
+                executor_session_id,
+                ..
+            } => Some((orchestrator_session_id.clone(), executor_session_id.clone())),
+            _ => None,
+        })
+        .expect("sessions updated");
+    assert_ne!(
+        Some(sessions_updated.0),
+        sessions_updated.1,
+        "same-harness orchestrator and executor must use distinct session IDs"
+    );
+    acp2.shutdown_all();
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
+#[test]
+fn orchestrator_plan_mode_approve_reject_and_direct_answer() {
+    let mock_bin = env!("CARGO_BIN_EXE_mock_acp_server").to_string();
+    let cwd = std::env::temp_dir().join(format!("roomie-orch-plan-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&cwd).expect("cwd");
+    let cwd_str = cwd.to_string_lossy().into_owned();
+
+    let adapters = vec![
+        roomie_lib::acp::CustomAdapterConfig {
+            id: "mock_orch".into(),
+            display_name: "Mock Orch".into(),
+            command: mock_bin.clone(),
+            args: vec![],
+            env: BTreeMap::new(),
+            resume_template: None,
+        },
+        roomie_lib::acp::CustomAdapterConfig {
+            id: "mock_exec".into(),
+            display_name: "Mock Exec".into(),
+            command: mock_bin,
+            args: vec![],
+            env: BTreeMap::new(),
+            resume_template: None,
+        },
+    ];
+    let cfg = roomie_lib::storage::OrchestratorConfig {
+        enabled: true,
+        orchestrator: roomie_lib::storage::OrchestratorRoleConfig {
+            harness_id: "mock_orch".into(),
+            model_id: "mock/orch".into(),
+            reasoning: None,
+        },
+        executor: roomie_lib::storage::OrchestratorRoleConfig {
+            harness_id: "mock_exec".into(),
+            model_id: "mock/exec".into(),
+            reasoning: None,
+        },
+        default_mode: "plan".into(),
+        max_iterations: 5,
+    };
+
+    // Approve flow.
+    let (acp, orch, events, ctx_builder) = build_mock_orchestrator_manager(adapters.clone());
+    let paused = orch
+        .run_user_turn(
+            &acp,
+            &ctx_builder,
+            "thread-approve",
+            &cwd_str,
+            cfg.clone(),
+            roomie_lib::acp::OrchestratorMode::Plan,
+            vec![ContentBlock::Text {
+                text: "__orch_plan_once__".into(),
+            }],
+            None,
+            None,
+        )
+        .expect("plan pause ok");
+    assert_eq!(
+        paused,
+        roomie_lib::acp::OrchestratorRunStatus::AwaitingPlanApproval
+    );
+    let plan_id = events
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|e| match e {
+            roomie_lib::acp::OrchestratorEvent::PlanReady { plan_id, .. } => Some(plan_id.clone()),
+            _ => None,
+        })
+        .expect("plan_ready event");
+    let finished = orch
+        .approve_plan_and_continue(&acp, &ctx_builder, "thread-approve", &plan_id)
+        .expect("approve ok");
+    assert_eq!(finished, roomie_lib::acp::OrchestratorRunStatus::Completed);
+    acp.shutdown_all();
+
+    // Reject flow: executor must never be spawned.
+    let (acp_rej, orch_rej, events_rej, ctx_builder_rej) =
+        build_mock_orchestrator_manager(adapters.clone());
+    let paused_rej = orch_rej
+        .run_user_turn(
+            &acp_rej,
+            &ctx_builder_rej,
+            "thread-reject",
+            &cwd_str,
+            cfg.clone(),
+            roomie_lib::acp::OrchestratorMode::Plan,
+            vec![ContentBlock::Text {
+                text: "__orch_plan_once__".into(),
+            }],
+            None,
+            None,
+        )
+        .expect("plan pause reject ok");
+    assert_eq!(
+        paused_rej,
+        roomie_lib::acp::OrchestratorRunStatus::AwaitingPlanApproval
+    );
+    let plan_id_rej = events_rej
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|e| match e {
+            roomie_lib::acp::OrchestratorEvent::PlanReady { plan_id, .. } => Some(plan_id.clone()),
+            _ => None,
+        })
+        .expect("plan_ready reject");
+    assert!(orch_rej.reject_plan("thread-reject", &plan_id_rej));
+    assert!(acp_rej
+        .list_sessions()
+        .unwrap()
+        .iter()
+        .all(|s| s.harness_id != "mock_exec"));
+    acp_rej.shutdown_all();
+
+    // Direct answer flow: no executor spawned.
+    let (acp_dir, orch_dir, events_dir, ctx_builder_dir) =
+        build_mock_orchestrator_manager(adapters);
+    let dir_status = orch_dir
+        .run_user_turn(
+            &acp_dir,
+            &ctx_builder_dir,
+            "thread-direct",
+            &cwd_str,
+            cfg,
+            roomie_lib::acp::OrchestratorMode::Build,
+            vec![ContentBlock::Text {
+                text: "__orch_direct_answer__".into(),
+            }],
+            None,
+            None,
+        )
+        .expect("direct answer ok");
+    assert_eq!(dir_status, roomie_lib::acp::OrchestratorRunStatus::Completed);
+    assert!(events_dir.lock().unwrap().iter().all(|e| !matches!(
+        e,
+        roomie_lib::acp::OrchestratorEvent::PhaseStarted {
+            role: roomie_lib::acp::OrchestratorRole::Executor,
+            ..
+        }
+    )));
+    acp_dir.shutdown_all();
+
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
+#[test]
+fn orchestrator_review_iteration_loop_and_max_iterations_cap() {
+    let mock_bin = env!("CARGO_BIN_EXE_mock_acp_server").to_string();
+    let cwd = std::env::temp_dir().join(format!("roomie-orch-iter-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&cwd).expect("cwd");
+    let cwd_str = cwd.to_string_lossy().into_owned();
+
+    let adapters = vec![
+        roomie_lib::acp::CustomAdapterConfig {
+            id: "mock_orch".into(),
+            display_name: "Mock Orch".into(),
+            command: mock_bin.clone(),
+            args: vec![],
+            env: BTreeMap::new(),
+            resume_template: None,
+        },
+        roomie_lib::acp::CustomAdapterConfig {
+            id: "mock_exec".into(),
+            display_name: "Mock Exec".into(),
+            command: mock_bin,
+            args: vec![],
+            env: BTreeMap::new(),
+            resume_template: None,
+        },
+    ];
+
+    // max_iterations = 5 -> 2 executor runs.
+    let (acp, orch, events, ctx_builder) = build_mock_orchestrator_manager(adapters.clone());
+    let cfg = roomie_lib::storage::OrchestratorConfig {
+        enabled: true,
+        orchestrator: roomie_lib::storage::OrchestratorRoleConfig {
+            harness_id: "mock_orch".into(),
+            model_id: "mock/orch".into(),
+            reasoning: None,
+        },
+        executor: roomie_lib::storage::OrchestratorRoleConfig {
+            harness_id: "mock_exec".into(),
+            model_id: "mock/exec".into(),
+            reasoning: None,
+        },
+        default_mode: "build".into(),
+        max_iterations: 5,
+    };
+    let st = orch
+        .run_user_turn(
+            &acp,
+            &ctx_builder,
+            "thread-iter",
+            &cwd_str,
+            cfg.clone(),
+            roomie_lib::acp::OrchestratorMode::Build,
+            vec![ContentBlock::Text {
+                text: "__orch_iterate_once__".into(),
+            }],
+            None,
+            None,
+        )
+        .expect("iterate ok");
+    assert_eq!(st, roomie_lib::acp::OrchestratorRunStatus::Completed);
+    let exec_runs = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                roomie_lib::acp::OrchestratorEvent::PhaseStarted {
+                    role: roomie_lib::acp::OrchestratorRole::Executor,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(exec_runs, 2);
+
+    // Probe harness options cleans up probe session.
+    let (ctx, ids) = ctx_builder("mock_orch").unwrap();
+    let probed = acp
+        .probe_harness_config_options("mock_orch", &ctx, &cwd, &ids, None, true)
+        .expect("probe ok");
+    assert!(probed.iter().any(|o| o.id == "model"));
+    assert!(probed.iter().any(|o| o.id == "thought_level"));
+    acp.shutdown_all();
+
+    // max_iterations = 1 -> capped at 1 executor run.
+    let (acp_cap, orch_cap, events_cap, ctx_builder_cap) =
+        build_mock_orchestrator_manager(adapters);
+    let mut cap_cfg = cfg;
+    cap_cfg.max_iterations = 1;
+    let st_cap = orch_cap
+        .run_user_turn(
+            &acp_cap,
+            &ctx_builder_cap,
+            "thread-cap",
+            &cwd_str,
+            cap_cfg,
+            roomie_lib::acp::OrchestratorMode::Build,
+            vec![ContentBlock::Text {
+                text: "__orch_iterate_once__".into(),
+            }],
+            None,
+            None,
+        )
+        .expect("cap ok");
+    assert_eq!(st_cap, roomie_lib::acp::OrchestratorRunStatus::Completed);
+    let cap_exec_runs = events_cap
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                roomie_lib::acp::OrchestratorEvent::PhaseStarted {
+                    role: roomie_lib::acp::OrchestratorRole::Executor,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(cap_exec_runs, 1);
+    acp_cap.shutdown_all();
+
+    let _ = std::fs::remove_dir_all(&cwd);
+}

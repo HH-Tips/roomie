@@ -285,6 +285,39 @@ export function sortHarnessesByOrder(
   });
 }
 
+function sanitizeMessageForPersistence(
+  msg: HistoryItem["messages"][number],
+): HistoryItem["messages"][number] {
+  return {
+    ...msg,
+    streaming: false,
+    loadingLabel: undefined,
+    ...(msg.planProposal && msg.planProposal.status === "pending"
+      ? {
+          planProposal: {
+            ...msg.planProposal,
+            status: "rejected" as const,
+          },
+        }
+      : {}),
+    ...(msg.attachments && msg.attachments.length > 0
+      ? {
+          attachments: msg.attachments.map((att) => {
+            if (typeof att === "string") return att;
+            if (
+              att.previewDataUrl &&
+              att.previewDataUrl.length > MAX_PERSISTED_PREVIEW_CHARS
+            ) {
+              const { previewDataUrl: _drop, ...rest } = att;
+              return rest;
+            }
+            return att;
+          }),
+        }
+      : {}),
+  };
+}
+
 export function sanitizeHistoryForPersistence(
   items: HistoryItem[],
 ): HistoryItem[] {
@@ -298,26 +331,7 @@ export function sanitizeHistoryForPersistence(
         // Non persistere snapshot di configOptions (es. elenco modelli): vanno sempre
         // letti live dall'harness ACP per evitare voci obsolete dopo modifiche a config/provider.
         configOptions: undefined,
-        messages: item.messages.map((msg) => ({
-          ...msg,
-          streaming: false,
-          loadingLabel: undefined,
-          ...(msg.attachments && msg.attachments.length > 0
-            ? {
-                attachments: msg.attachments.map((att) => {
-                  if (typeof att === "string") return att;
-                  if (
-                    att.previewDataUrl &&
-                    att.previewDataUrl.length > MAX_PERSISTED_PREVIEW_CHARS
-                  ) {
-                    const { previewDataUrl: _drop, ...rest } = att;
-                    return rest;
-                  }
-                  return att;
-                }),
-              }
-            : {}),
-        })),
+        messages: item.messages.map(sanitizeMessageForPersistence),
       };
     });
 }
@@ -333,25 +347,6 @@ export function sanitizeTempHistoryForPersistence(
       pinned: false,
       isRunning: false,
       configOptions: undefined,
-      messages: item.messages.map((msg) => ({
-        ...msg,
-        streaming: false,
-        loadingLabel: undefined,
-        ...(msg.attachments && msg.attachments.length > 0
-          ? {
-              attachments: msg.attachments.map((att) => {
-                if (typeof att === "string") return att;
-                if (
-                  att.previewDataUrl &&
-                  att.previewDataUrl.length > MAX_PERSISTED_PREVIEW_CHARS
-                ) {
-                  const { previewDataUrl: _drop, ...rest } = att;
-                  return rest;
-                }
-                return att;
-              }),
-            }
-          : {}),
-      })),
+      messages: item.messages.map(sanitizeMessageForPersistence),
     }));
 }

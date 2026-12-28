@@ -947,6 +947,76 @@ html.dark .perm-badge.full_auto {
   white-space: nowrap;
 }
 
+.harness-chip-orchestrator {
+  padding: 0 3px 0 0;
+  gap: 2px;
+}
+
+.harness-chip-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px 0 7px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.harness-chip-gear-btn {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-state),
+    background-color var(--duration-fast) var(--ease-state);
+}
+
+.harness-chip-gear-btn:hover {
+  color: var(--ink);
+  background: var(--bg-surface-hover);
+}
+
+.composer-orch-pair-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel-low);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  cursor: pointer;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--duration-fast) var(--ease-state),
+    border-color var(--duration-fast) var(--ease-state),
+    background-color var(--duration-fast) var(--ease-state);
+}
+
+.composer-orch-pair-btn:hover {
+  color: var(--ink);
+  border-color: var(--accent-blue-border);
+  background: var(--bg-surface-hover);
+}
+
 /* Clickable CWD Pill */
 .cwd-popover-anchor {
   position: relative;

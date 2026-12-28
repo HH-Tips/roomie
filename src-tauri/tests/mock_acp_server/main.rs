@@ -30,6 +30,10 @@ fn main() {
     let stdout = io::stdout();
     let mut out = stdout.lock();
 
+    let mut session_counter: u64 = 0;
+    let mut review_counts: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    let mut iterate_sessions: std::collections::HashSet<String> = std::collections::HashSet::new();
+
     let mut line = String::new();
     loop {
         line.clear();
@@ -89,13 +93,15 @@ fn main() {
                 );
             }
             "session/new" => {
+                session_counter += 1;
+                let new_sid = format!("mock-session-{session_counter}");
                 emit(
                     &mut out,
                     &json!({
                         "jsonrpc": "2.0",
                         "id": id,
                         "result": {
-                            "sessionId": "mock-session-1",
+                            "sessionId": new_sid,
                             "configOptions": [
                                 {
                                     "id": "model",
@@ -103,7 +109,20 @@ fn main() {
                                     "category": "model",
                                     "currentValue": "mock/default",
                                     "options": [
-                                        { "value": "mock/default", "label": "Mock Default" }
+                                        { "value": "mock/default", "label": "Mock Default" },
+                                        { "value": "mock/orch", "label": "Mock Orchestrator" },
+                                        { "value": "mock/exec", "label": "Mock Executor" }
+                                    ]
+                                },
+                                {
+                                    "id": "thought_level",
+                                    "label": "Reasoning",
+                                    "category": "thought_level",
+                                    "currentValue": "medium",
+                                    "options": [
+                                        { "value": "low", "label": "Low" },
+                                        { "value": "medium", "label": "Medium" },
+                                        { "value": "high", "label": "High" }
                                     ]
                                 }
                             ],
@@ -126,6 +145,134 @@ fn main() {
                     .and_then(|item| item.get("text"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
+                let all_prompt_text = params
+                    .get("prompt")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| item.get("text").and_then(Value::as_str))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .unwrap_or_default();
+
+                if all_prompt_text.contains("__orch_direct_answer__") {
+                    send_update(
+                        &mut out,
+                        session_id,
+                        json!({
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": { "type": "text", "text": "Direct answer without delegation." }
+                        }),
+                    );
+                    emit(
+                        &mut out,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": { "stopReason": "end_turn" }
+                        }),
+                    );
+                    continue;
+                }
+
+                if all_prompt_text.contains("__orch_plan_once__") {
+                    let reply = if all_prompt_text.contains("[roomie orchestrator review") {
+                        "Review passed: all good."
+                    } else {
+                        "Here is my plan.\n\n```roomie-plan\nSummary: Mock feature\nImplement mock feature\n```"
+                    };
+                    send_update(
+                        &mut out,
+                        session_id,
+                        json!({
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": { "type": "text", "text": reply }
+                        }),
+                    );
+                    emit(
+                        &mut out,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": { "stopReason": "end_turn" }
+                        }),
+                    );
+                    continue;
+                }
+
+                if all_prompt_text.contains("__orch_iterate_once__") {
+                    iterate_sessions.insert(session_id.to_string());
+                    let reply = "```roomie-plan\nSummary: Mock step 1\nImplement step 1\n```";
+                    send_update(
+                        &mut out,
+                        session_id,
+                        json!({
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": { "type": "text", "text": reply }
+                        }),
+                    );
+                    emit(
+                        &mut out,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": { "stopReason": "end_turn" }
+                        }),
+                    );
+                    continue;
+                }
+
+                if all_prompt_text.contains("[roomie orchestrator review") {
+                    let reply = if iterate_sessions.contains(session_id) {
+                        let count = review_counts.entry(session_id.to_string()).or_insert(0);
+                        *count += 1;
+                        if *count == 1 {
+                            "```roomie-plan\nSummary: Fix follow-up\nApply follow-up fix\n```"
+                        } else {
+                            "Review passed after fix."
+                        }
+                    } else {
+                        "Review passed: all good."
+                    };
+                    send_update(
+                        &mut out,
+                        session_id,
+                        json!({
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": { "type": "text", "text": reply }
+                        }),
+                    );
+                    emit(
+                        &mut out,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": { "stopReason": "end_turn" }
+                        }),
+                    );
+                    continue;
+                }
+
+                if all_prompt_text.contains("[roomie executor task") {
+                    send_update(
+                        &mut out,
+                        session_id,
+                        json!({
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": { "type": "text", "text": "Executor completed task." }
+                        }),
+                    );
+                    emit(
+                        &mut out,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": { "stopReason": "end_turn" }
+                        }),
+                    );
+                    continue;
+                }
 
                 if prompt_text.trim() == "__crash__" {
                     std::process::exit(1);

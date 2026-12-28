@@ -4,6 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type {
   AcpStreamEvent,
   AgenticSmokeTestResult,
+  ConfigOption,
   ContentBlock,
   CreateSessionResponse,
   CustomAdapterConfig,
@@ -24,6 +25,10 @@ import type {
   McpSaveRequest,
   McpServerConfig,
   OpencodeFallbackStatus,
+  OrchestratorConfig,
+  OrchestratorEvent,
+  OrchestratorMode,
+  OrchestratorRunStatus,
   PathMatch,
   PermissionDecision,
   PermissionProfile,
@@ -44,6 +49,14 @@ import type {
   WhisperDownloadProgress,
   WhisperEnvironmentStatus,
 } from "@/types";
+
+export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
+  enabled: false,
+  orchestrator: { harnessId: "", modelId: "", reasoning: null },
+  executor: { harnessId: "", modelId: "", reasoning: null },
+  defaultMode: "plan",
+  maxIterations: 5,
+};
 
 export const DEFAULT_DRAWER_SETTINGS: DrawerSettings = {
   autoHide: true,
@@ -1062,6 +1075,92 @@ export const ipc = {
     }
     return listen<void>("roomie://adapters-restarted", () => {
       handler();
+    });
+  },
+
+  async getOrchestratorConfig(): Promise<OrchestratorConfig> {
+    if (!isTauriRuntime()) {
+      return { ...DEFAULT_ORCHESTRATOR_CONFIG };
+    }
+    return invoke<OrchestratorConfig>("orchestrator_get_config");
+  },
+
+  async updateOrchestratorConfig(
+    config: OrchestratorConfig,
+  ): Promise<OrchestratorConfig> {
+    requireTauri();
+    return invoke<OrchestratorConfig>("orchestrator_update_config", { config });
+  },
+
+  async probeHarnessConfigOptions(
+    harnessId: string,
+    cwd: string,
+    modelId?: string | null,
+    forceRefresh?: boolean,
+  ): Promise<ConfigOption[]> {
+    requireTauri();
+    return invoke<ConfigOption[]>("orchestrator_probe_harness_options", {
+      harnessId,
+      cwd,
+      modelId: modelId ?? null,
+      forceRefresh: Boolean(forceRefresh),
+    });
+  },
+
+  async sendOrchestratorPrompt(params: {
+    threadId: string;
+    cwd: string;
+    mode: OrchestratorMode;
+    prompt: ContentBlock[];
+    orchestratorSessionId?: string | null;
+    executorSessionId?: string | null;
+  }): Promise<OrchestratorRunStatus> {
+    requireTauri();
+    return invoke<OrchestratorRunStatus>("orchestrator_send_prompt", {
+      threadId: params.threadId,
+      cwd: params.cwd,
+      mode: params.mode,
+      prompt: params.prompt,
+      orchestratorSessionId: params.orchestratorSessionId ?? null,
+      executorSessionId: params.executorSessionId ?? null,
+    });
+  },
+
+  async approveOrchestratorPlan(
+    threadId: string,
+    planId: string,
+  ): Promise<OrchestratorRunStatus> {
+    requireTauri();
+    return invoke<OrchestratorRunStatus>("orchestrator_approve_plan", {
+      threadId,
+      planId,
+    });
+  },
+
+  async rejectOrchestratorPlan(
+    threadId: string,
+    planId: string,
+  ): Promise<boolean> {
+    requireTauri();
+    return invoke<boolean>("orchestrator_reject_plan", {
+      threadId,
+      planId,
+    });
+  },
+
+  async cancelOrchestrator(threadId: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke<void>("orchestrator_cancel", { threadId });
+  },
+
+  async listenOrchestratorEvents(
+    handler: (event: OrchestratorEvent) => void,
+  ): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    return listen<OrchestratorEvent>("roomie://orchestrator-event", (event) => {
+      handler(event.payload);
     });
   },
 };

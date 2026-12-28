@@ -1129,6 +1129,7 @@ pub fn delete_user_skill(
 fn is_builtin_mcp_id(id: &str) -> bool {
     id.eq_ignore_ascii_case(BUILTIN_SCREEN_MCP_ID)
         || id.eq_ignore_ascii_case(BUILTIN_SKILLS_MCP_ID)
+        || id.eq_ignore_ascii_case(crate::acp::orchestrator_mcp::BUILTIN_ORCHESTRATOR_MCP_ID)
 }
 
 fn parse_string_map(args: Option<&Value>, key: &str) -> Result<BTreeMap<String, String>, String> {

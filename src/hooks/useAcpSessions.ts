@@ -29,6 +29,13 @@ import {
 import { formatMessage, getTranslations } from "@/lib/i18n";
 import { formatIpcError, ipc } from "@/lib/ipc";
 import { extractLastMascotEmotion } from "@/lib/mascotEmotion";
+import {
+  buildOrchestratorModeOptions,
+  formatOrchestratorPairLabel,
+  formatShortModel,
+  isOrchestratorConfigured,
+  ORCHESTRATOR_MODE_OPTION_ID,
+} from "@/lib/orchestrator";
 import type {
   AttachedFileItem,
   AvailableCommand,
@@ -44,12 +51,15 @@ import type {
   HistoryItem,
   Language,
   MessageAttachment,
+  OrchestratorConfig,
+  OrchestratorMode,
   PathMatch,
   PermissionDecision,
   QueuedPrompt,
   ReplyQuote,
   UserQuestionResponse,
 } from "@/types";
+import { ORCHESTRATOR_HARNESS_ID } from "@/types";
 
 export interface HarnessConfigSnapshot {
   modelId: string;
@@ -63,6 +73,10 @@ interface UseAcpSessionsParams {
   historyRef: MutableRefObject<HistoryItem[]>;
   harnessesRef: MutableRefObject<HarnessDescriptor[]>;
   latestSettingsRef: MutableRefObject<DrawerSettings>;
+  orchestratorConfig: OrchestratorConfig;
+  orchestratorConfigRef: MutableRefObject<OrchestratorConfig>;
+  onUpdateOrchestratorConfig: (next: OrchestratorConfig) => Promise<void>;
+  onOpenOrchestratorConfig: () => void;
   languageRef: MutableRefObject<Language>;
   defaultCwdRef: MutableRefObject<string>;
   settings: DrawerSettings;
@@ -104,6 +118,10 @@ export function useAcpSessions({
   historyRef,
   harnessesRef,
   latestSettingsRef,
+  orchestratorConfig: _orchestratorConfig,
+  orchestratorConfigRef,
+  onUpdateOrchestratorConfig,
+  onOpenOrchestratorConfig,
   languageRef,
   defaultCwdRef,
   settings,
@@ -170,6 +188,7 @@ export function useAcpSessions({
   const pendingAvailableCommandsRef = useRef<Record<string, AvailableCommand[]>>({});
   const preconnectAttemptedRef = useRef<Set<string>>(new Set());
   const creatingTempChatRef = useRef(false);
+  const orchestratorRunningThreadsRef = useRef<Set<string>>(new Set());
   const pendingSessionPromisesRef = useRef<
     Record<string, Promise<CreateSessionResponse>>
   >({});
@@ -358,6 +377,9 @@ export function useAcpSessions({
         }
 
         if (event.kind === "prompt_completed") {
+          if (orchestratorRunningThreadsRef.current.has(threadId)) {
+            return;
+          }
           if (completedTimersByThreadRef.current[threadId] !== undefined) {
             window.clearTimeout(completedTimersByThreadRef.current[threadId]);
             delete completedTimersByThreadRef.current[threadId];
@@ -549,8 +571,19 @@ export function useAcpSessions({
                   id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                   role: "assistant",
                   content: event.delta.replace(/^\n+/, ""),
-                  timestamp: `${item.modelId || item.harnessId} · ${nowTime(languageRef.current)}`,
+                  timestamp: `${current.agentModelId || item.modelId || item.harnessId} · ${nowTime(languageRef.current)}`,
                   streaming: true,
+                  ...(current.agentRole ? { agentRole: current.agentRole } : {}),
+                  ...(current.agentPhase ? { agentPhase: current.agentPhase } : {}),
+                  ...(current.agentHarnessId
+                    ? { agentHarnessId: current.agentHarnessId }
+                    : {}),
+                  ...(current.agentModelId
+                    ? { agentModelId: current.agentModelId }
+                    : {}),
+                  ...(current.agentIteration !== undefined
+                    ? { agentIteration: current.agentIteration }
+                    : {}),
                 };
                 const messages = [...finalized, nextMsg];
                 return {
@@ -638,6 +671,9 @@ export function useAcpSessions({
             }
 
             if (event.kind === "prompt_completed") {
+              if (orchestratorRunningThreadsRef.current.has(threadId)) {
+                return item;
+              }
               const isBackgroundOrHidden =
                 event.stopReason !== "cancelled" &&
                 (threadId !== activeHistoryIdRef.current ||
@@ -703,10 +739,371 @@ export function useAcpSessions({
       })
       .catch(() => undefined);
 
+    let unlistenOrchestrator: (() => void) | undefined;
+    ipc
+      .listenOrchestratorEvents((ev) => {
+        if (!mounted) return;
+        const threadId = ev.threadId;
+        const tr = getTranslations(languageRef.current);
+
+        if (ev.kind === "sessions_updated") {
+          liveToThreadRef.current[ev.orchestratorSessionId] = threadId;
+          if (ev.executorSessionId) {
+            liveToThreadRef.current[ev.executorSessionId] = threadId;
+          }
+          setHistory((prev) =>
+            prev.map((item) =>
+              item.id === threadId
+                ? {
+                    ...item,
+                    orchestratorSessions: {
+                      orchestratorHarnessId: ev.orchestratorHarnessId,
+                      orchestratorSessionId: ev.orchestratorSessionId,
+                      executorHarnessId: ev.executorHarnessId,
+                      executorSessionId: ev.executorSessionId ?? undefined,
+                    },
+                  }
+                : item,
+            ),
+          );
+          return;
+        }
+
+        if (ev.kind === "phase_started") {
+          orchestratorRunningThreadsRef.current.add(threadId);
+          liveToThreadRef.current[ev.sessionId] = threadId;
+          const time = nowTime(languageRef.current);
+          const loadingLabel =
+            ev.phase === "planning"
+              ? tr.orchestrator.loadingStartingOrchestrator
+              : ev.phase === "executing"
+                ? tr.orchestrator.loadingExecuting
+                : tr.orchestrator.loadingReviewing;
+          const shortModel = formatShortModel(ev.modelId, ev.harnessId);
+
+          setHistory((prev) =>
+            prev.map((item) => {
+              if (item.id !== threadId) return item;
+              const lastIdx = item.messages.length - 1;
+              const last = lastIdx >= 0 ? item.messages[lastIdx] : undefined;
+              const canReusePlaceholder =
+                Boolean(last) &&
+                last!.role === "assistant" &&
+                Boolean(last!.streaming) &&
+                !last!.content.trim() &&
+                !last!.thought &&
+                (last!.toolCalls?.length ?? 0) === 0 &&
+                !last!.error &&
+                !last!.planProposal &&
+                (!last!.agentPhase || last!.agentPhase === ev.phase);
+
+              if (canReusePlaceholder && last) {
+                const updated = item.messages.map((m, idx) =>
+                  idx === lastIdx
+                    ? {
+                        ...m,
+                        loadingLabel,
+                        timestamp: `${shortModel} · ${time}`,
+                        agentRole: ev.role,
+                        agentPhase: ev.phase,
+                        agentHarnessId: ev.harnessId,
+                        agentModelId: ev.modelId,
+                        agentIteration: ev.iteration,
+                      }
+                    : m,
+                );
+                return { ...item, isRunning: true, messages: updated };
+              }
+
+              const finalized = item.messages.map((m) =>
+                m.streaming
+                  ? {
+                      ...m,
+                      streaming: false,
+                      loadingLabel: undefined,
+                      retryStatus: undefined,
+                    }
+                  : m,
+              );
+              const nextMsg: ChatMessage = {
+                id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                role: "assistant",
+                content: "",
+                loadingLabel,
+                timestamp: `${shortModel} · ${time}`,
+                streaming: true,
+                agentRole: ev.role,
+                agentPhase: ev.phase,
+                agentHarnessId: ev.harnessId,
+                agentModelId: ev.modelId,
+                agentIteration: ev.iteration,
+              };
+              const messages = [...finalized, nextMsg];
+              return {
+                ...item,
+                isRunning: true,
+                updatedAt: Date.now(),
+                meta: formatMessage(tr.app.messagesCountMeta, {
+                  harness: item.harnessId,
+                  count: messages.length,
+                }),
+                messages,
+              };
+            }),
+          );
+          return;
+        }
+
+        if (ev.kind === "phase_completed") {
+          setHistory((prev) =>
+            prev.map((item) => {
+              if (item.id !== threadId) return item;
+              let lastStreamIdx = -1;
+              for (let i = item.messages.length - 1; i >= 0; i -= 1) {
+                if (item.messages[i].streaming) {
+                  lastStreamIdx = i;
+                  break;
+                }
+              }
+              const phaseToolsCount = item.messages.reduce((acc, m) => {
+                if (
+                  m.streaming &&
+                  m.agentRole === ev.role &&
+                  m.agentPhase === ev.phase &&
+                  m.agentIteration === ev.iteration
+                ) {
+                  return acc + (m.toolCalls?.length ?? 0);
+                }
+                return acc;
+              }, 0);
+              return {
+                ...item,
+                updatedAt: Date.now(),
+                messages: item.messages.map((m, idx) => {
+                  if (!m.streaming) return m;
+                  if (idx !== lastStreamIdx) {
+                    return {
+                      ...m,
+                      streaming: false,
+                      loadingLabel: undefined,
+                      retryStatus: undefined,
+                    };
+                  }
+                  return {
+                    ...m,
+                    streaming: false,
+                    loadingLabel: undefined,
+                    retryStatus: undefined,
+                    telemetry: {
+                      durationMs: ev.durationMs,
+                      toolCallsCount: phaseToolsCount,
+                      ...(ev.usage ? { usage: ev.usage } : {}),
+                    },
+                  };
+                }),
+              };
+            }),
+          );
+          return;
+        }
+
+        if (ev.kind === "plan_ready") {
+          orchestratorRunningThreadsRef.current.delete(threadId);
+          setHistory((prev) =>
+            prev.map((item) => {
+              if (item.id !== threadId) return item;
+              let targetIdx = -1;
+              for (let i = item.messages.length - 1; i >= 0; i -= 1) {
+                if (
+                  item.messages[i].role === "assistant" &&
+                  item.messages[i].agentRole === "orchestrator"
+                ) {
+                  targetIdx = i;
+                  break;
+                }
+              }
+              if (targetIdx === -1) {
+                for (let i = item.messages.length - 1; i >= 0; i -= 1) {
+                  if (item.messages[i].role === "assistant") {
+                    targetIdx = i;
+                    break;
+                  }
+                }
+              }
+              if (targetIdx === -1) return { ...item, isRunning: false };
+              const proposal = {
+                planId: ev.planId,
+                summary: ev.summary,
+                plan: ev.plan,
+                verification: ev.verification ?? null,
+                iteration: ev.iteration,
+                orchestratorHarnessId: ev.orchestratorHarnessId,
+                orchestratorModelId: ev.orchestratorModelId,
+                executorHarnessId: ev.executorHarnessId,
+                executorModelId: ev.executorModelId,
+                status: "pending" as const,
+              };
+              const isBackgroundOrHidden =
+                threadId !== activeHistoryIdRef.current ||
+                !(drawerOpenRef?.current ?? true) ||
+                (typeof document !== "undefined" && !document.hasFocus());
+              return {
+                ...item,
+                isRunning: false,
+                unread: isBackgroundOrHidden ? true : item.unread,
+                messages: item.messages.map((m, idx) =>
+                  idx === targetIdx
+                    ? {
+                        ...m,
+                        streaming: false,
+                        loadingLabel: undefined,
+                        planProposal: proposal,
+                      }
+                    : m.streaming
+                      ? { ...m, streaming: false, loadingLabel: undefined }
+                      : m,
+                ),
+              };
+            }),
+          );
+          setDrawerState((prev) => ({
+            ...prev,
+            status: "awaiting_approval",
+          }));
+          return;
+        }
+
+        if (ev.kind === "run_completed") {
+          orchestratorRunningThreadsRef.current.delete(threadId);
+          if (ev.status === "awaiting_plan_approval") {
+            return;
+          }
+          const isBackgroundOrHidden =
+            ev.status !== "cancelled" &&
+            (threadId !== activeHistoryIdRef.current ||
+              !(drawerOpenRef?.current ?? true) ||
+              (typeof document !== "undefined" && !document.hasFocus()));
+
+          setHistory((prev) =>
+            prev.map((item) => {
+              if (item.id !== threadId) return item;
+              const nextUnread = isBackgroundOrHidden ? true : item.unread;
+              let errorTargetIdx = -1;
+              if (ev.status === "failed" && ev.error) {
+                for (let i = item.messages.length - 1; i >= 0; i -= 1) {
+                  if (item.messages[i].role === "assistant") {
+                    errorTargetIdx = i;
+                    break;
+                  }
+                }
+              }
+              return {
+                ...item,
+                isRunning: false,
+                updatedAt: Date.now(),
+                unread: nextUnread,
+                messages: item.messages.map((m, idx) => {
+                  const base = m.streaming
+                    ? {
+                        ...m,
+                        streaming: false,
+                        loadingLabel: undefined,
+                        retryStatus: undefined,
+                      }
+                    : m;
+                  if (idx === errorTargetIdx && ev.error && !base.error) {
+                    return { ...base, error: ev.error };
+                  }
+                  return base;
+                }),
+              };
+            }),
+          );
+
+          if (ev.status === "completed") {
+            setRecentCompletedByThread((prev) => ({
+              ...prev,
+              [threadId]: true,
+            }));
+            completedTimersByThreadRef.current[threadId] = window.setTimeout(
+              () => {
+                delete completedTimersByThreadRef.current[threadId];
+                setRecentCompletedByThread((prev) => {
+                  if (!prev[threadId]) return prev;
+                  const next = { ...prev };
+                  delete next[threadId];
+                  return next;
+                });
+              },
+              4000,
+            );
+            clearCompletedGlobalTimer();
+            setDrawerState((prev) =>
+              prev.status === "awaiting_approval"
+                ? prev
+                : { ...prev, status: "completed" },
+            );
+            completedTimerRef.current = window.setTimeout(() => {
+              completedTimerRef.current = null;
+              setDrawerState((prev) =>
+                prev.status === "completed"
+                  ? { ...prev, status: "idle" }
+                  : prev,
+              );
+            }, 4000);
+
+            const queued = queuedPromptsByThreadRef.current[threadId] ?? [];
+            if (queued.length > 0) {
+              const [nextQueued, ...rest] = queued;
+              setQueuedPromptsByThread((prev) => {
+                const next = { ...prev };
+                if (rest.length === 0) {
+                  delete next[threadId];
+                } else {
+                  next[threadId] = rest;
+                }
+                queuedPromptsByThreadRef.current = next;
+                return next;
+              });
+              window.setTimeout(() => {
+                if (!historyRef.current.some((h) => h.id === threadId)) return;
+                submitPromptRef.current?.({
+                  text: nextQueued.text,
+                  attachments: nextQueued.attachments,
+                  targetThreadId: threadId,
+                  replyTo: nextQueued.replyTo,
+                  skipComposerReset: true,
+                });
+              }, 40);
+            }
+          } else if (ev.status === "failed") {
+            setRecentErrorByThread((prev) => ({ ...prev, [threadId]: true }));
+            errorTimersByThreadRef.current[threadId] = window.setTimeout(() => {
+              delete errorTimersByThreadRef.current[threadId];
+              setRecentErrorByThread((prev) => {
+                if (!prev[threadId]) return prev;
+                const next = { ...prev };
+                delete next[threadId];
+                return next;
+              });
+            }, 4000);
+          }
+        }
+      })
+      .then((fn) => {
+        if (!mounted) {
+          fn();
+        } else {
+          unlistenOrchestrator = fn;
+        }
+      })
+      .catch(() => undefined);
+
     return () => {
       mounted = false;
       unlistenStream?.();
       unlistenAdaptersRestarted?.();
+      unlistenOrchestrator?.();
       for (const timer of Object.values(reconnectTimersRef.current)) {
         window.clearTimeout(timer);
       }
@@ -796,8 +1193,31 @@ export function useAcpSessions({
     return { kept, removed };
   };
 
+  const closeOrchestratorSessions = (s: HistoryItem) => {
+    const pair = s.orchestratorSessions;
+    if (s.harnessId === ORCHESTRATOR_HARNESS_ID || pair) {
+      if (tauriConnected) {
+        void ipc.cancelOrchestrator(s.id).catch(() => undefined);
+      }
+      orchestratorRunningThreadsRef.current.delete(s.id);
+    }
+    if (pair?.orchestratorSessionId) {
+      if (tauriConnected) {
+        void ipc.closeSession(pair.orchestratorSessionId).catch(() => undefined);
+      }
+      delete liveToThreadRef.current[pair.orchestratorSessionId];
+    }
+    if (pair?.executorSessionId) {
+      if (tauriConnected) {
+        void ipc.closeSession(pair.executorSessionId).catch(() => undefined);
+      }
+      delete liveToThreadRef.current[pair.executorSessionId];
+    }
+  };
+
   const closeRemovedEmptyThreads = (removed: HistoryItem[], kept: HistoryItem[]) => {
     for (const s of removed) {
+      closeOrchestratorSessions(s);
       const liveId = acpSessionIdsRef.current[s.id];
       if (liveId && tauriConnected) {
         void ipc.closeSession(liveId).catch(() => undefined);
@@ -928,6 +1348,7 @@ export function useAcpSessions({
     const remaining = historyRef.current.filter((s) => !removeIds.has(s.id));
 
     for (const s of toRemove) {
+      closeOrchestratorSessions(s);
       const liveId = acpSessionIdsRef.current[s.id];
       if (liveId && tauriConnected) {
         void ipc.closeSession(liveId).catch(() => undefined);
@@ -1037,6 +1458,16 @@ export function useAcpSessions({
     delete acpSessionIdsRef.current[activeThread.id];
     preconnectAttemptedRef.current.delete(`${activeThread.id}:${harnessId}`);
 
+    const isOrchTarget = harnessId === ORCHESTRATOR_HARNESS_ID;
+    const orchMode: OrchestratorMode = orchestratorConfigRef.current.defaultMode ?? "plan";
+    const orchModeOptions = isOrchTarget
+      ? buildOrchestratorModeOptions(orchMode, {
+          modeLabel: tr.orchestrator.modeLabel,
+          planLabel: tr.orchestrator.modePlan,
+          buildLabel: tr.orchestrator.modeBuild,
+        })
+      : [];
+
     setHistory((prev) =>
       prev.map((s) => {
         if (s.id !== activeThread.id) return s;
@@ -1047,20 +1478,30 @@ export function useAcpSessions({
         return {
           ...s,
           harnessId,
-          modelId:
-            cached?.modelId ||
-            latestSettingsRef.current.lastModels?.[harnessId] ||
-            "",
+          modelId: isOrchTarget
+            ? formatOrchestratorPairLabel(orchestratorConfigRef.current)
+            : cached?.modelId ||
+              latestSettingsRef.current.lastModels?.[harnessId] ||
+              "",
           meta: hasHistory
             ? formatMessage(tr.app.messagesCountMeta, {
-                harness: harnessId,
+                harness: isOrchTarget ? tr.orchestrator.name : harnessId,
                 count: s.messages.length,
               })
-            : formatMessage(tr.app.newSessionMeta, { harness: harnessId }),
-          configOptions: cached
-            ? cached.configOptions.map((o) => ({ ...o }))
-            : [],
-          availableCommands: cached ? [...cached.availableCommands] : [],
+            : formatMessage(tr.app.newSessionMeta, {
+                harness: isOrchTarget ? tr.orchestrator.name : harnessId,
+              }),
+          configOptions: isOrchTarget
+            ? orchModeOptions
+            : cached
+              ? cached.configOptions.map((o) => ({ ...o }))
+              : [],
+          availableCommands: isOrchTarget
+            ? []
+            : cached
+              ? [...cached.availableCommands]
+              : [],
+          ...(isOrchTarget ? { orchestratorMode: s.orchestratorMode ?? orchMode } : {}),
           contextDirtyHarnesses: Array.from(dirtySet),
         };
       }),
@@ -1077,6 +1518,32 @@ export function useAcpSessions({
     if (!tauriConnected || isPreconnecting) return;
     const threadId = activeThread.id;
     const targetHarnessId = activeThread.harnessId;
+    if (targetHarnessId === ORCHESTRATOR_HARNESS_ID) {
+      const tr = getTranslations(languageRef.current);
+      const mode: OrchestratorMode =
+        activeThread.orchestratorMode ??
+        orchestratorConfigRef.current.defaultMode ??
+        "plan";
+      if (!activeThread.configOptions || activeThread.configOptions.length === 0) {
+        setHistory((prev) =>
+          prev.map((s) =>
+            s.id === threadId
+              ? {
+                  ...s,
+                  orchestratorMode: mode,
+                  modelId: formatOrchestratorPairLabel(orchestratorConfigRef.current),
+                  configOptions: buildOrchestratorModeOptions(mode, {
+                    modeLabel: tr.orchestrator.modeLabel,
+                    planLabel: tr.orchestrator.modePlan,
+                    buildLabel: tr.orchestrator.modeBuild,
+                  }),
+                }
+              : s,
+          ),
+        );
+      }
+      return;
+    }
     const threadModelId = activeThread.modelId;
     const persistedSessionId = activeThread.acpSessionIds?.[targetHarnessId];
     const screenCaptureEnabled = Boolean(activeThread.screenCaptureEnabled);
@@ -1212,6 +1679,10 @@ export function useAcpSessions({
   ]);
 
   const handleCloseSession = (id: string) => {
+    const closed = historyRef.current.find((s) => s.id === id);
+    if (closed) {
+      closeOrchestratorSessions(closed);
+    }
     const liveSessionId = acpSessionIdsRef.current[id];
     if (liveSessionId && tauriConnected) {
       void ipc.closeSession(liveSessionId).catch(() => undefined);
@@ -1233,7 +1704,6 @@ export function useAcpSessions({
       return next;
     });
     const currentHistory = historyRef.current;
-    const closed = currentHistory.find((s) => s.id === id);
     const remaining = currentHistory.filter((s) => s.id !== id);
     cleanupTempDirIfUnused(closed?.tempCwd, remaining);
 
@@ -1279,6 +1749,10 @@ export function useAcpSessions({
     const source = historyRef.current.find((s) => s.id === targetId);
     if (!source) return;
     const harnessId = source.harnessId;
+    if (harnessId === ORCHESTRATOR_HARNESS_ID) {
+      flashNotice(tr.orchestrator.forkUnavailableNotice);
+      return;
+    }
     const harness = harnessesRef.current.find((h) => h.id === harnessId);
     if (!harness?.capabilities.session.fork) {
       flashNotice(tr.app.forkUnavailableNotice);
@@ -1380,6 +1854,34 @@ export function useAcpSessions({
   const handleConfigOptionChange = async (optionId: string, value: string) => {
     const threadId = activeThread.id;
     const harnessId = activeThread.harnessId;
+    if (
+      harnessId === ORCHESTRATOR_HARNESS_ID &&
+      optionId === ORCHESTRATOR_MODE_OPTION_ID
+    ) {
+      const nextMode: OrchestratorMode = value === "build" ? "build" : "plan";
+      const tr = getTranslations(languageRef.current);
+      const nextOptions = buildOrchestratorModeOptions(nextMode, {
+        modeLabel: tr.orchestrator.modeLabel,
+        planLabel: tr.orchestrator.modePlan,
+        buildLabel: tr.orchestrator.modeBuild,
+      });
+      setHistory((prev) =>
+        prev.map((s) =>
+          s.id === threadId
+            ? {
+                ...s,
+                orchestratorMode: nextMode,
+                configOptions: nextOptions,
+              }
+            : s,
+        ),
+      );
+      void onUpdateOrchestratorConfig({
+        ...orchestratorConfigRef.current,
+        defaultMode: nextMode,
+      }).catch(() => undefined);
+      return;
+    }
     const targetOption = (activeThread.configOptions ?? []).find(
       (opt) => opt.id === optionId,
     );
@@ -1438,7 +1940,11 @@ export function useAcpSessions({
     decision: PermissionDecision,
   ) => {
     const threadId = activeThread.id;
-    const harnessId = activeThread.harnessId;
+    const targetMsg = activeThread.messages.find((m) => m.id === messageId);
+    const harnessId =
+      targetMsg?.permissionRequest?.harnessId ||
+      targetMsg?.agentHarnessId ||
+      activeThread.harnessId;
     setHistory((prev) =>
       prev.map((s) =>
         s.id !== threadId
@@ -1703,13 +2209,105 @@ export function useAcpSessions({
   };
 
   const handleCancelActivePrompt = async () => {
+    if (!tauriConnected) return;
+    if (activeThread.harnessId === ORCHESTRATOR_HARNESS_ID) {
+      try {
+        await ipc.cancelOrchestrator(activeThread.id);
+      } catch (err) {
+        flashNotice(formatIpcError(err));
+      }
+      return;
+    }
     const liveId = acpSessionIdsRef.current[activeThread.id];
-    if (!liveId || !tauriConnected) return;
+    if (!liveId) return;
     try {
       await ipc.cancelAcpPrompt(activeThread.harnessId, liveId);
     } catch (err) {
       flashNotice(formatIpcError(err));
     }
+  };
+
+  const handleApproveOrchestratorPlan = async (
+    messageId: string,
+    planId: string,
+  ) => {
+    const threadId = activeThread.id;
+    if (!tauriConnected) return;
+    orchestratorRunningThreadsRef.current.add(threadId);
+    setHistory((prev) =>
+      prev.map((s) =>
+        s.id !== threadId
+          ? s
+          : {
+              ...s,
+              isRunning: true,
+              messages: s.messages.map((m) =>
+                m.id === messageId && m.planProposal?.planId === planId
+                  ? {
+                      ...m,
+                      planProposal: { ...m.planProposal, status: "approved" },
+                    }
+                  : m,
+              ),
+            },
+      ),
+    );
+    setDrawerState((prev) => ({ ...prev, status: "running" }));
+    try {
+      await ipc.approveOrchestratorPlan(threadId, planId);
+    } catch (err) {
+      orchestratorRunningThreadsRef.current.delete(threadId);
+      setHistory((prev) =>
+        prev.map((s) =>
+          s.id !== threadId
+            ? s
+            : {
+                ...s,
+                isRunning: false,
+                messages: s.messages.map((m) =>
+                  m.id === messageId && m.planProposal?.planId === planId
+                    ? {
+                        ...m,
+                        planProposal: { ...m.planProposal, status: "pending" },
+                      }
+                    : m,
+                ),
+              },
+        ),
+      );
+      flashNotice(formatIpcError(err));
+    }
+  };
+
+  const handleRejectOrchestratorPlan = async (
+    messageId: string,
+    planId: string,
+  ) => {
+    const threadId = activeThread.id;
+    setHistory((prev) =>
+      prev.map((s) =>
+        s.id !== threadId
+          ? s
+          : {
+              ...s,
+              messages: s.messages.map((m) =>
+                m.id === messageId && m.planProposal?.planId === planId
+                  ? {
+                      ...m,
+                      planProposal: { ...m.planProposal, status: "rejected" },
+                    }
+                  : m,
+              ),
+            },
+      ),
+    );
+    setDrawerState((prev) =>
+      prev.status === "awaiting_approval" ? { ...prev, status: "idle" } : prev,
+    );
+    if (tauriConnected) {
+      void ipc.rejectOrchestratorPlan(threadId, planId).catch(() => undefined);
+    }
+    window.setTimeout(() => inputRef.current?.focus(), 40);
   };
 
   const submitPrompt = (override?: {
@@ -1787,9 +2385,18 @@ export function useAcpSessions({
 
     const threadId = targetThread.id;
     const harnessId = targetThread.harnessId;
+    const isOrchestrator = harnessId === ORCHESTRATOR_HARNESS_ID;
+    if (isOrchestrator && !isOrchestratorConfigured(orchestratorConfigRef.current)) {
+      flashNotice(tr.orchestrator.notConfiguredNotice);
+      onOpenOrchestratorConfig();
+      return;
+    }
+
     const existingLiveId = acpSessionIdsRef.current[threadId];
     const cwd = targetThread.cwd || settings.defaultCwd;
-    const modelAtSend = targetThread.modelId || harnessId;
+    const modelAtSend = isOrchestrator
+      ? formatOrchestratorPairLabel(orchestratorConfigRef.current)
+      : targetThread.modelId || harnessId;
     const placeholderId = `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const isFirstMessage = targetThread.messages.length === 0;
 
@@ -1797,15 +2404,42 @@ export function useAcpSessions({
       id: placeholderId,
       role: "assistant",
       content: "",
-      loadingLabel: existingLiveId
-        ? tr.app.loadingElaboration
-        : tr.app.loadingStartingSession,
+      loadingLabel: isOrchestrator
+        ? tr.orchestrator.loadingStartingOrchestrator
+        : existingLiveId
+          ? tr.app.loadingElaboration
+          : tr.app.loadingStartingSession,
       timestamp: `${modelAtSend} · ${time}`,
       streaming: true,
+      ...(isOrchestrator
+        ? {
+            agentRole: "orchestrator" as const,
+            agentPhase: "planning" as const,
+            agentHarnessId: orchestratorConfigRef.current.orchestrator.harnessId,
+            agentModelId:
+              orchestratorConfigRef.current.orchestrator.modelId ||
+              orchestratorConfigRef.current.orchestrator.harnessId,
+            agentIteration: 1,
+          }
+        : {}),
     };
 
     const snapshotAttachments = [...activeAttachments];
     const turnStartedAt = Date.now();
+    const pendingPlansToReject = isOrchestrator
+      ? targetThread.messages
+          .filter((m) => m.planProposal?.status === "pending")
+          .map((m) => m.planProposal!.planId)
+      : [];
+
+    if (isOrchestrator) {
+      orchestratorRunningThreadsRef.current.add(threadId);
+      for (const pid of pendingPlansToReject) {
+        if (tauriConnected) {
+          void ipc.rejectOrchestratorPlan(threadId, pid).catch(() => undefined);
+        }
+      }
+    }
 
     const nowMs = turnStartedAt;
     setHistory((prev) =>
@@ -1822,10 +2456,24 @@ export function useAcpSessions({
                   )
                 : item.title,
               meta: formatMessage(tr.app.messagesCountMeta, {
-                harness: item.harnessId,
+                harness: isOrchestrator ? tr.orchestrator.name : item.harnessId,
                 count: item.messages.length + 2,
               }),
-              messages: [...item.messages, userMsg, pendingMsg],
+              messages: [
+                ...item.messages.map((m) =>
+                  isOrchestrator && m.planProposal?.status === "pending"
+                    ? {
+                        ...m,
+                        planProposal: {
+                          ...m.planProposal,
+                          status: "rejected" as const,
+                        },
+                      }
+                    : m,
+                ),
+                userMsg,
+                pendingMsg,
+              ],
             }
           : item,
       ),
@@ -1880,6 +2528,72 @@ export function useAcpSessions({
         }
 
         const priorMessages = targetThread.messages;
+        if (isOrchestrator) {
+          const blocks: ContentBlock[] = [];
+          const shouldInjectOrchContext =
+            priorMessages.length > 0 &&
+            (targetThread.contextDirtyHarnesses ?? []).length > 0;
+          if (shouldInjectOrchContext) {
+            const contextHint = buildConversationContextHint(priorMessages);
+            if (contextHint) {
+              blocks.push({ type: "text", text: contextHint });
+            }
+          }
+          const promptText = activeReply
+            ? `> ${activeReply.excerpt.replace(/\r?\n/g, "\n> ")}\n\n${text}`
+            : text;
+          if (promptText) {
+            blocks.push({ type: "text", text: promptText });
+          }
+          for (const file of snapshotAttachments) {
+            if (file.kind === "image" && file.dataUrl) {
+              const commaIdx = file.dataUrl.indexOf(",");
+              const base64 =
+                commaIdx !== -1 ? file.dataUrl.slice(commaIdx + 1) : file.dataUrl;
+              blocks.push({
+                type: "image",
+                data: base64,
+                mimeType: file.mimeType,
+              });
+            } else if (file.kind === "file_ref" && file.uri) {
+              blocks.push({
+                type: "resource_link",
+                uri: file.uri,
+                name: file.relativePath ?? file.name,
+                mimeType: file.mimeType,
+              });
+            } else if (file.kind === "file" && file.textContent !== undefined) {
+              const encodedPath = `${cwd.replace(/\\/g, "/")}/${file.name}`
+                .split("/")
+                .map((seg) => encodeURIComponent(seg))
+                .join("/");
+              const fileUri = encodedPath.startsWith("/")
+                ? `file://${encodedPath}`
+                : `file:///${encodedPath}`;
+              blocks.push({
+                type: "resource",
+                uri: fileUri,
+                text: file.textContent,
+                mimeType: file.mimeType,
+              });
+            }
+          }
+          const mode: OrchestratorMode =
+            targetThread.orchestratorMode ??
+            orchestratorConfigRef.current.defaultMode ??
+            "plan";
+          await ipc.sendOrchestratorPrompt({
+            threadId,
+            cwd,
+            mode,
+            prompt: blocks,
+            orchestratorSessionId:
+              targetThread.orchestratorSessions?.orchestratorSessionId ?? null,
+            executorSessionId:
+              targetThread.orchestratorSessions?.executorSessionId ?? null,
+          });
+          return;
+        }
         const persistedSessionId = targetThread.acpSessionIds?.[harnessId];
         const isContextDirty = (
           targetThread.contextDirtyHarnesses ?? []
@@ -2205,6 +2919,7 @@ export function useAcpSessions({
           }
         }
       } catch (err) {
+        orchestratorRunningThreadsRef.current.delete(threadId);
         const errorMsg = formatIpcError(err);
         setHistory((prev) =>
           prev.map((item) => {
@@ -2246,6 +2961,14 @@ export function useAcpSessions({
   const reconnectThread = async (threadId: string) => {
     const thread = historyRef.current.find((h) => h.id === threadId);
     if (!thread) return;
+    if (thread.harnessId === ORCHESTRATOR_HARNESS_ID) {
+      setHistory((prev) =>
+        prev.map((h) =>
+          h.id === threadId ? { ...h, disconnected: false } : h,
+        ),
+      );
+      return;
+    }
     const cwd =
       thread.cwd ||
       defaultCwdRef.current ||
@@ -2309,6 +3032,8 @@ export function useAcpSessions({
     reconnectThread,
     syncOpencodeAfterProviderChange,
     handleCancelActivePrompt,
+    handleApproveOrchestratorPlan,
+    handleRejectOrchestratorPlan,
     submitPrompt,
     handleSubmit,
   };

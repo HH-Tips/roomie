@@ -1,6 +1,10 @@
 import type {
   AvailableCommand,
   ConfigOption,
+  OrchestratorAgentRole,
+  OrchestratorMode,
+  OrchestratorPhase,
+  OrchestratorSessionPair,
   PermissionRequestItem,
   ToolCallRecord,
   TurnUsage,
@@ -104,6 +108,20 @@ export interface TurnTelemetry {
   usage?: TurnUsage;
 }
 
+/** Proposta di piano prodotta dall'orchestratore in modalità Plan. */
+export interface OrchestratorPlanProposal {
+  planId: string;
+  summary: string;
+  plan: string;
+  verification?: string | null;
+  iteration: number;
+  orchestratorHarnessId: string;
+  orchestratorModelId: string;
+  executorHarnessId: string;
+  executorModelId: string;
+  status: "pending" | "approved" | "rejected";
+}
+
 /** Messaggio arricchito nella chat con tool call, diff e richieste permessi ACP v1. */
 export interface ChatMessage {
   id: string;
@@ -124,6 +142,13 @@ export interface ChatMessage {
   questionRequest?: UserQuestionRequest;
   attachments?: Array<MessageAttachment | string>;
   telemetry?: TurnTelemetry;
+  /** Metadati ruolo per chat in modalità orchestratore cross-harness. */
+  agentRole?: OrchestratorAgentRole;
+  agentPhase?: OrchestratorPhase;
+  agentHarnessId?: string;
+  agentModelId?: string;
+  agentIteration?: number;
+  planProposal?: OrchestratorPlanProposal;
 }
 
 /** Prompt accodato mentre un turno è in corso. */
@@ -178,6 +203,10 @@ export interface HistoryItem {
   contextDirtyHarnesses?: string[];
   /** Opt-in per singola chat: abilita il tool MCP `capture_screen` (disattivato di default). */
   screenCaptureEnabled?: boolean;
+  /** Modalità corrente quando `harnessId === "orchestrator"` (`plan` | `build`). */
+  orchestratorMode?: OrchestratorMode;
+  /** Sessioni ACP reali associate ai ruoli Orchestratore ed Esecutore. */
+  orchestratorSessions?: OrchestratorSessionPair;
   /** Chat temporanea: non viene salvata su `roomie.db` / `history.json`. */
   temporary?: boolean;
   /** Directory temporanea gestita da `roomie` assegnata alla chat temporanea. */

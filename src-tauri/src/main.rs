@@ -9,5 +9,9 @@ fn main() {
         roomie_lib::acp::skills_mcp::run_stdio_mcp_server();
         return;
     }
+    if std::env::args().any(|arg| arg == roomie_lib::acp::MCP_ORCHESTRATOR_SERVER_FLAG) {
+        roomie_lib::acp::orchestrator_mcp::run_stdio_mcp_server();
+        return;
+    }
     roomie_lib::run();
 }

@@ -1,3 +1,5 @@
+export { ORCHESTRATOR_HARNESS_ID } from "./acp";
+
 export type {
   AcpStreamEvent,
   AdapterConnectionState,
@@ -14,6 +16,14 @@ export type {
   HarnessDescriptor,
   McpServerConfig,
   McpServerTransport,
+  OrchestratorAgentRole,
+  OrchestratorConfig,
+  OrchestratorEvent,
+  OrchestratorMode,
+  OrchestratorPhase,
+  OrchestratorRoleConfig,
+  OrchestratorRunStatus,
+  OrchestratorSessionPair,
   PermissionDecision,
   PermissionRequestItem,
   PermissionRuleEntry,
@@ -60,6 +70,7 @@ export type {
   HistorySearchHit,
   Language,
   MessageAttachment,
+  OrchestratorPlanProposal,
   PermissionProfile,
   PromptSnippet,
   QueuedPrompt,

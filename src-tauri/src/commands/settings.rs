@@ -11,7 +11,20 @@ use crate::error::AppResult;
 use crate::mascot::{MascotDefinition, MascotsOverview, MASCOTS_UPDATED_EVENT};
 use crate::platform::{current_autostart, parse_hotkey_spec, GlobalHotkeyBackend, PlatformOverlay};
 use crate::storage::db::PermissionRuleEntry;
-use crate::storage::{PinnedFavorite, PromptSnippet};
+use crate::storage::{OrchestratorConfig, PinnedFavorite, PromptSnippet};
+
+#[tauri::command]
+pub fn orchestrator_get_config(state: State<'_, Arc<AppState>>) -> AppResult<OrchestratorConfig> {
+    state.get_orchestrator_config()
+}
+
+#[tauri::command]
+pub fn orchestrator_update_config(
+    state: State<'_, Arc<AppState>>,
+    config: OrchestratorConfig,
+) -> AppResult<OrchestratorConfig> {
+    state.update_orchestrator_config(config)
+}
 
 #[tauri::command]
 pub fn settings_get(state: State<'_, Arc<AppState>>) -> AppResult<DrawerSettings> {

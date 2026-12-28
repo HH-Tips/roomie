@@ -91,6 +91,7 @@ export type PermissionDecision =
 export interface PermissionRequestItem {
   requestId: string;
   sessionId: string;
+  harnessId?: string;
   toolCallId: string;
   title: string;
   description: string;
@@ -262,3 +263,89 @@ export interface HandoffPlan {
   resumeCommand: string;
   closedAcpFirst: boolean;
 }
+
+export const ORCHESTRATOR_HARNESS_ID = "orchestrator";
+
+export type OrchestratorMode = "plan" | "build";
+export type OrchestratorAgentRole = "orchestrator" | "executor";
+export type OrchestratorPhase = "planning" | "executing" | "reviewing";
+export type OrchestratorRunStatus =
+  | "completed"
+  | "awaiting_plan_approval"
+  | "cancelled"
+  | "failed";
+
+export interface OrchestratorRoleConfig {
+  harnessId: string;
+  modelId: string;
+  reasoning?: string | null;
+}
+
+export interface OrchestratorConfig {
+  enabled: boolean;
+  orchestrator: OrchestratorRoleConfig;
+  executor: OrchestratorRoleConfig;
+  defaultMode: OrchestratorMode;
+  maxIterations: number;
+}
+
+export interface OrchestratorSessionPair {
+  orchestratorHarnessId?: string;
+  orchestratorSessionId?: string;
+  executorHarnessId?: string;
+  executorSessionId?: string;
+}
+
+export type OrchestratorEvent =
+  | {
+      kind: "phase_started";
+      threadId: string;
+      runId: string;
+      role: OrchestratorAgentRole;
+      phase: OrchestratorPhase;
+      iteration: number;
+      maxIterations: number;
+      harnessId: string;
+      modelId: string;
+      sessionId: string;
+    }
+  | {
+      kind: "phase_completed";
+      threadId: string;
+      runId: string;
+      role: OrchestratorAgentRole;
+      phase: OrchestratorPhase;
+      iteration: number;
+      stopReason: string;
+      durationMs: number;
+      usage?: TurnUsage;
+    }
+  | {
+      kind: "plan_ready";
+      threadId: string;
+      runId: string;
+      planId: string;
+      summary: string;
+      plan: string;
+      verification?: string | null;
+      iteration: number;
+      orchestratorHarnessId: string;
+      orchestratorModelId: string;
+      executorHarnessId: string;
+      executorModelId: string;
+    }
+  | {
+      kind: "sessions_updated";
+      threadId: string;
+      orchestratorHarnessId: string;
+      orchestratorSessionId: string;
+      executorHarnessId: string;
+      executorSessionId?: string | null;
+    }
+  | {
+      kind: "run_completed";
+      threadId: string;
+      runId: string;
+      status: OrchestratorRunStatus;
+      error?: string | null;
+    };

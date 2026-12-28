@@ -161,6 +161,95 @@ pub fn save_history_json(path: &Path, items: &[serde_json::Value]) -> AppResult<
     Ok(())
 }
 
+/// ID riservato del meta-harness orchestratore cross-harness.
+pub const ORCHESTRATOR_HARNESS_ID: &str = "orchestrator";
+
+/// Configurazione di un ruolo (Orchestratore o Esecutore) nella modalità orchestratore.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrchestratorRoleConfig {
+    #[serde(default)]
+    pub harness_id: String,
+    #[serde(default)]
+    pub model_id: String,
+    #[serde(default)]
+    pub reasoning: Option<String>,
+}
+
+impl OrchestratorRoleConfig {
+    pub fn normalized_and_validated(mut self, role_label: &str) -> AppResult<Self> {
+        self.harness_id = self.harness_id.trim().to_string();
+        self.model_id = self.model_id.trim().to_string();
+        self.reasoning = self
+            .reasoning
+            .map(|r| r.trim().to_string())
+            .filter(|r| !r.is_empty());
+        if self
+            .harness_id
+            .eq_ignore_ascii_case(ORCHESTRATOR_HARNESS_ID)
+        {
+            return Err(AppError::Validation(format!(
+                "Il ruolo '{role_label}' non può usare '{ORCHESTRATOR_HARNESS_ID}' come harness."
+            )));
+        }
+        Ok(self)
+    }
+}
+
+fn default_orchestrator_mode() -> String {
+    "plan".to_string()
+}
+
+fn default_orchestrator_max_iterations() -> u8 {
+    5
+}
+
+/// Configurazione globale della modalità orchestratore cross-harness.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrchestratorConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub orchestrator: OrchestratorRoleConfig,
+    #[serde(default)]
+    pub executor: OrchestratorRoleConfig,
+    #[serde(default = "default_orchestrator_mode")]
+    pub default_mode: String,
+    #[serde(default = "default_orchestrator_max_iterations")]
+    pub max_iterations: u8,
+}
+
+impl Default for OrchestratorConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            orchestrator: OrchestratorRoleConfig::default(),
+            executor: OrchestratorRoleConfig::default(),
+            default_mode: default_orchestrator_mode(),
+            max_iterations: default_orchestrator_max_iterations(),
+        }
+    }
+}
+
+impl OrchestratorConfig {
+    pub fn normalized_and_validated(mut self) -> AppResult<Self> {
+        self.orchestrator = self.orchestrator.normalized_and_validated("orchestrator")?;
+        self.executor = self.executor.normalized_and_validated("executor")?;
+        self.default_mode = if self.default_mode.trim().eq_ignore_ascii_case("build") {
+            "build".to_string()
+        } else {
+            "plan".to_string()
+        };
+        self.max_iterations = if self.max_iterations == 0 {
+            default_orchestrator_max_iterations()
+        } else {
+            self.max_iterations.clamp(1, 10)
+        };
+        Ok(self)
+    }
+}
+
 /// Struttura radice serializzata in `config.toml` (nessun segreto in chiaro).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RoomieConfig {
@@ -182,6 +271,8 @@ pub struct RoomieConfig {
     pub prompt_snippets: Vec<PromptSnippet>,
     #[serde(default)]
     pub stt: SttConfig,
+    #[serde(default)]
+    pub orchestrator: OrchestratorConfig,
     #[serde(default)]
     pub recent_cwds: Vec<String>,
     #[serde(default)]
@@ -214,6 +305,7 @@ impl RoomieConfig {
         } else {
             config.stt.threads.clamp(1, 256)
         };
+        config.orchestrator = config.orchestrator.normalized_and_validated()?;
         config.drawer.validate()?;
         Ok(config)
     }
@@ -528,6 +620,62 @@ pinned = true
         let loaded = RoomieConfig::load(&path).expect("load config");
         assert_eq!(loaded.pinned_favorites, vec![fav]);
         assert_eq!(loaded.prompt_snippets, vec![snippet]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn orchestrator_config_roundtrip_and_validation() {
+        let dir = std::env::temp_dir().join(format!(
+            "roomie-orch-config-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let path = dir.join("config.toml");
+
+        let valid = OrchestratorConfig {
+            enabled: true,
+            orchestrator: OrchestratorRoleConfig {
+                harness_id: " opencode ".into(),
+                model_id: " anthropic/claude-opus-4-6 ".into(),
+                reasoning: Some(" high ".into()),
+            },
+            executor: OrchestratorRoleConfig {
+                harness_id: "agy".into(),
+                model_id: "gemini-2.5-pro".into(),
+                reasoning: Some("   ".into()),
+            },
+            default_mode: "BUILD".into(),
+            max_iterations: 99,
+        }
+        .normalized_and_validated()
+        .expect("valid orchestrator config");
+
+        assert!(valid.enabled);
+        assert_eq!(valid.orchestrator.harness_id, "opencode");
+        assert_eq!(valid.orchestrator.model_id, "anthropic/claude-opus-4-6");
+        assert_eq!(valid.orchestrator.reasoning.as_deref(), Some("high"));
+        assert_eq!(valid.executor.reasoning, None);
+        assert_eq!(valid.default_mode, "build");
+        assert_eq!(valid.max_iterations, 10);
+
+        let cfg = RoomieConfig {
+            orchestrator: valid.clone(),
+            ..RoomieConfig::default()
+        };
+        cfg.save(&path).expect("save config");
+        let loaded = RoomieConfig::load(&path).expect("load config");
+        assert_eq!(loaded.orchestrator, valid);
+
+        let invalid = OrchestratorConfig {
+            enabled: true,
+            orchestrator: OrchestratorRoleConfig {
+                harness_id: ORCHESTRATOR_HARNESS_ID.into(),
+                model_id: "".into(),
+                reasoning: None,
+            },
+            ..OrchestratorConfig::default()
+        };
+        assert!(invalid.normalized_and_validated().is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }

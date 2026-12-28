@@ -6,6 +6,7 @@ import {
   Plug,
   Plus,
   RotateCcw,
+  Settings,
   ShieldAlert,
   Terminal,
   Trash2,
@@ -18,22 +19,31 @@ import {
 import { parseCommandArgs } from "@/lib/commandArgs";
 import { formatMessage, useI18n } from "@/lib/i18n";
 import { formatIpcError, ipc, isTauriRuntime } from "@/lib/ipc";
+import {
+  formatOrchestratorPairLabel,
+  isOrchestratorConfigured,
+} from "@/lib/orchestrator";
 import type {
   BootstrapCheckResult,
   CustomAdapterConfig,
   DrawerSettings,
   HarnessDescriptor,
   OpencodeFallbackStatus,
+  OrchestratorConfig,
 } from "@/types";
+import { ORCHESTRATOR_HARNESS_ID } from "@/types";
 
 interface HarnessesSettingsProps {
   settings: DrawerSettings;
   harnesses: HarnessDescriptor[];
   customAdapters: CustomAdapterConfig[];
+  orchestratorConfig: OrchestratorConfig;
   opencodeDbPath: string;
   opencodeBootstrapCheck: BootstrapCheckResult | null;
   opencodeFallbackStatus: OpencodeFallbackStatus;
   onUpdate: (patch: Partial<DrawerSettings>) => Promise<void> | void;
+  onUpdateOrchestratorConfig: (next: OrchestratorConfig) => Promise<void>;
+  onOpenOrchestratorConfig: () => void;
   onInitializeHarness: (harnessId: string) => Promise<void>;
   onSaveCustomAdapter: (adapter: CustomAdapterConfig) => Promise<void>;
   onDeleteCustomAdapter: (id: string) => Promise<void>;
@@ -46,6 +56,7 @@ const RESERVED_HARNESS_IDS = new Set([
   "agy",
   "codex",
   "claude_code",
+  ORCHESTRATOR_HARNESS_ID,
 ]);
 
 function parseEnvLines(
@@ -92,10 +103,13 @@ export function HarnessesSettings({
   settings,
   harnesses,
   customAdapters,
+  orchestratorConfig,
   opencodeDbPath,
   opencodeBootstrapCheck,
   opencodeFallbackStatus,
   onUpdate,
+  onUpdateOrchestratorConfig,
+  onOpenOrchestratorConfig,
   onInitializeHarness,
   onSaveCustomAdapter,
   onDeleteCustomAdapter,
@@ -331,6 +345,51 @@ export function HarnessesSettings({
         <h2 className="settings-section-title">{t.settings.sections.harnesses}</h2>
         <p className="settings-intro">{t.settings.harnesses.intro}</p>
       </header>
+
+      <div
+        className={`harness-card${orchestratorConfig.enabled ? "" : " is-disabled"}`}
+      >
+        <div className="harness-card-head">
+          <div className="harness-title-group">
+            <span
+              className={`status-dot ${orchestratorConfig.enabled && isOrchestratorConfigured(orchestratorConfig) ? "blue" : "muted"}`}
+              aria-hidden="true"
+            />
+            <strong>{t.orchestrator.name}</strong>
+            <span className="cap-badge accent">cross-harness</span>
+          </div>
+          <div className="provider-actions">
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={onOpenOrchestratorConfig}
+            >
+              <Settings size={12} aria-hidden="true" />
+              <span>{t.orchestrator.settingsConfigureButton}</span>
+            </button>
+            <Toggle
+              label={t.orchestrator.name}
+              checked={orchestratorConfig.enabled}
+              onChange={(next) =>
+                void onUpdateOrchestratorConfig({
+                  ...orchestratorConfig,
+                  enabled: next,
+                })
+              }
+            />
+          </div>
+        </div>
+        <div className="harness-card-body">
+          <p className="setting-desc">{t.orchestrator.settingsIntro}</p>
+          <p className="mono-muted" style={{ marginTop: 6 }}>
+            {isOrchestratorConfigured(orchestratorConfig)
+              ? formatMessage(t.orchestrator.settingsPairSummary, {
+                  pair: formatOrchestratorPairLabel(orchestratorConfig),
+                })
+              : t.orchestrator.settingsNotConfigured}
+          </p>
+        </div>
+      </div>
 
       {displayHarnesses.length === 0 ? (
         <div className="settings-list">

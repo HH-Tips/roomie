@@ -16,7 +16,10 @@ use crate::mascot::{
     DEFAULT_MASCOT_ID,
 };
 use crate::providers::{validate_provider, CustomProviderConfig};
-use crate::storage::{PinnedFavorite, PromptSnippet, RoomieConfig, StoragePaths};
+use crate::storage::{
+    OrchestratorConfig, PinnedFavorite, PromptSnippet, RoomieConfig, StoragePaths,
+    ORCHESTRATOR_HARNESS_ID,
+};
 use crate::stt::SttConfig;
 
 pub const DRAWER_STATE_EVENT: &str = "roomie://drawer-state";
@@ -261,6 +264,7 @@ pub struct AppState {
     pub disabled_skills: Mutex<Vec<String>>,
     pub extra_skill_dirs: Mutex<Vec<String>>,
     pub stt_config: Mutex<SttConfig>,
+    pub orchestrator: Mutex<OrchestratorConfig>,
     config_io_lock: Mutex<()>,
     history_io_lock: Mutex<()>,
     temp_chat_dirs: Mutex<std::collections::BTreeSet<PathBuf>>,
@@ -305,6 +309,7 @@ impl AppState {
             disabled_skills: Mutex::new(loaded.disabled_skills),
             extra_skill_dirs: Mutex::new(loaded.extra_skill_dirs),
             stt_config: Mutex::new(loaded.stt),
+            orchestrator: Mutex::new(loaded.orchestrator),
             config_io_lock: Mutex::new(()),
             history_io_lock: Mutex::new(()),
             temp_chat_dirs: Mutex::new(std::collections::BTreeSet::new()),
@@ -623,6 +628,11 @@ impl AppState {
             .resume_template
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        if adapter.id.eq_ignore_ascii_case(ORCHESTRATOR_HARNESS_ID) {
+            return Err(AppError::Validation(format!(
+                "ID adapter '{ORCHESTRATOR_HARNESS_ID}' riservato al sistema."
+            )));
+        }
         adapter.validate()?;
 
         let updated = {
@@ -997,6 +1007,31 @@ impl AppState {
         Ok(settings)
     }
 
+    pub fn get_orchestrator_config(&self) -> AppResult<OrchestratorConfig> {
+        self.orchestrator
+            .lock()
+            .map(|guard| guard.clone())
+            .map_err(|_| AppError::State("mutex orchestrator corrotto".into()))
+    }
+
+    pub fn update_orchestrator_config(
+        &self,
+        config: OrchestratorConfig,
+    ) -> AppResult<OrchestratorConfig> {
+        let normalized = config.normalized_and_validated()?;
+        {
+            let mut guard = self
+                .orchestrator
+                .lock()
+                .map_err(|_| AppError::State("mutex orchestrator corrotto".into()))?;
+            *guard = normalized.clone();
+        }
+        self.update_config_file(|cfg| {
+            cfg.orchestrator = normalized.clone();
+        })?;
+        Ok(normalized)
+    }
+
     fn update_config_file<F>(&self, mutate: F) -> AppResult<()>
     where
         F: FnOnce(&mut RoomieConfig),
@@ -1072,6 +1107,9 @@ impl AppState {
         let trimmed = id.trim();
         if trimmed.eq_ignore_ascii_case(crate::acp::types::BUILTIN_SCREEN_MCP_ID)
             || trimmed.eq_ignore_ascii_case(crate::acp::skills_mcp::BUILTIN_SKILLS_MCP_ID)
+            || trimmed.eq_ignore_ascii_case(
+                crate::acp::orchestrator_mcp::BUILTIN_ORCHESTRATOR_MCP_ID,
+            )
         {
             return Err(AppError::Validation(format!(
                 "Il server MCP '{trimmed}' è built-in e non può essere modificato o disabilitato."
@@ -1096,6 +1134,9 @@ impl AppState {
         let trimmed = id.trim();
         if trimmed.eq_ignore_ascii_case(crate::acp::types::BUILTIN_SCREEN_MCP_ID)
             || trimmed.eq_ignore_ascii_case(crate::acp::skills_mcp::BUILTIN_SKILLS_MCP_ID)
+            || trimmed.eq_ignore_ascii_case(
+                crate::acp::orchestrator_mcp::BUILTIN_ORCHESTRATOR_MCP_ID,
+            )
         {
             return Err(AppError::Validation(format!(
                 "Il server MCP '{trimmed}' è built-in e non può essere eliminato."
