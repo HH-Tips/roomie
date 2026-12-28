@@ -509,7 +509,6 @@ export function WorkspaceSidebar({
               <div
                 ref={cwdPopoverRef}
                 className="cwd-popover-anchor"
-                data-roomie-select-open={cwdPopoverOpen ? "true" : undefined}
               >
                 <div className={`cwd-pill${cwdCopied ? " is-copied" : ""}${cwdPopoverOpen ? " is-open" : ""}${isTemporaryCwd ? " is-temporary" : ""}`}>
                   <button
@@ -556,6 +555,7 @@ export function WorkspaceSidebar({
                     className="cwd-popover"
                     role="dialog"
                     aria-label={t.app.cwdPopoverAriaLabel}
+                    data-roomie-select-open="true"
                   >
                     <div className="cwd-popover-current">
                       <span className="cwd-popover-current-path" title={cwd}>

@@ -5,6 +5,11 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Fixed
+- **Visualizzazione dropdown `cwd` nella sidebar (`src/components/WorkspaceSidebar.tsx`, `src/styles/shell.css`):**
+  - Spostato `data-roomie-select-open="true"` dal wrapper `.cwd-popover-anchor` direttamente su `.cwd-popover`, così il menu non viene più racchiuso/tagliato dentro l'elemento trigger dalle regole di `[data-roomie-select-open="true"]` in `overlays.css` (mantenendo la sospensione dell'auto-collasso del drawer).
+  - Sostituite nel popover `cwd` le variabili CSS inesistenti (`--bg-input`, `--bg-hover`, `--text-primary`, `--text-secondary`, `--text-muted`) con i token effettivi del design system (`--bg-panel-low`, `--bg-surface-hover`, `--bg-elevated`, `--ink`, `--ink-secondary`, `--ink-muted`, `--border-default`, `--radius-md`, `--shadow-popover`).
+
 ### Security
 - **Hardening backend STT, archivi, contesto e segreti (`src-tauri/src/stt/whisper.rs`, `src-tauri/src/stt/mod.rs`, `src-tauri/src/commands/stt.rs`, `src-tauri/src/context/mod.rs`, `src-tauri/src/acp/types.rs`, `src-tauri/src/providers/mod.rs`, `src-tauri/src/commands/providers.rs`):**
   - Download/estrazione `whisper.cpp` vincolati a URL HTTPS GitHub/githubusercontent, limiti espliciti su numero di entry, byte estratti/scaricati e JSON releases, controllo anti-symlink su archivi tar/zip e copia directory ricorsiva con profondità limitata.
