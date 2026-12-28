@@ -205,7 +205,9 @@ pub fn write_http_response(
     if !body.is_empty() {
         stream.write_all(body)?;
     }
-    stream.flush()
+    stream.flush()?;
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    Ok(())
 }
 
 /// Avvia un listener TCP su `127.0.0.1:0` con limite connessioni e flag di shutdown atomico.
@@ -298,7 +300,9 @@ where
         });
         stream.write_all(encoded.as_bytes())?;
         stream.write_all(b"\n")?;
-        return stream.flush();
+        stream.flush()?;
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        return Ok(());
     }
 
     if is_http_request_line(&first_line) {

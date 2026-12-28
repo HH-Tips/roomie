@@ -3278,6 +3278,7 @@ mod tests {
         );
         let mut stream = TcpStream::connect(bridge.addr()).expect("connect");
         stream.write_all(req.as_bytes()).expect("write");
+        let _ = stream.shutdown(std::net::Shutdown::Write);
         let mut resp = String::new();
         stream.read_to_string(&mut resp).expect("read");
         assert!(resp.starts_with("HTTP/1.1 200 OK"));
@@ -3507,6 +3508,7 @@ mod tests {
         );
         let mut s1 = TcpStream::connect(bridge.addr()).expect("connect");
         s1.write_all(origin_req.as_bytes()).expect("write");
+        let _ = s1.shutdown(std::net::Shutdown::Write);
         let mut resp1 = String::new();
         s1.read_to_string(&mut resp1).expect("read");
         assert!(resp1.starts_with("HTTP/1.1 403 Forbidden"));
@@ -3519,6 +3521,7 @@ mod tests {
         );
         let mut s2 = TcpStream::connect(bridge.addr()).expect("connect");
         s2.write_all(bad_path_req.as_bytes()).expect("write");
+        let _ = s2.shutdown(std::net::Shutdown::Write);
         let mut resp2 = String::new();
         s2.read_to_string(&mut resp2).expect("read");
         assert!(resp2.starts_with("HTTP/1.1 404 Not Found"));
@@ -3532,6 +3535,7 @@ mod tests {
         );
         let mut s3 = TcpStream::connect(bridge.addr()).expect("connect");
         s3.write_all(chunk_req.as_bytes()).expect("write");
+        let _ = s3.shutdown(std::net::Shutdown::Write);
         let mut resp3 = String::new();
         s3.read_to_string(&mut resp3).expect("read");
         assert!(resp3.starts_with("HTTP/1.1 200 OK"));

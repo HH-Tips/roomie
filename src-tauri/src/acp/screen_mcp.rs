@@ -617,6 +617,7 @@ mod tests {
         );
         let mut stream = TcpStream::connect(bridge.addr()).expect("connect");
         stream.write_all(req.as_bytes()).expect("write");
+        let _ = stream.shutdown(std::net::Shutdown::Write);
         let mut resp = String::new();
         stream.read_to_string(&mut resp).expect("read");
         assert!(resp.starts_with("HTTP/1.1 200 OK"));
@@ -649,6 +650,7 @@ mod tests {
         );
         let mut stream = TcpStream::connect(bridge.addr()).expect("connect");
         stream.write_all(req.as_bytes()).expect("write");
+        let _ = stream.shutdown(std::net::Shutdown::Write);
         let mut resp = String::new();
         stream.read_to_string(&mut resp).expect("read");
         assert!(resp.starts_with("HTTP/1.1 200 OK"));
