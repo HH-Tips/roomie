@@ -5,6 +5,10 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Fixed
+- **Layout dei form Adapter ACP v1 custom e Snippet in Impostazioni (`src/components/settings/HarnessesSettings.tsx`, `src/components/settings/SnippetsSettings.tsx`):**
+  - Sostituite le classi CSS inesistenti (`settings-row is-column`, `settings-grid-2`, `setting-field-stack`, `btn-sm`) con i token reali di `settings.css` / `overlays.css` (`settings-row stacked`, `form-grid-2`, `settings-field-label`, `settings-row-head`, `provider-actions`, `btn-secondary is-compact`), evitando il collasso orizzontale dei campi del form su una sola riga.
+
 ### Added
 - **Modalità Orchestratore cross-harness con flusso `Plan` / `Build` e review automatica (`src-tauri/src/acp/orchestrator.rs`, `src-tauri/src/acp/orchestrator_mcp.rs`, `src-tauri/src/acp/manager.rs`, `src-tauri/src/acp/client.rs`, `src-tauri/src/acp/types.rs`, `src-tauri/src/storage/mod.rs`, `src-tauri/src/drawer/mod.rs`, `src-tauri/src/commands/`, `src-tauri/src/lib.rs`, `src-tauri/src/main.rs`, `src/components/OrchestratorConfigModal.tsx`, `src/components/WorkspaceSidebar.tsx`, `src/components/settings/HarnessesSettings.tsx`, `src/components/SettingsPanel.tsx`, `src/components/MessageItem.tsx`, `src/hooks/useAcpSessions.ts`, `src/lib/orchestrator.ts`, `src/lib/ipc.ts`, `src/lib/i18n.tsx`, `src/lib/history.ts`, `src/types/`, `src/App.tsx`, `src/styles/`):**
   - Nuovo meta-harness opt-in **Orchestratore** attivabile da **Impostazioni → Agenti** e mostrato nella sidebar con pillola dedicata e pulsante ingranaggio per configurare `(harness, modello, reasoning effort)` sia per l'**Orchestratore** sia per l'**Esecutore** (anche sullo stesso harness con modelli distinti).

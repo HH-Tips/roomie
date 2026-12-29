@@ -145,8 +145,8 @@ export function SnippetsSettings({
           {editingId ? t.settings.snippets.editTitle : t.settings.snippets.addTitle}
         </div>
         <div className="settings-list">
-          <div className="settings-row is-column">
-            <div className="settings-grid-2">
+          <div className="settings-row stacked">
+            <div className="form-grid-2">
               <input
                 type="text"
                 className="text-input mono"
@@ -172,7 +172,7 @@ export function SnippetsSettings({
               value={content}
               onChange={(e) => setContent(e.target.value)}
             />
-            <div className="settings-row" style={{ padding: 0, border: 0 }}>
+            <div className="settings-row-head">
               <div className="settings-row-label">
                 <div className="setting-title">{t.settings.snippets.showInStarterLabel}</div>
                 <div className="setting-desc">{t.settings.snippets.showInStarterDesc}</div>
@@ -190,7 +190,7 @@ export function SnippetsSettings({
               </div>
             )}
             {notice && <div className="inline-ok">{notice}</div>}
-            <div className="harness-card-footer">
+            <div className="provider-actions">
               <button
                 type="button"
                 className="btn-primary is-compact"
@@ -207,7 +207,7 @@ export function SnippetsSettings({
               {editingId && (
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="btn-secondary is-compact"
                   onClick={resetForm}
                 >
                   <X size={12} aria-hidden="true" />

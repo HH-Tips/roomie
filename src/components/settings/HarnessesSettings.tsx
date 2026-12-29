@@ -361,7 +361,7 @@ export function HarnessesSettings({
           <div className="provider-actions">
             <button
               type="button"
-              className="btn-secondary btn-sm"
+              className="btn-secondary is-compact"
               onClick={onOpenOrchestratorConfig}
             >
               <Settings size={12} aria-hidden="true" />
@@ -628,11 +628,11 @@ export function HarnessesSettings({
           {t.settings.harnesses.customAdaptersGroupTitle}
         </div>
         <div className="settings-list">
-          <div className="settings-row is-column">
+          <div className="settings-row stacked">
             <div className="setting-desc">
               {t.settings.harnesses.customAdaptersIntro}
             </div>
-            <div className="settings-grid-2">
+            <div className="form-grid-2">
               <input
                 type="text"
                 className="text-input mono"
@@ -650,8 +650,6 @@ export function HarnessesSettings({
                 value={adapterName}
                 onChange={(e) => setAdapterName(e.target.value)}
               />
-            </div>
-            <div className="settings-grid-2">
               <input
                 type="text"
                 className="text-input mono"
@@ -668,27 +666,29 @@ export function HarnessesSettings({
                 value={adapterArgs}
                 onChange={(e) => setAdapterArgs(e.target.value)}
               />
-            </div>
-            <input
-              type="text"
-              className="text-input mono"
-              placeholder={t.settings.harnesses.customAdapterResumePlaceholder}
-              aria-label={t.settings.harnesses.customAdapterResumePlaceholder}
-              value={adapterResume}
-              onChange={(e) => setAdapterResume(e.target.value)}
-            />
-            <label className="setting-field-stack">
-              <span className="setting-desc">
-                {t.settings.harnesses.customAdapterEnvLabel}
-              </span>
-              <textarea
-                rows={2}
+              <input
+                type="text"
                 className="text-input mono"
-                placeholder="MY_API_KEY={env:MY_API_KEY}"
-                value={adapterEnv}
-                onChange={(e) => setAdapterEnv(e.target.value)}
+                style={{ gridColumn: "1 / -1" }}
+                placeholder={t.settings.harnesses.customAdapterResumePlaceholder}
+                aria-label={t.settings.harnesses.customAdapterResumePlaceholder}
+                value={adapterResume}
+                onChange={(e) => setAdapterResume(e.target.value)}
               />
-            </label>
+              <label
+                className="settings-field-label"
+                style={{ gridColumn: "1 / -1" }}
+              >
+                <span>{t.settings.harnesses.customAdapterEnvLabel}</span>
+                <textarea
+                  rows={2}
+                  className="text-input mono"
+                  placeholder="MY_API_KEY={env:MY_API_KEY}"
+                  value={adapterEnv}
+                  onChange={(e) => setAdapterEnv(e.target.value)}
+                />
+              </label>
+            </div>
             {adapterError && (
               <div className="inline-error" role="alert">
                 <ShieldAlert size={13} aria-hidden="true" />
@@ -696,7 +696,7 @@ export function HarnessesSettings({
               </div>
             )}
             {adapterNotice && <div className="inline-ok">{adapterNotice}</div>}
-            <div className="harness-card-footer">
+            <div className="provider-actions">
               <button
                 type="button"
                 className="btn-primary is-compact"
@@ -713,7 +713,7 @@ export function HarnessesSettings({
               {editingAdapterId && (
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="btn-secondary is-compact"
                   onClick={resetAdapterForm}
                 >
                   <X size={12} aria-hidden="true" />
