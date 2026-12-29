@@ -2930,7 +2930,6 @@ export function App() {
   const bitMascotState = resolveBitMascotState({
     isRunning: activeThreadIsRunning,
     hasActiveToolCall,
-    isFullAuto,
     pendingApprovalsCount: activeThreadPendingApprovals,
     drawerStatus: activeThreadStatus,
     harness: activeHarness,

@@ -167,7 +167,7 @@ An opt-in meta-harness (`orchestrator`) enabled from **Settings → Agents** pai
 * ACP v1 is a **cooperative protocol**, not an OS sandbox. Harness subprocesses run with the current user's privileges and `session/request_permission` is advisory.
 * **Mitigations:**
   1. **Per-Harness/Model Permission Profiles:** Quick 3-level selector (`Ask` / `Auto-Edit` / `Full-Auto`) mapped to native harness modes where available and client-side permission responses.
-  2. **High-Visibility Indicator:** Sessions in `Full-Auto` display a persistent warning indicator in the open drawer header (and coral-orange mascot glow). On the collapsed handle, the indicator is shown during active states or on top-edge hover and auto-hides while `idle` (no persistent bar is required on screen).
+  2. **High-Visibility Indicator:** Sessions in `Full-Auto` display a persistent warning indicator in the open drawer header (status dot and permission badge). On the collapsed handle, the indicator is shown during active states or on top-edge hover and auto-hides while `idle` (no persistent bar is required on screen). The mascot itself remains visually identical across permission profiles.
   3. **Trusted Adapters & Secret Hygiene:** Controlled adapter command configuration; API keys live only in the OS keyring and are never exposed to the React frontend or logs.
 
 ### 6.2 Privacy & Secret Hygiene

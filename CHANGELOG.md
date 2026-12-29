@@ -6,6 +6,8 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 ## [Unreleased]
 
 ### Changed
+- **Mascotte uniforme tra i profili di permesso (`src/components/BitMascot.tsx`, `src/App.tsx`, `SPECS.md`, `README.md`):**
+  - Rimosso il parametro `isFullAuto` da `resolveBitMascotState`: la mascotte (2D, 3D e custom) non cambia più aspetto né animazione (vibrazione/glow arancione) quando il profilo è `Full-Auto`. Restano attivi gli indicatori ad alta visibilità nell'header del drawer aperto e nell'handle collassato.
 - **Lazy loading della mascotte 3D, deferral dei contenuti e apertura/chiusura fluida del drawer (`src/lib/mascot3dQueue.ts`, `src/lib/drawerSurface.ts`, `src/hooks/useDrawerLifecycle.ts`, `src/components/BitMascot.tsx`, `src/components/RoomieMascot3D.tsx`, `src/components/CustomMascot3D.tsx`, `src/components/MascotPreviewModal.tsx`, `src/components/WorkspaceSidebar.tsx`, `src/App.tsx`, `src/styles/`):**
   - Introdotta la macchina a stati `DrawerPhase` (`closed`, `opening`, `open`, `closing`) in `useDrawerLifecycle` con `transitionend` su `transform`, focus composer differito al termine dell'apertura (con capture `keydown` per non perdere il primo carattere digitato) e pausa temporanea di animazioni CSS e `:hover` interni durante lo scorrimento.
   - Le mascotte 3D (`RoomieMascot3D`, `CustomMascot3D`) vengono montate solo ad apertura completata tramite coda seriale `scheduleMascot3DInit` (un contesto WebGL per frame), mostrando una rotellina di caricamento nell'area della mascotte finché il primo frame non è pronto; durante la chiusura il loop `rAF` si mette subito in pausa e a chiusura completata il renderer viene smontato con `forceContextLoss()` mantenendo in cache le promesse GLTF.

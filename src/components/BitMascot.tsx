@@ -110,7 +110,6 @@ export function getBitHarnessAccent(harnessId: string): HarnessAccent {
 export function resolveBitMascotState(params: {
   isRunning: boolean;
   hasActiveToolCall?: boolean;
-  isFullAuto: boolean;
   pendingApprovalsCount: number;
   drawerStatus: DrawerActivityStatus;
   harness?: Pick<HarnessDescriptor, "available" | "state">;
@@ -120,7 +119,6 @@ export function resolveBitMascotState(params: {
   const {
     isRunning,
     hasActiveToolCall = false,
-    isFullAuto,
     pendingApprovalsCount,
     drawerStatus,
     harness,
@@ -140,7 +138,6 @@ export function resolveBitMascotState(params: {
   if (harness?.state === "disconnected" || (harness && !harness.available)) {
     return "error";
   }
-  if (isFullAuto) return "full_auto";
   return "idle";
 }
 
