@@ -10,13 +10,6 @@ mod linux;
 #[cfg(target_os = "windows")]
 mod windows;
 
-/// Applica eventuali override di ambiente specifici della piattaforma prima
-/// dell'inizializzazione del runtime GUI (es. isolamento GPU WebKitGTK su Linux/NVIDIA).
-pub fn prepare_process_environment() {
-    #[cfg(target_os = "linux")]
-    linux::prepare_process_environment();
-}
-
 /// Nome canonico del servizio nel keyring del sistema operativo.
 pub const KEYRING_SERVICE: &str = "roomie";
 

@@ -132,8 +132,6 @@ sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayat
 ```
 
 > **Note (Linux Wayland):** On **KDE Plasma 6**, `roomie` uses the automatic KWin 6 script (`qdbus6`) for top-edge anchoring (skipping `gtk-layer-shell` to avoid anchoring conflicts on KWin 6.8.4 with `gtk-layer-shell` 0.10.1). On other Wayland compositors (e.g. Sway, Hyprland), `gtk-layer-shell` (`libgtk-layer-shell0`) enables native `zwlr_layer_shell_v1` top-edge anchoring when installed. Where top-edge anchoring is unavailable (e.g. GNOME/Mutter Wayland or without `gtk-layer-shell`/KWin scripting), `roomie` automatically opens as a **normal system-decorated window** (movable and resizable like any desktop window). On systems that support anchoring, you can also switch between **Anchored drawer** and **Native window** in **Settings → General → Drawer** (`window_mode` in `config.toml`).
->
-> **Note (Linux NVIDIA / WebKitGTK):** When an NVIDIA GPU (`0x10de`) is detected under `/sys/class/drm/card*/device/vendor`, `roomie` automatically sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1` before GTK initializes (unless already set in the environment) to prevent WebKitGTK UI freezes during heavy local GPU/CUDA inference (e.g. Ollama / `llama.cpp`). Set `ROOMIE_KEEP_GPU_RENDERING=1` to keep default GPU rendering, or `ROOMIE_FORCE_CPU_RENDERING=1` to force CPU rendering on non-NVIDIA GPUs.
 
 ##### Windows 10/11
 
@@ -462,8 +460,6 @@ sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayat
 ```
 
 > **Nota (Linux Wayland):** Su **KDE Plasma 6**, `roomie` usa lo script KWin 6 (`qdbus6`) per l'ancoraggio al bordo superiore (saltando `gtk-layer-shell` per evitare conflitti di ancoraggio su KWin 6.8.4 con `gtk-layer-shell` 0.10.1). Sugli altri compositor Wayland (es. Sway, Hyprland), `gtk-layer-shell` (`libgtk-layer-shell0`) abilita l'ancoraggio nativo `zwlr_layer_shell_v1` se installata. Dove l'ancoraggio al bordo superiore non è disponibile (es. GNOME/Mutter Wayland o senza `gtk-layer-shell`/scripting KWin), `roomie` si apre automaticamente come **finestra normale con i bordi di sistema** (spostabile e ridimensionabile come una normale finestra). Sui sistemi che supportano l'ancoraggio puoi scegliere tra **Drawer ancorato** e **Finestra nativa** in **Impostazioni → Generale → Drawer** (`window_mode` in `config.toml`).
->
-> **Nota (Linux NVIDIA / WebKitGTK):** Quando viene rilevata una GPU NVIDIA (`0x10de`) in `/sys/class/drm/card*/device/vendor`, `roomie` imposta automaticamente `WEBKIT_DISABLE_DMABUF_RENDERER=1` e `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1` prima dell'inizializzazione GTK (se non già definite nell'ambiente) per evitare freeze dell'interfaccia WebKitGTK durante inferenza GPU/CUDA locale (es. Ollama / `llama.cpp`). Imposta `ROOMIE_KEEP_GPU_RENDERING=1` per mantenere il rendering GPU predefinito, oppure `ROOMIE_FORCE_CPU_RENDERING=1` per forzare il rendering CPU anche su GPU non-NVIDIA.
 
 ##### Windows 10/11
 
