@@ -1100,6 +1100,75 @@ fn probe_non_kwin_fullscreen() -> bool {
     false
 }
 
+fn is_truthy_env(name: &str) -> bool {
+    std::env::var(name)
+        .ok()
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+fn has_nvidia_drm_device_in(drm_dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(drm_dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if !name_str.starts_with("card") {
+            continue;
+        }
+        let vendor_path = entry.path().join("device").join("vendor");
+        let Ok(raw) = std::fs::read_to_string(vendor_path) else {
+            continue;
+        };
+        if raw.trim().eq_ignore_ascii_case("0x10de") {
+            return true;
+        }
+    }
+    false
+}
+
+fn resolve_webkit_render_overrides(
+    has_nvidia: bool,
+    keep_gpu: bool,
+    force_cpu: bool,
+    has_dmabuf_var: bool,
+    has_skia_cpu_var: bool,
+) -> (bool, bool) {
+    if keep_gpu {
+        return (false, false);
+    }
+    if force_cpu || has_nvidia {
+        return (!has_dmabuf_var, !has_skia_cpu_var);
+    }
+    (false, false)
+}
+
+/// Configura gli override di rendering WebKitGTK su Linux prima dell'avvio di GTK.
+/// Su GPU NVIDIA (`0x10de`) disattiva di default DMA-BUF e abilita Skia CPU per
+/// evitare deadlock della coda GPU durante carichi locali (es. inferenza CUDA).
+pub(crate) fn prepare_process_environment() {
+    let has_nvidia = has_nvidia_drm_device_in(Path::new("/sys/class/drm"));
+    let keep_gpu = is_truthy_env("ROOMIE_KEEP_GPU_RENDERING");
+    let force_cpu = is_truthy_env("ROOMIE_FORCE_CPU_RENDERING");
+    let has_dmabuf_var = std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some();
+    let has_skia_cpu_var = std::env::var_os("WEBKIT_SKIA_ENABLE_CPU_RENDERING").is_some();
+
+    let (set_dmabuf, set_skia_cpu) = resolve_webkit_render_overrides(
+        has_nvidia,
+        keep_gpu,
+        force_cpu,
+        has_dmabuf_var,
+        has_skia_cpu_var,
+    );
+    if set_dmabuf {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+    if set_skia_cpu {
+        std::env::set_var("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1");
+    }
+}
+
 /// Implementazione Linux (Wayland / KDE Plasma 6 primario, fallback Hyprland/Sway/X11).
 pub struct LinuxOverlay {
     layer_shell_active: Arc<AtomicBool>,
@@ -3303,6 +3372,64 @@ mod tests {
         assert!(KWIN_ANCHOR_SCRIPT_JS.contains("roomie [collapsed][yield]"));
         assert!(KWIN_FULLSCREEN_SCRIPT_TEMPLATE.contains("roomie [yield]"));
         assert!(KWIN_FULLSCREEN_SCRIPT_TEMPLATE.contains("roomie [collapsed][yield]"));
+    }
+
+    #[test]
+    fn has_nvidia_drm_device_detects_nvidia_and_ignores_other_vendors() {
+        let base = std::env::temp_dir().join(format!(
+            "roomie-drm-vendor-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let empty_dir = base.join("empty");
+        std::fs::create_dir_all(&empty_dir).expect("mkdir empty");
+        assert!(!has_nvidia_drm_device_in(&empty_dir));
+
+        let intel_dir = base.join("intel_only");
+        std::fs::create_dir_all(intel_dir.join("card0/device")).expect("mkdir intel card0");
+        std::fs::write(intel_dir.join("card0/device/vendor"), "0x8086\n").expect("write intel");
+        assert!(!has_nvidia_drm_device_in(&intel_dir));
+
+        let nvidia_dir = base.join("nvidia");
+        std::fs::create_dir_all(nvidia_dir.join("card0/device")).expect("mkdir card0");
+        std::fs::create_dir_all(nvidia_dir.join("card1/device")).expect("mkdir card1");
+        std::fs::create_dir_all(nvidia_dir.join("renderD128/device")).expect("mkdir renderD128");
+        std::fs::write(nvidia_dir.join("card0/device/vendor"), "0x8086\n").expect("write card0");
+        std::fs::write(nvidia_dir.join("card1/device/vendor"), "0x10de\n").expect("write card1");
+        assert!(has_nvidia_drm_device_in(&nvidia_dir));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_webkit_render_overrides_respects_user_vars_and_flags() {
+        assert_eq!(
+            resolve_webkit_render_overrides(false, false, false, false, false),
+            (false, false)
+        );
+        assert_eq!(
+            resolve_webkit_render_overrides(true, false, false, false, false),
+            (true, true)
+        );
+        assert_eq!(
+            resolve_webkit_render_overrides(true, true, true, false, false),
+            (false, false)
+        );
+        assert_eq!(
+            resolve_webkit_render_overrides(false, false, true, false, false),
+            (true, true)
+        );
+        assert_eq!(
+            resolve_webkit_render_overrides(true, false, false, true, false),
+            (false, true)
+        );
+        assert_eq!(
+            resolve_webkit_render_overrides(true, false, false, false, true),
+            (true, false)
+        );
+        assert_eq!(
+            resolve_webkit_render_overrides(true, false, false, true, true),
+            (false, false)
+        );
     }
 }
 

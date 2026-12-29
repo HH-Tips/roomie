@@ -672,7 +672,10 @@ export const MessageItem = memo(function MessageItem({
     ) : null;
 
   return (
-    <div className={`msg-row ${message.role}`} data-message-id={message.id}>
+    <div
+      className={`msg-row ${message.role}${message.streaming ? " is-streaming" : ""}`}
+      data-message-id={message.id}
+    >
       {message.role === "assistant" && (
         <div className="msg-avatar" aria-hidden="true">
           <Bot size={15} />

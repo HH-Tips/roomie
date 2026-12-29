@@ -217,11 +217,190 @@ export function useAcpSessions({
     let unlistenStream: (() => void) | undefined;
     let unlistenAdaptersRestarted: (() => void) | undefined;
 
+    const pendingDeltas = new Map<string, { text: string; thought: string }>();
+    let flushRafId: number | null = null;
+    let flushTimerId: number | null = null;
+
+    const cancelScheduledFlush = () => {
+      if (flushRafId !== null) {
+        window.cancelAnimationFrame(flushRafId);
+        flushRafId = null;
+      }
+      if (flushTimerId !== null) {
+        window.clearTimeout(flushTimerId);
+        flushTimerId = null;
+      }
+    };
+
+    const applyDeltaEntry = (
+      item: HistoryItem,
+      textDelta: string,
+      thoughtDelta: string,
+    ): HistoryItem => {
+      const streamIdx = findLastStreamingIndex(item.messages);
+      if (streamIdx === -1) return item;
+      let messages = item.messages;
+      let activeIdx = streamIdx;
+
+      if (thoughtDelta) {
+        messages = messages.map((m, idx) =>
+          idx === activeIdx
+            ? {
+                ...m,
+                retryStatus: undefined,
+                thought: `${m.thought ?? ""}${thoughtDelta}`,
+              }
+            : m,
+        );
+      }
+
+      if (textDelta) {
+        const current = messages[activeIdx];
+        const hasContent = current.content.trim().length > 0;
+        if (hasContent && Boolean(current.toolCallsAfterText)) {
+          if (textDelta.trim().length > 0) {
+            const finalized = messages.map((m, idx) =>
+              idx === activeIdx
+                ? {
+                    ...m,
+                    streaming: false,
+                    loadingLabel: undefined,
+                    retryStatus: undefined,
+                  }
+                : m,
+            );
+            const nextMsg: ChatMessage = {
+              id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              role: "assistant",
+              content: textDelta.replace(/^\n+/, ""),
+              timestamp: `${current.agentModelId || item.modelId || item.harnessId} · ${nowTime(languageRef.current)}`,
+              streaming: true,
+              ...(current.agentRole ? { agentRole: current.agentRole } : {}),
+              ...(current.agentPhase ? { agentPhase: current.agentPhase } : {}),
+              ...(current.agentHarnessId
+                ? { agentHarnessId: current.agentHarnessId }
+                : {}),
+              ...(current.agentModelId
+                ? { agentModelId: current.agentModelId }
+                : {}),
+              ...(current.agentIteration !== undefined
+                ? { agentIteration: current.agentIteration }
+                : {}),
+            };
+            messages = [...finalized, nextMsg];
+            return {
+              ...item,
+              meta: formatMessage(
+                getTranslations(languageRef.current).app.messagesCountMeta,
+                { harness: item.harnessId, count: messages.length },
+              ),
+              messages,
+            };
+          }
+        } else {
+          messages = messages.map((m, idx) =>
+            idx === activeIdx
+              ? {
+                  ...m,
+                  loadingLabel: undefined,
+                  retryStatus: undefined,
+                  content: `${m.content}${textDelta}`,
+                }
+              : m,
+          );
+        }
+      }
+
+      return messages === item.messages ? item : { ...item, messages };
+    };
+
+    const flushPendingDeltas = (onlyThreadId?: string) => {
+      if (pendingDeltas.size === 0) return;
+      const batch: Array<[string, { text: string; thought: string }]> = [];
+      if (onlyThreadId !== undefined) {
+        const entry = pendingDeltas.get(onlyThreadId);
+        if (!entry) return;
+        pendingDeltas.delete(onlyThreadId);
+        batch.push([onlyThreadId, entry]);
+      } else {
+        for (const pair of pendingDeltas.entries()) {
+          batch.push(pair);
+        }
+        pendingDeltas.clear();
+        cancelScheduledFlush();
+      }
+      if (!mounted || batch.length === 0) return;
+
+      for (const [tid, entry] of batch) {
+        if (!entry.text || !entry.text.includes(":")) continue;
+        const targetThread = historyRef.current.find((h) => h.id === tid);
+        if (!targetThread) continue;
+        const idx = findLastStreamingIndex(targetThread.messages);
+        const isSplittingAfterToolCall =
+          idx !== -1 &&
+          targetThread.messages[idx].content.trim().length > 0 &&
+          Boolean(targetThread.messages[idx].toolCallsAfterText);
+        const currentText =
+          idx !== -1 && !isSplittingAfterToolCall
+            ? `${targetThread.messages[idx].content}${entry.text}`
+            : entry.text;
+        const detected = extractLastMascotEmotion(currentText);
+        if (detected) {
+          if (emotionTimersByThreadRef.current[tid] !== undefined) {
+            window.clearTimeout(emotionTimersByThreadRef.current[tid]);
+          }
+          setActiveEmotionByThread((prev) =>
+            prev[tid] === detected ? prev : { ...prev, [tid]: detected },
+          );
+          emotionTimersByThreadRef.current[tid] = window.setTimeout(() => {
+            delete emotionTimersByThreadRef.current[tid];
+            setActiveEmotionByThread((prev) => {
+              if (!(tid in prev)) return prev;
+              const next = { ...prev };
+              delete next[tid];
+              return next;
+            });
+          }, 5000);
+        }
+      }
+
+      const batchMap = new Map(batch);
+      setHistory((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          const entry = batchMap.get(item.id);
+          if (!entry) return item;
+          const updated = applyDeltaEntry(item, entry.text, entry.thought);
+          if (updated !== item) changed = true;
+          return updated;
+        });
+        return changed ? next : prev;
+      });
+    };
+
+    const scheduleDeltaFlush = () => {
+      if (flushRafId !== null || flushTimerId !== null) return;
+      if (typeof document !== "undefined" && document.hidden) {
+        flushTimerId = window.setTimeout(() => {
+          flushTimerId = null;
+          flushPendingDeltas();
+        }, 32);
+        return;
+      }
+      flushRafId = window.requestAnimationFrame(() => {
+        flushRafId = null;
+        flushPendingDeltas();
+      });
+    };
+
     ipc
       .onAcpStream((event) => {
         if (!mounted) return;
 
         if (event.kind === "adapter_state_changed") {
+          if (event.state === "disconnected") {
+            flushPendingDeltas();
+          }
           setHarnesses((prev) =>
             prev.map((h) =>
               h.id === event.harnessId ? { ...h, state: event.state } : h,
@@ -339,42 +518,28 @@ export function useAcpSessions({
         if (!threadId) return;
 
         if (event.kind === "session_text_delta") {
-          const targetThread = historyRef.current.find((h) => h.id === threadId);
-          if (targetThread) {
-            const idx = findLastStreamingIndex(targetThread.messages);
-            const isSplittingAfterToolCall =
-              idx !== -1 &&
-              targetThread.messages[idx].content.trim().length > 0 &&
-              Boolean(targetThread.messages[idx].toolCallsAfterText);
-            const currentText =
-              idx !== -1 && !isSplittingAfterToolCall
-                ? `${targetThread.messages[idx].content}${event.delta}`
-                : event.delta;
-            const detected = extractLastMascotEmotion(currentText);
-            if (detected) {
-              if (emotionTimersByThreadRef.current[threadId] !== undefined) {
-                window.clearTimeout(emotionTimersByThreadRef.current[threadId]);
-              }
-              setActiveEmotionByThread((prev) =>
-                prev[threadId] === detected
-                  ? prev
-                  : { ...prev, [threadId]: detected },
-              );
-              emotionTimersByThreadRef.current[threadId] = window.setTimeout(
-                () => {
-                  delete emotionTimersByThreadRef.current[threadId];
-                  setActiveEmotionByThread((prev) => {
-                    if (!(threadId in prev)) return prev;
-                    const next = { ...prev };
-                    delete next[threadId];
-                    return next;
-                  });
-                },
-                5000,
-              );
-            }
+          const existing = pendingDeltas.get(threadId);
+          if (existing) {
+            existing.text += event.delta;
+          } else {
+            pendingDeltas.set(threadId, { text: event.delta, thought: "" });
           }
+          scheduleDeltaFlush();
+          return;
         }
+
+        if (event.kind === "session_thought_delta") {
+          const existing = pendingDeltas.get(threadId);
+          if (existing) {
+            existing.thought += event.delta;
+          } else {
+            pendingDeltas.set(threadId, { text: "", thought: event.delta });
+          }
+          scheduleDeltaFlush();
+          return;
+        }
+
+        flushPendingDeltas(threadId);
 
         if (event.kind === "prompt_completed") {
           if (orchestratorRunningThreadsRef.current.has(threadId)) {
@@ -556,72 +721,6 @@ export function useAcpSessions({
               return { ...item, messages };
             }
 
-            if (event.kind === "session_text_delta") {
-              if (streamIdx === -1) return item;
-              const current = item.messages[streamIdx];
-              const hasContent = current.content.trim().length > 0;
-              if (hasContent && Boolean(current.toolCallsAfterText)) {
-                if (event.delta.trim().length === 0) return item;
-                const finalized = item.messages.map((m, idx) =>
-                  idx === streamIdx
-                    ? { ...m, streaming: false, loadingLabel: undefined, retryStatus: undefined }
-                    : m,
-                );
-                const nextMsg: ChatMessage = {
-                  id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                  role: "assistant",
-                  content: event.delta.replace(/^\n+/, ""),
-                  timestamp: `${current.agentModelId || item.modelId || item.harnessId} · ${nowTime(languageRef.current)}`,
-                  streaming: true,
-                  ...(current.agentRole ? { agentRole: current.agentRole } : {}),
-                  ...(current.agentPhase ? { agentPhase: current.agentPhase } : {}),
-                  ...(current.agentHarnessId
-                    ? { agentHarnessId: current.agentHarnessId }
-                    : {}),
-                  ...(current.agentModelId
-                    ? { agentModelId: current.agentModelId }
-                    : {}),
-                  ...(current.agentIteration !== undefined
-                    ? { agentIteration: current.agentIteration }
-                    : {}),
-                };
-                const messages = [...finalized, nextMsg];
-                return {
-                  ...item,
-                  meta: formatMessage(
-                    getTranslations(languageRef.current).app.messagesCountMeta,
-                    { harness: item.harnessId, count: messages.length },
-                  ),
-                  messages,
-                };
-              }
-              const messages = item.messages.map((m, idx) =>
-                idx === streamIdx
-                  ? {
-                      ...m,
-                      loadingLabel: undefined,
-                      retryStatus: undefined,
-                      content: `${m.content}${event.delta}`,
-                    }
-                  : m,
-              );
-              return { ...item, messages };
-            }
-
-            if (event.kind === "session_thought_delta") {
-              if (streamIdx === -1) return item;
-              const messages = item.messages.map((m, idx) =>
-                idx === streamIdx
-                  ? {
-                      ...m,
-                      retryStatus: undefined,
-                      thought: `${m.thought ?? ""}${event.delta}`,
-                    }
-                  : m,
-              );
-              return { ...item, messages };
-            }
-
             if (event.kind === "tool_call_update") {
               if (streamIdx === -1) return item;
               const messages = item.messages.map((m, idx) => {
@@ -770,6 +869,7 @@ export function useAcpSessions({
         }
 
         if (ev.kind === "phase_started") {
+          flushPendingDeltas(threadId);
           orchestratorRunningThreadsRef.current.add(threadId);
           liveToThreadRef.current[ev.sessionId] = threadId;
           const time = nowTime(languageRef.current);
@@ -908,6 +1008,7 @@ export function useAcpSessions({
         }
 
         if (ev.kind === "plan_ready") {
+          flushPendingDeltas(threadId);
           orchestratorRunningThreadsRef.current.delete(threadId);
           setHistory((prev) =>
             prev.map((item) => {
@@ -974,6 +1075,7 @@ export function useAcpSessions({
         }
 
         if (ev.kind === "run_completed") {
+          flushPendingDeltas(threadId);
           orchestratorRunningThreadsRef.current.delete(threadId);
           if (ev.status === "awaiting_plan_approval") {
             return;
@@ -1101,6 +1203,8 @@ export function useAcpSessions({
 
     return () => {
       mounted = false;
+      cancelScheduledFlush();
+      pendingDeltas.clear();
       unlistenStream?.();
       unlistenAdaptersRestarted?.();
       unlistenOrchestrator?.();

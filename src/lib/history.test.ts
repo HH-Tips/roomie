@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_PERSISTED_PREVIEW_CHARS } from "@/lib/attachments";
 import {
+  areSidebarHistorySnapshotsEqual,
   buildConversationContextHint,
   classifyHistoryGroup,
   createEmptySession,
@@ -192,5 +193,63 @@ describe("history helpers", () => {
     expect(tempSanitized[0].isRunning).toBe(false);
     expect(tempSanitized[0].messages[0].streaming).toBe(false);
     expect(tempSanitized[0].messages[0].loadingLabel).toBeUndefined();
+  });
+
+  it("compares sidebar history snapshots ignoring streaming message content deltas", () => {
+    const base: HistoryItem[] = [
+      {
+        id: "s1",
+        group: "Oggi",
+        title: "Chat 1",
+        meta: "opencode · 2",
+        harnessId: "opencode",
+        modelId: "qwen4",
+        cwd: "/tmp",
+        isRunning: true,
+        acpSessionIds: { opencode: "acp-1" },
+        messages: [
+          { id: "u1", role: "user", content: "hi", timestamp: "10:00" },
+          { id: "a1", role: "assistant", content: "hello", timestamp: "10:00", streaming: true },
+        ],
+      },
+    ];
+    const withContentDelta: HistoryItem[] = [
+      {
+        ...base[0],
+        messages: [
+          base[0].messages[0],
+          {
+            ...base[0].messages[1],
+            content: "hello world streaming...",
+            thought: "thinking more...",
+          },
+        ],
+      },
+    ];
+    expect(areSidebarHistorySnapshotsEqual(base, withContentDelta)).toBe(true);
+
+    expect(
+      areSidebarHistorySnapshotsEqual(base, [{ ...base[0], title: "Renamed" }]),
+    ).toBe(false);
+    expect(
+      areSidebarHistorySnapshotsEqual(base, [{ ...base[0], isRunning: false }]),
+    ).toBe(false);
+    expect(
+      areSidebarHistorySnapshotsEqual(base, [{ ...base[0], unread: true }]),
+    ).toBe(false);
+    expect(
+      areSidebarHistorySnapshotsEqual(base, [{ ...base[0], pinned: true }]),
+    ).toBe(false);
+    expect(
+      areSidebarHistorySnapshotsEqual(base, [
+        {
+          ...base[0],
+          messages: [
+            ...base[0].messages,
+            { id: "a2", role: "assistant", content: "next", timestamp: "10:01" },
+          ],
+        },
+      ]),
+    ).toBe(false);
   });
 });

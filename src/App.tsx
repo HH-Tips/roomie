@@ -95,6 +95,7 @@ import {
   type ComposerEditResult,
 } from "@/lib/composerList";
 import {
+  areSidebarHistorySnapshotsEqual,
   createEmptySession,
   findLastStreamingIndex,
   nowTime,
@@ -330,6 +331,9 @@ export function App() {
   const [visibleMsgCountByThread, setVisibleMsgCountByThread] = useState<
     Record<string, number>
   >({});
+  const visibleMsgCountByThreadRef = useRef(visibleMsgCountByThread);
+  visibleMsgCountByThreadRef.current = visibleMsgCountByThread;
+  const scrollRafRef = useRef<number | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>(() => [
     createEmptySession("opencode", ""),
   ]);
@@ -915,6 +919,8 @@ export function App() {
 
   useEffect(() => {
     if (!tauriConnected || !historyHydratedRef.current) return;
+    const isAnyStreaming = history.some((h) => h.isRunning);
+    const delayMs = isAnyStreaming ? 5000 : 350;
     const timer = window.setTimeout(() => {
       void ipc
         .saveHistory(sanitizeHistoryForPersistence(history))
@@ -925,7 +931,7 @@ export function App() {
         lastSavedTempJsonRef.current = tempJson;
         void ipc.saveTempHistory(tempSnapshot).catch(() => undefined);
       }
-    }, 350);
+    }, delayMs);
     return () => window.clearTimeout(timer);
   }, [history, tauriConnected]);
 
@@ -1456,18 +1462,24 @@ export function App() {
       window.clearTimeout(completedTimerRef.current);
       completedTimerRef.current = null;
     }
-    setDrawerState((prev) => ({
-      ...prev,
-      pendingApprovals: pendingApprovalsCount,
-      status:
+    setDrawerState((prev) => {
+      const nextStatus =
         pendingApprovalsCount > 0
           ? "awaiting_approval"
           : anyRunning
             ? "running"
             : prev.status === "awaiting_approval" || prev.status === "running"
               ? "idle"
-              : prev.status,
-    }));
+              : prev.status;
+      if (prev.pendingApprovals === pendingApprovalsCount && prev.status === nextStatus) {
+        return prev;
+      }
+      return {
+        ...prev,
+        pendingApprovals: pendingApprovalsCount,
+        status: nextStatus,
+      };
+    });
   }, [pendingApprovalsCount, history]);
 
   const SCROLL_BOTTOM_THRESHOLD_PX = 48;
@@ -1552,23 +1564,26 @@ export function App() {
 
   const handleJumpToMessage = useCallback(
     (messageId: string) => {
-      const idx = activeThread.messages.findIndex((m) => m.id === messageId);
+      const threadId = activeIdRef.current;
+      const thread = historyRef.current.find((h) => h.id === threadId);
+      if (!thread) return;
+      const idx = thread.messages.findIndex((m) => m.id === messageId);
       if (idx < 0) return;
-      if (idx < hiddenMessagesCount) {
-        const needed = activeThread.messages.length - idx + 5;
+      const currentVisible =
+        visibleMsgCountByThreadRef.current[threadId] ?? INITIAL_VISIBLE_MESSAGES;
+      const currentHidden = Math.max(0, thread.messages.length - currentVisible);
+      if (idx < currentHidden) {
+        const needed = thread.messages.length - idx + 5;
         pendingJumpTargetRef.current = messageId;
         setVisibleMsgCountByThread((prev) => ({
           ...prev,
-          [activeThread.id]: Math.max(
-            prev[activeThread.id] ?? INITIAL_VISIBLE_MESSAGES,
-            needed,
-          ),
+          [threadId]: Math.max(prev[threadId] ?? INITIAL_VISIBLE_MESSAGES, needed),
         }));
         return;
       }
       highlightMessageElement(messageId);
     },
-    [activeThread.id, activeThread.messages, hiddenMessagesCount, highlightMessageElement],
+    [highlightMessageElement],
   );
 
   useEffect(() => {
@@ -1719,25 +1734,38 @@ export function App() {
     }
   }, [contentSuspended, activeTab, activeThread.id]);
 
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
+  }, []);
+
   const lastMessage = activeThread.messages[activeThread.messages.length - 1];
   useEffect(() => {
     if (contentSuspended) return;
-    const el = feedRef.current;
-    if (!el) return;
     if (pendingPrependAdjustRef.current) return;
-    if (isPinnedToBottomRef.current) {
-      el.scrollTop = el.scrollHeight;
-      lastFeedScrollTopRef.current = el.scrollTop;
-      scrollStateByThreadRef.current[activeThread.id] = {
-        scrollTop: el.scrollTop,
-        pinnedToBottom: true,
-      };
-    } else {
-      const nearBottom = isFeedNearBottom(el);
-      if (!nearBottom) {
-        setShowScrollToBottom(true);
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const el = feedRef.current;
+      if (!el) return;
+      if (isPinnedToBottomRef.current) {
+        el.scrollTop = el.scrollHeight;
+        lastFeedScrollTopRef.current = el.scrollTop;
+        scrollStateByThreadRef.current[activeIdRef.current] = {
+          scrollTop: el.scrollTop,
+          pinnedToBottom: true,
+        };
+      } else {
+        const nearBottom = isFeedNearBottom(el);
+        if (!nearBottom) {
+          setShowScrollToBottom(true);
+        }
       }
-    }
+    });
   }, [
     contentSuspended,
     activeThread.id,
@@ -2955,6 +2983,7 @@ export function App() {
   const clampedWidthPercent = clampWidthPercent(settings.widthPercent);
   const activeQueue = queuedPromptsByThread[activeThread.id] ?? [];
   const paletteItems: PaletteItem[] = useMemo(() => {
+    if (!commandPaletteOpen) return [];
     const list: PaletteItem[] = [
       {
         id: "act-new-chat",
@@ -3146,6 +3175,7 @@ export function App() {
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    commandPaletteOpen,
     t,
     isCompactViewport,
     isNormalWindow,
@@ -3297,6 +3327,45 @@ export function App() {
   }, []);
   const stableCloseSidebar = useCallback(() => {
     setSidebarOpen(false);
+  }, []);
+
+  const sidebarHistoryRef = useRef<HistoryItem[]>(history);
+  const sidebarHistoryItems = useMemo(() => {
+    if (historyQuery.trim().length > 0) {
+      sidebarHistoryRef.current = history;
+      return history;
+    }
+    if (areSidebarHistorySnapshotsEqual(sidebarHistoryRef.current, history)) {
+      return sidebarHistoryRef.current;
+    }
+    sidebarHistoryRef.current = history;
+    return history;
+  }, [history, historyQuery]);
+
+  const selectSessionRef = useRef(handleSelectSession);
+  selectSessionRef.current = handleSelectSession;
+  const stableSelectSession = useCallback((id: string) => {
+    selectSessionRef.current(id);
+  }, []);
+  const renameSessionRef = useRef(handleRenameSession);
+  renameSessionRef.current = handleRenameSession;
+  const stableRenameSession = useCallback((id: string, nextTitle: string) => {
+    renameSessionRef.current(id, nextTitle);
+  }, []);
+  const togglePinSessionRef = useRef(handleTogglePinSession);
+  togglePinSessionRef.current = handleTogglePinSession;
+  const stableTogglePinSession = useCallback((id: string) => {
+    togglePinSessionRef.current(id);
+  }, []);
+  const closeSessionRef = useRef(handleCloseSession);
+  closeSessionRef.current = handleCloseSession;
+  const stableCloseSession = useCallback((id: string) => {
+    closeSessionRef.current(id);
+  }, []);
+  const clearTempSessionsRef = useRef(handleClearTemporarySessions);
+  clearTempSessionsRef.current = handleClearTemporarySessions;
+  const stableClearTempSessions = useCallback(() => {
+    clearTempSessionsRef.current();
   }, []);
 
   const drawerShellWidth = isNormalWindow
@@ -3566,21 +3635,21 @@ export function App() {
                 onNewTemporaryChat={stableNewTempChat}
                 historyView={sidebarHistoryView}
                 onHistoryViewChange={setSidebarHistoryView}
-                onClearTemporaryChats={handleClearTemporarySessions}
-                items={history}
+                onClearTemporaryChats={stableClearTempSessions}
+                items={sidebarHistoryItems}
                 activeId={activeThread.id}
                 query={historyQuery}
                 searchHits={historySearchHits}
                 searchFocusTick={searchFocusTick}
                 onQueryChange={setHistoryQuery}
-                onSelect={handleSelectSession}
-                onRename={handleRenameSession}
-                onTogglePinChat={handleTogglePinSession}
+                onSelect={stableSelectSession}
+                onRename={stableRenameSession}
+                onTogglePinChat={stableTogglePinSession}
                 onSaveTemporaryChat={stableSaveTempChat}
                 onForkChat={stableForkChat}
                 canForkHarness={stableCanForkHarness}
                 onExportChat={stableExportChat}
-                onDelete={handleCloseSession}
+                onDelete={stableCloseSession}
                 onResizeWidth={setSidebarWidth}
                 onResetWidth={stableResetSidebarWidth}
                 onResizingChange={setIsResizingSidebar}

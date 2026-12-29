@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::drawer::{AppState, DrawerState, PermissionProfile, DRAWER_STATE_EVENT};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::platform::PlatformOverlay;
 
 #[tauri::command]
@@ -93,37 +93,54 @@ pub fn drawer_open_local_path(path: String, cwd: Option<String>) -> AppResult<()
 }
 
 #[tauri::command]
-pub fn drawer_load_history(state: State<'_, Arc<AppState>>) -> AppResult<Vec<serde_json::Value>> {
-    state.load_history()
-}
-
-#[tauri::command]
-pub fn drawer_save_history(
-    state: State<'_, Arc<AppState>>,
-    items: Vec<serde_json::Value>,
-) -> AppResult<()> {
-    state.save_history(&items)
-}
-
-#[tauri::command]
-pub fn drawer_load_temp_history(
+pub async fn drawer_load_history(
     state: State<'_, Arc<AppState>>,
 ) -> AppResult<Vec<serde_json::Value>> {
-    state.load_temp_history()
+    let state_arc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || state_arc.load_history())
+        .await
+        .map_err(|e| AppError::Storage(format!("errore task load history: {e}")))?
 }
 
 #[tauri::command]
-pub fn drawer_save_temp_history(
+pub async fn drawer_save_history(
     state: State<'_, Arc<AppState>>,
     items: Vec<serde_json::Value>,
 ) -> AppResult<()> {
-    state.save_temp_history(&items)
+    let state_arc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || state_arc.save_history(&items))
+        .await
+        .map_err(|e| AppError::Storage(format!("errore task save history: {e}")))?
 }
 
 #[tauri::command]
-pub fn drawer_search_history(
+pub async fn drawer_load_temp_history(
+    state: State<'_, Arc<AppState>>,
+) -> AppResult<Vec<serde_json::Value>> {
+    let state_arc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || state_arc.load_temp_history())
+        .await
+        .map_err(|e| AppError::Storage(format!("errore task load temp history: {e}")))?
+}
+
+#[tauri::command]
+pub async fn drawer_save_temp_history(
+    state: State<'_, Arc<AppState>>,
+    items: Vec<serde_json::Value>,
+) -> AppResult<()> {
+    let state_arc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || state_arc.save_temp_history(&items))
+        .await
+        .map_err(|e| AppError::Storage(format!("errore task save temp history: {e}")))?
+}
+
+#[tauri::command]
+pub async fn drawer_search_history(
     state: State<'_, Arc<AppState>>,
     query: String,
 ) -> AppResult<Vec<crate::storage::db::HistorySearchHit>> {
-    state.search_history(&query)
+    let state_arc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || state_arc.search_history(&query))
+        .await
+        .map_err(|e| AppError::Storage(format!("errore task search history: {e}")))?
 }

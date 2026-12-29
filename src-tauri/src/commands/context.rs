@@ -47,13 +47,22 @@ pub fn context_default_cwd() -> AppResult<String> {
 }
 
 #[tauri::command]
-pub fn context_create_temp_cwd(state: State<'_, Arc<AppState>>) -> AppResult<String> {
-    state.create_temp_chat_dir()
+pub async fn context_create_temp_cwd(state: State<'_, Arc<AppState>>) -> AppResult<String> {
+    let state_arc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || state_arc.create_temp_chat_dir())
+        .await
+        .map_err(|e| AppError::Context(format!("task creazione temp cwd fallito: {e}")))?
 }
 
 #[tauri::command]
-pub fn context_cleanup_temp_cwd(state: State<'_, Arc<AppState>>, path: String) -> AppResult<()> {
-    state.cleanup_temp_chat_dir(&path)
+pub async fn context_cleanup_temp_cwd(
+    state: State<'_, Arc<AppState>>,
+    path: String,
+) -> AppResult<()> {
+    let state_arc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || state_arc.cleanup_temp_chat_dir(&path))
+        .await
+        .map_err(|e| AppError::Context(format!("task pulizia temp cwd fallito: {e}")))?
 }
 
 #[tauri::command]
@@ -62,8 +71,12 @@ pub fn context_untrack_temp_cwd(state: State<'_, Arc<AppState>>, path: String) -
 }
 
 #[tauri::command]
-pub fn context_check_temp_cwds_exist(paths: Vec<String>) -> Vec<String> {
-    crate::context::filter_existing_temp_chat_dirs(&paths)
+pub async fn context_check_temp_cwds_exist(paths: Vec<String>) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::context::filter_existing_temp_chat_dirs(&paths)
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -143,60 +156,88 @@ pub async fn context_capture_region(
 }
 
 #[tauri::command]
-pub fn context_list_recent_cwds(state: State<'_, Arc<AppState>>) -> AppResult<Vec<RecentCwdEntry>> {
-    state.list_recent_cwds()
+pub async fn context_list_recent_cwds(
+    state: State<'_, Arc<AppState>>,
+) -> AppResult<Vec<RecentCwdEntry>> {
+    let state_arc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || state_arc.list_recent_cwds())
+        .await
+        .map_err(|e| AppError::Storage(format!("task lista recent cwds fallito: {e}")))?
 }
 
 #[tauri::command]
-pub fn context_record_recent_cwd(
+pub async fn context_record_recent_cwd(
     state: State<'_, Arc<AppState>>,
     path: String,
 ) -> AppResult<Vec<RecentCwdEntry>> {
-    let valid = validate_absolute_cwd(Path::new(&path))?;
-    state.record_recent_cwd(&valid.to_string_lossy())
+    let state_arc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let valid = validate_absolute_cwd(Path::new(&path))?;
+        state_arc.record_recent_cwd(&valid.to_string_lossy())
+    })
+    .await
+    .map_err(|e| AppError::Storage(format!("task registrazione recent cwd fallito: {e}")))?
 }
 
 #[tauri::command]
-pub fn context_set_cwd_pinned(
+pub async fn context_set_cwd_pinned(
     state: State<'_, Arc<AppState>>,
     path: String,
     pinned: bool,
 ) -> AppResult<Vec<RecentCwdEntry>> {
-    let normalized = if pinned {
-        validate_absolute_cwd(Path::new(&path))?
-            .to_string_lossy()
-            .into_owned()
-    } else {
-        path
-    };
-    state.set_recent_cwd_pinned(&normalized, pinned)
+    let state_arc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let normalized = if pinned {
+            validate_absolute_cwd(Path::new(&path))?
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            path
+        };
+        state_arc.set_recent_cwd_pinned(&normalized, pinned)
+    })
+    .await
+    .map_err(|e| AppError::Storage(format!("task pin recent cwd fallito: {e}")))?
 }
 
 #[tauri::command]
-pub fn context_remove_recent_cwd(
+pub async fn context_remove_recent_cwd(
     state: State<'_, Arc<AppState>>,
     path: String,
 ) -> AppResult<Vec<RecentCwdEntry>> {
-    state.remove_recent_cwd(&path)
+    let state_arc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || state_arc.remove_recent_cwd(&path))
+        .await
+        .map_err(|e| AppError::Storage(format!("task rimozione recent cwd fallito: {e}")))?
 }
 
 #[tauri::command]
-pub fn context_search_paths(cwd: String, query: String) -> AppResult<Vec<PathMatch>> {
-    search_paths_in_cwd(Path::new(&cwd), &query, Some(40))
+pub async fn context_search_paths(cwd: String, query: String) -> AppResult<Vec<PathMatch>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        search_paths_in_cwd(Path::new(&cwd), &query, Some(40))
+    })
+    .await
+    .map_err(|e| AppError::Context(format!("task ricerca path fallito: {e}")))?
 }
 
 #[tauri::command]
-pub fn context_resolve_file_in_cwd(
+pub async fn context_resolve_file_in_cwd(
     cwd: String,
     name_or_path: String,
     size_bytes: Option<u64>,
 ) -> AppResult<Option<PathMatch>> {
-    resolve_file_in_cwd(Path::new(&cwd), &name_or_path, size_bytes)
+    tauri::async_runtime::spawn_blocking(move || {
+        resolve_file_in_cwd(Path::new(&cwd), &name_or_path, size_bytes)
+    })
+    .await
+    .map_err(|e| AppError::Context(format!("task risoluzione file fallito: {e}")))?
 }
 
 #[tauri::command]
-pub fn context_read_image_file(path: String) -> AppResult<ImageFileData> {
-    read_image_file(Path::new(&path))
+pub async fn context_read_image_file(path: String) -> AppResult<ImageFileData> {
+    tauri::async_runtime::spawn_blocking(move || read_image_file(Path::new(&path)))
+        .await
+        .map_err(|e| AppError::Context(format!("task lettura immagine fallito: {e}")))?
 }
 
 #[tauri::command]

@@ -6,6 +6,7 @@ import {
   memo,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentPropsWithoutRef,
@@ -288,12 +289,69 @@ const SANITIZE_SCHEMA: typeof defaultSchema = {
 };
 
 const REMARK_PLUGINS = [remarkGfm];
-const REHYPE_PLUGINS = [
+const REHYPE_PLUGINS_WITH_RAW = [
   rehypeRaw,
   rehypeNormalizeSafeColors,
   [rehypeSanitize, SANITIZE_SCHEMA] as const,
   rehypeApplyHexColors,
 ];
+const REHYPE_PLUGINS_FAST = [[rehypeSanitize, SANITIZE_SCHEMA] as const];
+const STREAM_MARKDOWN_THROTTLE_MS = 90;
+
+function useThrottledStreamingValue(
+  value: string,
+  isStreaming: boolean,
+  intervalMs = STREAM_MARKDOWN_THROTTLE_MS,
+): string {
+  const [throttled, setThrottled] = useState(value);
+  const lastEmitRef = useRef(0);
+  const timerRef = useRef<number | null>(null);
+  const latestRef = useRef(value);
+  latestRef.current = value;
+
+  useEffect(() => {
+    if (!isStreaming) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      lastEmitRef.current = Date.now();
+      setThrottled(value);
+      return;
+    }
+
+    const now = Date.now();
+    const elapsed = now - lastEmitRef.current;
+    if (elapsed >= intervalMs) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      lastEmitRef.current = now;
+      setThrottled(value);
+      return;
+    }
+
+    if (timerRef.current === null) {
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        lastEmitRef.current = Date.now();
+        setThrottled(latestRef.current);
+      }, intervalMs - elapsed);
+    }
+  }, [value, isStreaming, intervalMs]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
+
+  return isStreaming ? throttled : value;
+}
 
 function extractPlainText(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") {
@@ -681,13 +739,20 @@ export const RichMessageContent = memo(function RichMessageContent({
   isStreaming,
   cwd,
 }: RichMessageContentProps) {
-  const displayContent = stripMascotEmotionTokens(content);
+  const throttledContent = useThrottledStreamingValue(content, Boolean(isStreaming));
+  const displayContent = useMemo(
+    () => stripMascotEmotionTokens(throttledContent),
+    [throttledContent],
+  );
+  const rehypePlugins = displayContent.includes("<")
+    ? REHYPE_PLUGINS_WITH_RAW
+    : REHYPE_PLUGINS_FAST;
   return (
     <MessageLinkCwdContext.Provider value={cwd}>
       <div className="msg-markdown">
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}
-          rehypePlugins={REHYPE_PLUGINS as never}
+          rehypePlugins={rehypePlugins as never}
           urlTransform={markdownUrlTransform}
           components={MARKDOWN_COMPONENTS}
         >

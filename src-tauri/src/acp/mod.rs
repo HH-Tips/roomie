@@ -8,9 +8,11 @@ pub mod orchestrator;
 pub mod orchestrator_mcp;
 pub mod screen_mcp;
 pub mod skills_mcp;
+pub mod stream_coalescer;
 pub mod types;
 
 pub use manager::AcpManager;
+pub use stream_coalescer::StreamEventCoalescer;
 pub use orchestrator::{
     OrchestratorEvent, OrchestratorManager, OrchestratorMode, OrchestratorPhase, OrchestratorRole,
     OrchestratorRunStatus, ORCHESTRATOR_EVENT,

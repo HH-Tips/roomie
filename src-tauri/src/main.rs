@@ -13,5 +13,6 @@ fn main() {
         roomie_lib::acp::orchestrator_mcp::run_stdio_mcp_server();
         return;
     }
+    roomie_lib::platform::prepare_process_environment();
     roomie_lib::run();
 }

@@ -350,3 +350,40 @@ export function sanitizeTempHistoryForPersistence(
       messages: item.messages.map(sanitizeMessageForPersistence),
     }));
 }
+
+/**
+ * Confronta solo i metadati di sessione renderizzati da `WorkspaceSidebar`,
+ * evitando re-render dell'intera sidebar durante i delta streaming dei messaggi.
+ */
+export function areSidebarHistorySnapshotsEqual(
+  prev: HistoryItem[],
+  next: HistoryItem[],
+): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+    if (
+      a.id !== b.id ||
+      a.title !== b.title ||
+      a.meta !== b.meta ||
+      a.harnessId !== b.harnessId ||
+      a.modelId !== b.modelId ||
+      a.cwd !== b.cwd ||
+      a.group !== b.group ||
+      Boolean(a.unread) !== Boolean(b.unread) ||
+      Boolean(a.disconnected) !== Boolean(b.disconnected) ||
+      Boolean(a.pinned) !== Boolean(b.pinned) ||
+      Boolean(a.temporary) !== Boolean(b.temporary) ||
+      Boolean(a.isRunning) !== Boolean(b.isRunning) ||
+      a.createdAt !== b.createdAt ||
+      a.updatedAt !== b.updatedAt ||
+      a.messages.length !== b.messages.length ||
+      a.acpSessionIds?.[a.harnessId] !== b.acpSessionIds?.[b.harnessId]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}

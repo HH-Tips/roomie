@@ -397,8 +397,22 @@ pub fn run() {
                 }),
             });
 
+            let app_for_emit = app_handle.clone();
+            let stream_coalescer = Arc::new(crate::acp::StreamEventCoalescer::new(Arc::new(
+                move |event: AcpStreamEvent| {
+                    let _ = app_for_emit.emit(ACP_STREAM_EVENT, &event);
+                },
+            )));
             acp_for_setup.set_event_sink(Arc::new(move |event: AcpStreamEvent| {
-                let _ = app_handle.emit(ACP_STREAM_EVENT, &event);
+                if matches!(
+                    event,
+                    AcpStreamEvent::SessionTextDelta { .. }
+                        | AcpStreamEvent::SessionThoughtDelta { .. }
+                ) {
+                    stream_coalescer.push(event);
+                    return;
+                }
+                stream_coalescer.push(event.clone());
 
                 if let AcpStreamEvent::AdapterStateChanged {
                     ref harness_id,

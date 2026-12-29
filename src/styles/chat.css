@@ -384,6 +384,10 @@
   animation: msgEnter 160ms var(--ease-state);
 }
 
+.msg-row.is-streaming {
+  content-visibility: visible;
+}
+
 .msg-row.user {
   justify-content: flex-end;
 }

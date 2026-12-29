@@ -181,8 +181,14 @@ pub fn acp_list_sessions(acp: State<'_, Arc<AcpManager>>) -> AppResult<Vec<Sessi
 }
 
 #[tauri::command]
-pub fn acp_close_session(acp: State<'_, Arc<AcpManager>>, session_id: String) -> AppResult<()> {
-    acp.close_session(&session_id)
+pub async fn acp_close_session(
+    acp: State<'_, Arc<AcpManager>>,
+    session_id: String,
+) -> AppResult<()> {
+    let acp_arc = Arc::clone(&acp);
+    tauri::async_runtime::spawn_blocking(move || acp_arc.close_session(&session_id))
+        .await
+        .map_err(|e| AppError::Acp(format!("errore task close session: {e}")))?
 }
 
 #[tauri::command]
@@ -377,22 +383,30 @@ pub async fn acp_set_config_option(
 }
 
 #[tauri::command]
-pub fn acp_cancel_prompt(
+pub async fn acp_cancel_prompt(
     acp: State<'_, Arc<AcpManager>>,
     harness_id: String,
     session_id: String,
 ) -> AppResult<()> {
-    acp.cancel_prompt(&harness_id, &session_id)
+    let acp_arc = Arc::clone(&acp);
+    tauri::async_runtime::spawn_blocking(move || acp_arc.cancel_prompt(&harness_id, &session_id))
+        .await
+        .map_err(|e| AppError::Acp(format!("errore task cancel prompt: {e}")))?
 }
 
 #[tauri::command]
-pub fn acp_resolve_permission(
+pub async fn acp_resolve_permission(
     acp: State<'_, Arc<AcpManager>>,
     harness_id: String,
     request_id: String,
     decision: PermissionDecision,
 ) -> AppResult<()> {
-    acp.resolve_permission(&harness_id, &request_id, decision)
+    let acp_arc = Arc::clone(&acp);
+    tauri::async_runtime::spawn_blocking(move || {
+        acp_arc.resolve_permission(&harness_id, &request_id, decision)
+    })
+    .await
+    .map_err(|e| AppError::Acp(format!("errore task resolve permission: {e}")))?
 }
 
 #[tauri::command]

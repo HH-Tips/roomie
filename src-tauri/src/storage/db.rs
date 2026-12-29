@@ -115,9 +115,43 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chat_messages_fts USING fts5(
 );
 "#;
 
+#[cfg(feature = "sqlite")]
+fn initialized_db_paths() -> &'static std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
 /// Inizializza `roomie.db` quando la feature Cargo `sqlite` è abilitata.
 #[cfg(feature = "sqlite")]
 pub fn initialize_db(db_path: &Path) -> AppResult<rusqlite::Connection> {
+    let has_non_empty_file = db_path.metadata().map(|m| m.len() > 0).unwrap_or(false);
+    let cache_key = if has_non_empty_file {
+        db_path
+            .canonicalize()
+            .unwrap_or_else(|_| db_path.to_path_buf())
+    } else {
+        db_path.to_path_buf()
+    };
+    let already_initialized = has_non_empty_file
+        && initialized_db_paths()
+            .lock()
+            .map(|set| set.contains(&cache_key))
+            .unwrap_or(false);
+
+    if already_initialized {
+        let conn = rusqlite::Connection::open(db_path).map_err(|e| {
+            crate::error::AppError::Storage(format!("apertura roomie.db fallita: {e}"))
+        })?;
+        conn.execute_batch(
+            "PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;",
+        )
+        .map_err(|e| {
+            crate::error::AppError::Storage(format!("configurazione pragma roomie.db fallita: {e}"))
+        })?;
+        return Ok(conn);
+    }
+
     if let Some(parent) = db_path.parent() {
         std::fs::create_dir_all(parent)?;
         crate::platform::restrict_private_dir_permissions(parent);
@@ -129,6 +163,12 @@ pub fn initialize_db(db_path: &Path) -> AppResult<rusqlite::Connection> {
         .map_err(|e| crate::error::AppError::Storage(format!("configurazione pragma roomie.db fallita: {e}")))?;
     conn.execute_batch(SCHEMA_SQL)
         .map_err(|e| crate::error::AppError::Storage(format!("inizializzazione schema fallita: {e}")))?;
+    let canon = db_path
+        .canonicalize()
+        .unwrap_or_else(|_| db_path.to_path_buf());
+    if let Ok(mut set) = initialized_db_paths().lock() {
+        set.insert(canon);
+    }
     Ok(conn)
 }
 
