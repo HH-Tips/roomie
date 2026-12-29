@@ -4849,41 +4849,43 @@ export function App() {
           )}
 
           {!isNormalWindow && (
-            <>
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={t.app.resizeLeftAriaLabel}
-                className={`drawer-resize-edge left${resizeSide === "left" ? " is-resizing" : ""}`}
-                onPointerDown={(e) => handleResizeStart(e, "left")}
-                onPointerMove={handleResizeMove}
-                onPointerUp={handleResizeEnd}
-                onPointerCancel={handleResizeEnd}
-              />
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={t.app.resizeRightAriaLabel}
-                className={`drawer-resize-edge right${resizeSide === "right" ? " is-resizing" : ""}`}
-                onPointerDown={(e) => handleResizeStart(e, "right")}
-                onPointerMove={handleResizeMove}
-                onPointerUp={handleResizeEnd}
-                onPointerCancel={handleResizeEnd}
-              />
-              <div
-                role="separator"
-                aria-orientation="horizontal"
-                aria-label={t.app.resizeBottomAriaLabel}
-                className={`drawer-resize-handle${resizeSide === "bottom" ? " is-resizing" : ""}`}
-                onPointerDown={(e) => handleResizeStart(e, "bottom")}
-                onPointerMove={handleResizeMove}
-                onPointerUp={handleResizeEnd}
-                onPointerCancel={handleResizeEnd}
-              />
-            </>
+            <div
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label={t.app.resizeBottomAriaLabel}
+              className={`drawer-resize-handle${resizeSide === "bottom" ? " is-resizing" : ""}`}
+              onPointerDown={(e) => handleResizeStart(e, "bottom")}
+              onPointerMove={handleResizeMove}
+              onPointerUp={handleResizeEnd}
+              onPointerCancel={handleResizeEnd}
+            />
           )}
         </section>
         </DrawerSurfaceContext.Provider>
+        {!isNormalWindow && (
+          <>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t.app.resizeLeftAriaLabel}
+              className={`drawer-resize-edge left${resizeSide === "left" ? " is-resizing" : ""}`}
+              onPointerDown={(e) => handleResizeStart(e, "left")}
+              onPointerMove={handleResizeMove}
+              onPointerUp={handleResizeEnd}
+              onPointerCancel={handleResizeEnd}
+            />
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t.app.resizeRightAriaLabel}
+              className={`drawer-resize-edge right${resizeSide === "right" ? " is-resizing" : ""}`}
+              onPointerDown={(e) => handleResizeStart(e, "right")}
+              onPointerMove={handleResizeMove}
+              onPointerUp={handleResizeEnd}
+              onPointerCancel={handleResizeEnd}
+            />
+          </>
+        )}
       </div>
 
       {commandPaletteOpen && (

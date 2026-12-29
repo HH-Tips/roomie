@@ -238,7 +238,8 @@
   visibility: hidden;
 }
 
-.drawer-shell.is-transitioning .drawer-chassis * {
+.drawer-shell.is-transitioning .drawer-chassis *,
+.drawer-shell.is-transitioning .drawer-resize-edge {
   pointer-events: none !important;
 }
 
@@ -353,11 +354,11 @@ body.preview-stage .drawer-shell:not(.is-window-mode) .drawer-chassis {
 }
 
 .drawer-resize-edge.left {
-  left: 0;
+  left: 4px;
 }
 
 .drawer-resize-edge.right {
-  right: 0;
+  right: 4px;
 }
 
 .drawer-resize-edge::after {

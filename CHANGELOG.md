@@ -5,6 +5,10 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Fixed
+- **Scrollbar destra della chat bloccata dal bordo di ridimensionamento (`src/App.tsx`, `src/styles/shell.css`):**
+  - Spostati gli handle laterali `.drawer-resize-edge.left` e `.drawer-resize-edge.right` fuori da `.drawer-chassis` dentro il margine laterale di `12px` di `.drawer-shell` (`left: 4px` / `right: 4px`, `width: 8px`), così non si sovrappongono più alla scrollbar destra della chat né al contenuto interno del drawer; disabilitati i `pointer-events` sugli handle laterali anche durante la transizione di apertura/chiusura.
+
 ### Removed
 - **Supporto alle mascotte 3D WebGL (`RoomieMascot3D`, `CustomMascot3D`, `public/models/roomie.glb`, `roomieRigPose`, `mascot3dQueue`, `three` / `@types/three`, `mascots_read_model_glb`, campi `model3d` / `animations3d` / `glbPath`):**
   - Rimosso completamente il runtime Three.js/WebGL e i bundle 3D custom (frontend, backend Rust, comandi IPC e tool MCP `mascot-designer`) per eliminare il rischio di contesa GPU/VRAM e freeze della WebView durante l'esecuzione di modelli LLM locali.
