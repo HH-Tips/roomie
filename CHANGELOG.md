@@ -5,6 +5,10 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Changed
+- **Icona dedicata per il system tray (`src-tauri/icons/tray.png`, `src-tauri/src/lib.rs`):**
+  - Sostituita nel system tray l'icona principale dell'app con una nuova silhouette monocromatica bianca ad alto contrasto (`128×128` RGBA, sfondo trasparente, margini ritagliati), caricata con priorità su `TrayIconBuilder` e fallback all'icona finestra esistente. Le icone dell'app e del bundle restano invariate.
+
 ### Fixed
 - **Glitch grafici e trasparenza corrotta su WebKitGTK 2.54 / Wayland (`src-tauri/src/platform/linux.rs`, `src-tauri/src/platform/mod.rs`, `src-tauri/src/main.rs`, `src/styles/shell.css`):**
   - Rimossi gli override automatici `WEBKIT_DISABLE_DMABUF_RENDERER=1` / `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1` (e le variabili `ROOMIE_KEEP_GPU_RENDERING` / `ROOMIE_FORCE_CPU_RENDERING`) e ripristinato il layer composito permanente (`transform: translate3d(0, 0, 0); will-change: transform; backface-visibility: hidden;`) su `.drawer-shell`, che causavano sfarfallio ed elementi trasparenti sulla finestra Wayland.

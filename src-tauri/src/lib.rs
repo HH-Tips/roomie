@@ -1046,9 +1046,16 @@ pub fn run() {
                     tray_entries.push(&sep2);
                     tray_entries.push(&item_quit);
                     if let Ok(menu) = tauri::menu::Menu::with_items(app, &tray_entries) {
-                        let tray_icon = app.default_window_icon().cloned().or_else(|| {
-                            tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png")).ok()
-                        });
+                        let tray_icon =
+                            tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
+                                .ok()
+                                .or_else(|| app.default_window_icon().cloned())
+                                .or_else(|| {
+                                    tauri::image::Image::from_bytes(include_bytes!(
+                                        "../icons/icon.png"
+                                    ))
+                                    .ok()
+                                });
                         let app_menu = app.handle().clone();
                         let state_menu = Arc::clone(&state_for_setup);
                         let overlay_menu = Arc::clone(&overlay_for_setup);
