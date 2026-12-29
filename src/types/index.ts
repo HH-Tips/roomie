@@ -92,18 +92,14 @@ export type {
   SaveProviderResponse,
 } from "./providers";
 
-export { CORE_3D_CLIP_KEYS, MASCOT_ANIMATION_KEYS, MASCOT_MOTION_PRESETS } from "./mascot";
+export { MASCOT_ANIMATION_KEYS, MASCOT_MOTION_PRESETS } from "./mascot";
 
 export type {
   Mascot2DAnimation,
-  Mascot3DAnimation,
-  Mascot3DCamera,
-  Mascot3DConfig,
   MascotAnimationKey,
   MascotDefinition,
   MascotDeleteRequest,
   MascotEyes,
-  MascotKind,
   MascotMotionPreset,
   MascotSource,
   MascotsOverview,

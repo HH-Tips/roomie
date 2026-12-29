@@ -5,6 +5,16 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Removed
+- **Supporto alle mascotte 3D WebGL (`RoomieMascot3D`, `CustomMascot3D`, `public/models/roomie.glb`, `roomieRigPose`, `mascot3dQueue`, `three` / `@types/three`, `mascots_read_model_glb`, campi `model3d` / `animations3d` / `glbPath`):**
+  - Rimosso completamente il runtime Three.js/WebGL e i bundle 3D custom (frontend, backend Rust, comandi IPC e tool MCP `mascot-designer`) per eliminare il rischio di contesa GPU/VRAM e freeze della WebView durante l'esecuzione di modelli LLM locali.
+  - Le icone dell'app (`public/roomie-icon.png` e `src-tauri/icons/*`) restano invariate.
+
+### Changed
+- **Ripristino della sola mascotte 2D pixel-art `Bit` come predefinita (`src-tauri/src/mascot/mod.rs`, `src-tauri/src/acp/skills_mcp.rs`, `src/components/BitMascot.tsx`, `src/components/MascotPreviewModal.tsx`, `src/components/MascotEditModal.tsx`, `src/components/settings/MascotSettings.tsx`, `src/lib/mascotValidation.ts`, `src/lib/i18n.tsx`, `src/styles/`):**
+  - La mascotte predefinita `default` è ora **Bit** (2D pixel-art SVG) con supporto ai soli bundle custom 2D; `bit` resta come alias protetto in sola lettura e eventuali vecchi ID/cartelle 3D su disco vengono ignorati con fallback automatico a `default`.
+  - Semplificate **Impostazioni → Mascotte**, la modale di anteprima ingrandita e la skill `mascot-designer` per gestire esclusivamente mascotte 2D. Versione portata a **`0.2.0`** (rimozione breaking dell'API/schema 3D).
+
 ### Changed
 - **Mascotte uniforme tra i profili di permesso (`src/components/BitMascot.tsx`, `src/App.tsx`, `SPECS.md`, `README.md`):**
   - Rimosso il parametro `isFullAuto` da `resolveBitMascotState`: la mascotte (2D, 3D e custom) non cambia più aspetto né animazione (vibrazione/glow arancione) quando il profilo è `Full-Auto`. Restano attivi gli indicatori ad alta visibilità nell'header del drawer aperto e nell'handle collassato.

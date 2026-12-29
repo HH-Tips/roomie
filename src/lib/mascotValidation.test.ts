@@ -3,14 +3,11 @@ import {
   buildEditableGeometryJson,
   parseMascotGeometryJson,
   validate2DAnimations,
-  validate3DManifest,
   validateRectArray,
 } from "@/lib/mascotValidation";
 import {
-  CORE_3D_CLIP_KEYS,
   MASCOT_ANIMATION_KEYS,
   type Mascot2DAnimation,
-  type Mascot3DAnimation,
   type MascotAnimationKey,
 } from "@/types";
 
@@ -22,21 +19,6 @@ function makeFull2DAnimations(): Partial<Record<MascotAnimationKey, Mascot2DAnim
       durationMs: 1200,
       intensity: 1.0,
       loop: key !== "blink",
-    };
-  }
-  return out;
-}
-
-function makeFull3DAnimations(): Partial<Record<MascotAnimationKey, Mascot3DAnimation>> {
-  const out: Partial<Record<MascotAnimationKey, Mascot3DAnimation>> = {};
-  for (const key of MASCOT_ANIMATION_KEYS) {
-    out[key] = {
-      clip: CORE_3D_CLIP_KEYS.includes(key) ? key : null,
-      loop: key !== "blink",
-      speed: 1.0,
-      crossfadeSec: 0.25,
-      fallbackMotion: "breathe",
-      accentColor: "#ffbd4a",
     };
   }
   return out;
@@ -119,54 +101,5 @@ describe("mascotValidation", () => {
       false,
     );
     expect(badMotion.error).toMatch(/invalid/i);
-  });
-
-  it("validates 3D manifest and embedded GLB clip references", () => {
-    const ok = validate3DManifest(
-      {
-        model3d: { modelFile: "model.glb", scale: 1.0, yOffset: 0.0 },
-        animations3d: makeFull3DAnimations(),
-      },
-      [...CORE_3D_CLIP_KEYS],
-    );
-    expect(ok.error).toBeNull();
-    expect(ok.model3d?.modelFile).toBe("model.glb");
-
-    const badClips = validate3DManifest(
-      {
-        model3d: { modelFile: "model.glb", scale: 1.0, yOffset: 0.0 },
-        animations3d: makeFull3DAnimations(),
-      },
-      ["idle"],
-    );
-    expect(badClips.error).toMatch(/missing required embedded glb clips|unknown glb clips/i);
-
-    const json3d = buildEditableGeometryJson({
-      id: "astro",
-      name: "Astro",
-      description: "3D mascot",
-      source: "custom",
-      kind: "3d",
-      gridSize: 20,
-      body: [],
-      front: [],
-      eyes: {},
-      model3d: ok.model3d!,
-      animations3d: ok.animations3d,
-      useDefaultOverlays: true,
-    });
-    const parsed3d = parseMascotGeometryJson(
-      json3d,
-      {
-        ...base,
-        id: "astro",
-        kind: "3d",
-        embeddedClips: [...CORE_3D_CLIP_KEYS],
-      },
-      "Invalid JSON",
-    );
-    expect(parsed3d.error).toBeNull();
-    expect(parsed3d.def?.kind).toBe("3d");
-    expect(parsed3d.def?.animations3d?.happy?.clip).toBe("happy");
   });
 });

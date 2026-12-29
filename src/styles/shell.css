@@ -477,13 +477,6 @@ body.preview-stage .drawer-shell:not(.is-window-mode) .drawer-chassis {
   overflow: hidden;
 }
 
-.roomie-brand-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
 .brand-name {
   font-family: var(--font-display);
   font-size: 13.5px;
@@ -2044,58 +2037,8 @@ html.dark .perm-badge.full_auto {
 }
 
 /* ==========================================================================
-   3D Roomie Mascot Stage & Fallback
+   Deferred Panel Content Helpers
    ========================================================================== */
-
-.roomie-3d-stage {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  border: none;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-}
-
-.roomie-3d-stage.is-orbitable {
-  cursor: grab;
-  touch-action: none;
-}
-
-.roomie-3d-stage.is-orbitable.is-dragging {
-  cursor: grabbing;
-}
-
-.roomie-mascot-loader {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 1;
-  transition: opacity 180ms var(--ease-state);
-  pointer-events: none;
-}
-
-.roomie-mascot-loader.is-hidden {
-  opacity: 0;
-}
-
-.roomie-mascot-spinner {
-  width: clamp(18px, 34%, 32px);
-  height: clamp(18px, 34%, 32px);
-  border-radius: var(--radius-full);
-  border: 2px solid var(--border-default);
-  border-top-color: var(--accent-blue);
-  animation: roomieSpin 0.8s linear infinite;
-}
-
-.roomie-3d-stage.is-full-auto .roomie-mascot-spinner {
-  border-top-color: var(--dot-coral);
-}
 
 .roomie-panel-spinner {
   width: 22px;
@@ -2135,46 +2078,6 @@ html.dark .perm-badge.full_auto {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.roomie-mascot-fallback {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 1;
-  transition: opacity 220ms var(--ease-state);
-  pointer-events: none;
-}
-
-.roomie-mascot-fallback.is-hidden {
-  opacity: 0;
-}
-
-.roomie-3d-canvas {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  display: block;
-  opacity: 0;
-  transition: opacity 220ms var(--ease-state);
-  pointer-events: none;
-}
-
-.roomie-3d-canvas.is-ready {
-  opacity: 1;
-}
-
-.roomie-custom-3d-compact {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  color: #fff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 /* ==========================================================================

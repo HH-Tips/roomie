@@ -20,12 +20,6 @@ import type {
 } from "@/types";
 import type { BitMascotEmotion } from "@/lib/mascotEmotion";
 
-const RoomieMascot3D = lazy(() =>
-  import("./RoomieMascot3D").then((m) => ({ default: m.RoomieMascot3D })),
-);
-const CustomMascot3D = lazy(() =>
-  import("./CustomMascot3D").then((m) => ({ default: m.CustomMascot3D })),
-);
 const MascotPreviewModal = lazy(() =>
   import("./MascotPreviewModal").then((m) => ({ default: m.MascotPreviewModal })),
 );
@@ -171,21 +165,19 @@ function renderPixelRects(
 interface BitMascotProps {
   state: BitMascotState;
   harnessId: string;
-  /** Definizione mascotte attiva (se assente o "default" usa Roomie 3D integrato). */
+  /** Definizione mascotte attiva (se assente usa Bit 2D pixel-art integrata). */
   mascot?: MascotDefinition | null;
   /** Emozione temporanea espressa dall'agente attivo tramite `:emotion:`. */
   emotion?: BitMascotEmotion | null;
-  /** Inquadratura per la mascotte 3D (`portrait` o `full`). */
-  framing?: "portrait" | "full";
   /** Mantiene attiva l'animazione anche in anteprime non interattive (es. Impostazioni). */
   animatePreview?: boolean;
   /** Versione compatta (senza micro-icone fluttuanti né interazione). */
   compact?: boolean;
   /** Abilita eye-tracking, blink e reazioni al click (solo per il corpo principale). */
   interactive?: boolean;
-  /** Sospende/smonta il renderer 3D mostrando una rotellina di caricamento. */
+  /** Sospende le animazioni. */
   suspended?: boolean;
-  /** Mette in pausa animazioni e loop RAF senza smontare il renderer. */
+  /** Mette in pausa animazioni e timer. */
   paused?: boolean;
   className?: string;
 }
@@ -195,7 +187,6 @@ export function BitMascot({
   harnessId,
   mascot = null,
   emotion = null,
-  framing = "portrait",
   animatePreview = false,
   compact = false,
   interactive = false,
@@ -217,24 +208,20 @@ export function BitMascot({
   const targetGazeRef = useRef({ x: 0, y: 0 });
   const currentGazeRef = useRef({ x: 0, y: 0 });
 
-  const isDefault3D = !mascot || mascot.id === "default";
-  const isCustom3D = Boolean(mascot && mascot.kind === "3d" && mascot.id !== "default");
-  const is3DMascot = isDefault3D || isCustom3D;
-  const isCustom2D = !is3DMascot;
   const hasPixelBody = Boolean(mascot && mascot.body && mascot.body.length > 0);
-  const gridSize = isCustom2D && mascot ? mascot.gridSize || 20 : 20;
+  const gridSize = hasPixelBody && mascot ? mascot.gridSize || 20 : 20;
   const overlayScale = gridSize / 20;
-  const showOverlays = !isCustom2D || mascot?.useDefaultOverlays !== false;
+  const showOverlays = !mascot || mascot.useDefaultOverlays !== false;
 
   const activeAnimKey = resolveMascotAnimationKey(state, emotion, isBlinking);
   const active2DAnim: Mascot2DAnimation = (() => {
     const preset = DEFAULT_2D_MOTION_BY_KEY[activeAnimKey];
-    const custom = isCustom2D ? mascot?.animations?.[activeAnimKey] : undefined;
+    const custom = mascot?.animations?.[activeAnimKey];
     if (custom) return custom;
     return { ...preset };
   })();
   const activeFrames =
-    !is3DMascot && active2DAnim.frames && active2DAnim.frames.length > 0
+    active2DAnim.frames && active2DAnim.frames.length > 0
       ? active2DAnim.frames
       : null;
 
@@ -247,7 +234,6 @@ export function BitMascot({
   useEffect(() => {
     if (
       compact ||
-      is3DMascot ||
       isSuspended ||
       isPaused ||
       (!interactive && !animatePreview) ||
@@ -279,14 +265,13 @@ export function BitMascot({
     animatePreview,
     compact,
     interactive,
-    is3DMascot,
     isPaused,
     isSuspended,
   ]);
 
-  // Eye-tracking on-demand solo per mascotte 2D interactive.
+  // Eye-tracking on-demand per mascotte 2D interactive.
   useEffect(() => {
-    if (!interactive || is3DMascot || isSuspended || isPaused) {
+    if (!interactive || isSuspended || isPaused) {
       lastPointerRef.current = null;
       targetGazeRef.current = { x: 0, y: 0 };
       currentGazeRef.current = { x: 0, y: 0 };
@@ -360,11 +345,11 @@ export function BitMascot({
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [interactive, is3DMascot, isPaused, isSuspended]);
+  }, [interactive, isPaused, isSuspended]);
 
-  // Battito di ciglia naturale (solo per mascotte 2D interactive o animatePreview).
+  // Battito di ciglia naturale (interactive o animatePreview).
   useEffect(() => {
-    if ((!interactive && !animatePreview) || is3DMascot || isSuspended || isPaused) {
+    if ((!interactive && !animatePreview) || isSuspended || isPaused) {
       setIsBlinking(false);
       return;
     }
@@ -391,7 +376,7 @@ export function BitMascot({
       window.clearTimeout(blinkTimer);
       window.clearTimeout(openTimer);
     };
-  }, [animatePreview, interactive, is3DMascot, isPaused, isSuspended]);
+  }, [animatePreview, interactive, isPaused, isSuspended]);
 
   const handleInteract = useCallback(() => {
     if (!interactive) return;
@@ -433,7 +418,7 @@ export function BitMascot({
         } as CSSProperties);
 
   const customEyeRects = (() => {
-    if (!isCustom2D || !mascot || !hasPixelBody) return null;
+    if (!mascot || !hasPixelBody) return null;
     const e = mascot.eyes ?? {};
     if (isListening && e.listening) return { rects: e.listening, track: false };
     if (isPermission && e.permission) return { rects: e.permission, track: false };
@@ -461,25 +446,10 @@ export function BitMascot({
     ? activeFrames[Math.min(frameIndex, activeFrames.length - 1)]
     : null;
 
-  const labelName = mascot ? mascot.name : "Roomie";
+  const labelName = mascot ? mascot.name : "Bit";
   const statusLabel = effectiveEmotion
     ? t.mascot.emotion[effectiveEmotion]
     : t.mascot.status[state];
-
-  const loadingStage = (
-    <div
-      className={`roomie-3d-stage${isFullAuto ? " is-full-auto" : ""} ${className}`.trim()}
-      aria-label={interactive ? t.mascot.loadingAriaLabel : formatMessage(t.mascot.ariaLabel, {
-        name: labelName,
-        status: statusLabel,
-      })}
-      role="status"
-    >
-      <div className="roomie-mascot-loader" aria-hidden="true">
-        <span className="roomie-mascot-spinner" />
-      </div>
-    </div>
-  );
 
   const previewModal =
     interactive && previewOpen ? (
@@ -490,161 +460,12 @@ export function BitMascot({
           harnessId={harnessId}
           mascot={mascot}
           emotion={emotion}
-          initialFraming={framing === "portrait" ? "full" : framing}
           onClose={() => setPreviewOpen(false)}
         />
       </Suspense>
     ) : null;
 
-  // Path 1: Default Roomie 3D mascot.
-  if (isDefault3D) {
-    if (compact) {
-      return (
-        <img
-          src="/roomie-icon.png"
-          alt={formatMessage(t.mascot.ariaLabel, {
-            name: labelName,
-            status: statusLabel,
-          })}
-          className={`roomie-brand-img ${className}`.trim()}
-          draggable={false}
-        />
-      );
-    }
-
-    const mascot3d = isSuspended ? (
-      loadingStage
-    ) : (
-      <Suspense fallback={loadingStage}>
-        <RoomieMascot3D
-          state={state}
-          harnessId={harnessId}
-          emotion={emotion}
-          framing={framing}
-          interactive={interactive}
-          animatePreview={animatePreview}
-          paused={isPaused}
-          className={className}
-        />
-      </Suspense>
-    );
-
-    if (!interactive) {
-      return (
-        <div
-          className="bit-mascot-stage"
-          aria-label={formatMessage(t.mascot.ariaLabel, {
-            name: labelName,
-            status: statusLabel,
-          })}
-          role="img"
-        >
-          {mascot3d}
-        </div>
-      );
-    }
-
-    return (
-      <>
-        <div ref={containerRef} className="bit-mascot-stage">
-          <button
-            type="button"
-            className="bit-mascot-btn"
-            onClick={handleInteract}
-            title={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
-            aria-label={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
-          >
-            {mascot3d}
-          </button>
-        </div>
-        {previewModal}
-      </>
-    );
-  }
-
-  // Path 2: Custom 3D mascot bundle (.glb + manifest.json).
-  if (isCustom3D && mascot) {
-    if (compact) {
-      const compactColor =
-        mascot.animations3d?.[activeAnimKey]?.accentColor ?? harness.accent;
-      return (
-        <span
-          className={`roomie-custom-3d-compact ${className}`.trim()}
-          style={{ background: compactColor }}
-          aria-label={formatMessage(t.mascot.ariaLabel, {
-            name: labelName,
-            status: statusLabel,
-          })}
-          role="img"
-        >
-          <svg
-            viewBox="0 0 16 16"
-            width="12"
-            height="12"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            aria-hidden="true"
-          >
-            <path d="M8 1.5L13.5 4.7V11.3L8 14.5L2.5 11.3V4.7L8 1.5Z" />
-            <path d="M2.5 4.7L8 8L13.5 4.7M8 8V14.5" />
-          </svg>
-        </span>
-      );
-    }
-
-    const custom3dNode = isSuspended ? (
-      loadingStage
-    ) : (
-      <Suspense fallback={loadingStage}>
-        <CustomMascot3D
-          mascot={mascot}
-          state={state}
-          harnessId={harnessId}
-          emotion={emotion}
-          framing={framing}
-          interactive={interactive}
-          animatePreview={animatePreview}
-          paused={isPaused}
-          className={className}
-        />
-      </Suspense>
-    );
-
-    if (!interactive) {
-      return (
-        <div
-          className="bit-mascot-stage"
-          aria-label={formatMessage(t.mascot.ariaLabel, {
-            name: labelName,
-            status: statusLabel,
-          })}
-          role="img"
-        >
-          {custom3dNode}
-        </div>
-      );
-    }
-
-    return (
-      <>
-        <div ref={containerRef} className="bit-mascot-stage">
-          <button
-            type="button"
-            className="bit-mascot-btn"
-            onClick={handleInteract}
-            title={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
-            aria-label={formatMessage(t.mascot.enlargeTitle, { name: labelName })}
-          >
-            {custom3dNode}
-          </button>
-        </div>
-        {previewModal}
-      </>
-    );
-  }
-
-  // Path 3: 2D pixel-art mascot (built-in Bit and custom 2D bundles).
+  // 2D pixel-art mascot (built-in Bit and custom 2D bundles).
   const svg = (
     <svg
       viewBox={`0 0 ${gridSize} ${gridSize}`}
@@ -726,7 +547,7 @@ export function BitMascot({
           </g>
         )}
 
-        {isCustom2D && mascot && hasPixelBody ? (
+        {mascot && hasPixelBody ? (
           <>
             <g>{renderPixelRects(mascot.body, harness, "body")}</g>
             {activeFrameRects && active2DAnim.replaceEyes ? (

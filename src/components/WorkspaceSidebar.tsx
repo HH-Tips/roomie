@@ -463,7 +463,6 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   harnessId={activeHarnessId}
                   mascot={activeMascotDef}
                   emotion={activeMascotEmotion}
-                  framing="portrait"
                   interactive={drawerIsOpen}
                 />
                 {bitMascotState === "tool_call" && <BitToolboxBadge />}

@@ -275,15 +275,6 @@ pub fn mascots_save(
 }
 
 #[tauri::command]
-pub fn mascots_read_model_glb(
-    state: State<'_, Arc<AppState>>,
-    id: String,
-) -> AppResult<tauri::ipc::Response> {
-    let bytes = state.read_mascot_model_glb(&id)?;
-    Ok(tauri::ipc::Response::new(bytes))
-}
-
-#[tauri::command]
 pub fn mascots_set_active(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,

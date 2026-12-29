@@ -835,7 +835,7 @@ ul[role="listbox"].custom-select-menu {
 }
 
 /* ==========================================================================
-   Enlarged Interactive 3D Mascot Preview Modal
+   Enlarged 2D Mascot Preview Modal
    ========================================================================== */
 
 .mascot-preview-backdrop {
@@ -874,12 +874,6 @@ ul[role="listbox"].custom-select-menu {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.mascot-preview-framing {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .mascot-preview-stage {
@@ -939,12 +933,6 @@ ul[role="listbox"].custom-select-menu {
   color: #ffffff;
   border-color: rgba(148, 163, 184, 0.55);
   background: rgba(30, 38, 82, 0.72);
-}
-
-.mascot-preview-hint {
-  font-size: 11px;
-  color: rgba(203, 213, 225, 0.72);
-  text-align: center;
 }
 
 /* Orchestrator configuration modal */

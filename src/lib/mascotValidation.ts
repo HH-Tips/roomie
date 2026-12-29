@@ -1,23 +1,16 @@
 import {
-  CORE_3D_CLIP_KEYS,
   MASCOT_ANIMATION_KEYS,
   MASCOT_MOTION_PRESETS,
   type Mascot2DAnimation,
-  type Mascot3DAnimation,
-  type Mascot3DCamera,
-  type Mascot3DConfig,
   type MascotAnimationKey,
   type MascotDefinition,
   type MascotEyes,
-  type MascotKind,
   type MascotMotionPreset,
   type PixelRect,
 } from "@/types";
 
 export const VALID_FILL_RE =
   /^(?:\$accent|\$accentDark|#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8}))$/;
-
-export const VALID_HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 const EYE_KEYS = [
   "idle",
@@ -251,284 +244,7 @@ export function validate2DAnimations(
   return { animations: clean, error: null };
 }
 
-function validate3DCamera(
-  label: string,
-  raw: unknown,
-): { camera: Mascot3DCamera | undefined; error: string | null } {
-  if (raw === undefined || raw === null) {
-    return { camera: undefined, error: null };
-  }
-  if (typeof raw !== "object" || Array.isArray(raw)) {
-    return { camera: undefined, error: `${label} must be an object.` };
-  }
-  const c = raw as Record<string, unknown>;
-  const { y, targetY, distance, fov } = c;
-  if (typeof y !== "number" || !Number.isFinite(y) || y < -5 || y > 10) {
-    return { camera: undefined, error: `${label}.y must be between -5 and 10.` };
-  }
-  if (
-    typeof targetY !== "number" ||
-    !Number.isFinite(targetY) ||
-    targetY < -5 ||
-    targetY > 10
-  ) {
-    return {
-      camera: undefined,
-      error: `${label}.targetY must be between -5 and 10.`,
-    };
-  }
-  if (
-    typeof distance !== "number" ||
-    !Number.isFinite(distance) ||
-    distance < 0.5 ||
-    distance > 25
-  ) {
-    return {
-      camera: undefined,
-      error: `${label}.distance must be between 0.5 and 25.`,
-    };
-  }
-  if (
-    typeof fov !== "number" ||
-    !Number.isFinite(fov) ||
-    fov < 12 ||
-    fov > 85
-  ) {
-    return {
-      camera: undefined,
-      error: `${label}.fov must be between 12 and 85.`,
-    };
-  }
-  return { camera: { y, targetY, distance, fov }, error: null };
-}
-
-export function validate3DManifest(
-  raw: Record<string, unknown>,
-  embeddedClips?: string[],
-): {
-  model3d: Mascot3DConfig | null;
-  animations3d: Partial<Record<MascotAnimationKey, Mascot3DAnimation>>;
-  error: string | null;
-} {
-  const rawModel = raw.model3d;
-  if (!rawModel || typeof rawModel !== "object" || Array.isArray(rawModel)) {
-    return {
-      model3d: null,
-      animations3d: {},
-      error: "model3d must be an object.",
-    };
-  }
-  const m = rawModel as Record<string, unknown>;
-  const scale = m.scale === undefined ? 1.0 : m.scale;
-  if (
-    typeof scale !== "number" ||
-    !Number.isFinite(scale) ||
-    scale < 0.1 ||
-    scale > 10
-  ) {
-    return {
-      model3d: null,
-      animations3d: {},
-      error: "model3d.scale must be between 0.1 and 10.",
-    };
-  }
-  const yOffset = m.yOffset === undefined ? 0.0 : m.yOffset;
-  if (
-    typeof yOffset !== "number" ||
-    !Number.isFinite(yOffset) ||
-    yOffset < -5 ||
-    yOffset > 5
-  ) {
-    return {
-      model3d: null,
-      animations3d: {},
-      error: "model3d.yOffset must be between -5 and 5.",
-    };
-  }
-  const portraitRes = validate3DCamera(
-    "model3d.portraitCamera",
-    m.portraitCamera,
-  );
-  if (portraitRes.error) {
-    return { model3d: null, animations3d: {}, error: portraitRes.error };
-  }
-  const fullRes = validate3DCamera("model3d.fullCamera", m.fullCamera);
-  if (fullRes.error) {
-    return { model3d: null, animations3d: {}, error: fullRes.error };
-  }
-
-  const rawAnims = raw.animations3d;
-  if (!rawAnims || typeof rawAnims !== "object" || Array.isArray(rawAnims)) {
-    return {
-      model3d: null,
-      animations3d: {},
-      error: "animations3d must be an object covering all 15 keys.",
-    };
-  }
-  const animObj = rawAnims as Record<string, unknown>;
-  for (const key of Object.keys(animObj)) {
-    if (!ANIM_KEY_SET.has(key)) {
-      return {
-        model3d: null,
-        animations3d: {},
-        error: `Unknown 3D animation key "${key}".`,
-      };
-    }
-  }
-  const missing = MASCOT_ANIMATION_KEYS.filter((k) => animObj[k] === undefined);
-  if (missing.length > 0) {
-    return {
-      model3d: null,
-      animations3d: {},
-      error: `Missing required animations3d keys: ${missing.join(", ")}.`,
-    };
-  }
-
-  const clipSet = embeddedClips ? new Set(embeddedClips) : null;
-  const cleanAnims: Partial<Record<MascotAnimationKey, Mascot3DAnimation>> = {};
-  const unknownClips: string[] = [];
-  const missingCoreClips: string[] = [];
-
-  for (const key of MASCOT_ANIMATION_KEYS) {
-    const val = animObj[key];
-    if (!val || typeof val !== "object" || Array.isArray(val)) {
-      return {
-        model3d: null,
-        animations3d: {},
-        error: `animations3d.${key} must be an object.`,
-      };
-    }
-    const entry = val as Record<string, unknown>;
-    const clip =
-      typeof entry.clip === "string" && entry.clip.trim()
-        ? entry.clip.trim()
-        : null;
-    const loop = entry.loop === undefined ? true : entry.loop;
-    if (typeof loop !== "boolean") {
-      return {
-        model3d: null,
-        animations3d: {},
-        error: `animations3d.${key}.loop must be a boolean.`,
-      };
-    }
-    const speed = entry.speed === undefined ? 1.0 : entry.speed;
-    if (
-      typeof speed !== "number" ||
-      !Number.isFinite(speed) ||
-      speed < 0.1 ||
-      speed > 4.0
-    ) {
-      return {
-        model3d: null,
-        animations3d: {},
-        error: `animations3d.${key}.speed must be between 0.1 and 4.0.`,
-      };
-    }
-    const crossfadeSec =
-      entry.crossfadeSec === undefined ? 0.25 : entry.crossfadeSec;
-    if (
-      typeof crossfadeSec !== "number" ||
-      !Number.isFinite(crossfadeSec) ||
-      crossfadeSec < 0 ||
-      crossfadeSec > 2
-    ) {
-      return {
-        model3d: null,
-        animations3d: {},
-        error: `animations3d.${key}.crossfadeSec must be between 0 and 2.`,
-      };
-    }
-    const fallbackMotion =
-      entry.fallbackMotion === undefined ? "breathe" : entry.fallbackMotion;
-    if (
-      typeof fallbackMotion !== "string" ||
-      !MOTION_SET.has(fallbackMotion)
-    ) {
-      return {
-        model3d: null,
-        animations3d: {},
-        error: `animations3d.${key}.fallbackMotion "${String(fallbackMotion)}" is invalid.`,
-      };
-    }
-    const accentColor =
-      typeof entry.accentColor === "string" && entry.accentColor.trim()
-        ? entry.accentColor.trim()
-        : null;
-    if (accentColor && !VALID_HEX_RE.test(accentColor)) {
-      return {
-        model3d: null,
-        animations3d: {},
-        error: `animations3d.${key}.accentColor "${accentColor}" must be #RGB or #RRGGBB.`,
-      };
-    }
-
-    if (clipSet) {
-      if (clip) {
-        if (!clipSet.has(clip)) {
-          unknownClips.push(`${key} -> "${clip}"`);
-        }
-      } else if (CORE_3D_CLIP_KEYS.includes(key)) {
-        missingCoreClips.push(key);
-      }
-    }
-
-    cleanAnims[key] = {
-      clip,
-      loop,
-      speed,
-      crossfadeSec,
-      fallbackMotion: fallbackMotion as MascotMotionPreset,
-      accentColor,
-    };
-  }
-
-  if (missingCoreClips.length > 0) {
-    return {
-      model3d: null,
-      animations3d: {},
-      error: `Missing required embedded GLB clips for: ${missingCoreClips.join(", ")}.`,
-    };
-  }
-  if (unknownClips.length > 0) {
-    return {
-      model3d: null,
-      animations3d: {},
-      error: `Unknown GLB clips referenced: ${unknownClips.join(", ")}.`,
-    };
-  }
-
-  const model3d: Mascot3DConfig = {
-    modelFile:
-      typeof m.modelFile === "string" && m.modelFile.trim()
-        ? m.modelFile.trim()
-        : "model.glb",
-    scale,
-    yOffset,
-    ...(portraitRes.camera ? { portraitCamera: portraitRes.camera } : {}),
-    ...(fullRes.camera ? { fullCamera: fullRes.camera } : {}),
-    ...(typeof m.headBone === "string" && m.headBone.trim()
-      ? { headBone: m.headBone.trim() }
-      : {}),
-    ...(typeof m.rootBone === "string" && m.rootBone.trim()
-      ? { rootBone: m.rootBone.trim() }
-      : {}),
-    ...(embeddedClips ? { embeddedClips } : {}),
-  };
-
-  return { model3d, animations3d: cleanAnims, error: null };
-}
-
 export function buildEditableGeometryJson(mascot: MascotDefinition): string {
-  if (mascot.kind === "3d") {
-    return JSON.stringify(
-      {
-        model3d: mascot.model3d ?? { modelFile: "model.glb", scale: 1, yOffset: 0 },
-        animations3d: mascot.animations3d ?? {},
-      },
-      null,
-      2,
-    );
-  }
   return JSON.stringify(
     {
       gridSize: mascot.gridSize,
@@ -548,11 +264,8 @@ export function parseMascotGeometryJson(
     id: string;
     name: string;
     description: string;
-    kind?: MascotKind;
     gridSize: number;
     useDefaultOverlays: boolean;
-    embeddedClips?: string[];
-    glbHash?: string;
   },
   invalidJsonMessage: string,
 ): { def: MascotDefinition | null; error: string | null } {
@@ -569,34 +282,6 @@ export function parseMascotGeometryJson(
     return { def: null, error: invalidJsonMessage };
   }
   const obj = raw as Record<string, unknown>;
-
-  if (base.kind === "3d") {
-    const res = validate3DManifest(obj, base.embeddedClips);
-    if (res.error || !res.model3d) {
-      return { def: null, error: res.error ?? invalidJsonMessage };
-    }
-    return {
-      def: {
-        id: base.id,
-        name: base.name.trim(),
-        description: base.description.trim(),
-        source: "custom",
-        kind: "3d",
-        gridSize: base.gridSize,
-        body: [],
-        front: [],
-        eyes: {},
-        model3d: {
-          ...res.model3d,
-          ...(base.embeddedClips ? { embeddedClips: base.embeddedClips } : {}),
-          ...(base.glbHash ? { glbHash: base.glbHash } : {}),
-        },
-        animations3d: res.animations3d,
-        useDefaultOverlays: base.useDefaultOverlays,
-      },
-      error: null,
-    };
-  }
 
   if (
     obj.gridSize !== undefined &&

@@ -824,8 +824,6 @@ pub fn run() {
                 let state_for_mascot_get = Arc::clone(&state_for_setup);
                 let state_for_mascot_save = Arc::clone(&state_for_setup);
                 let app_for_mascot_save = app.handle().clone();
-                let state_for_mascot_save_3d = Arc::clone(&state_for_setup);
-                let app_for_mascot_save_3d = app.handle().clone();
                 let state_for_mascot_active = Arc::clone(&state_for_setup);
                 let app_for_mascot_active = app.handle().clone();
                 let state_for_mascot_delete = Arc::clone(&state_for_setup);
@@ -850,14 +848,6 @@ pub fn run() {
                             .save_mascot(def, must_not_exist, require_full_animations)
                             .map_err(|e| e.to_string())?;
                         let _ = app_for_mascot_save
-                            .emit(crate::mascot::MASCOTS_UPDATED_EVENT, &updated);
-                        Ok(updated)
-                    }),
-                    save_3d_bundle: Arc::new(move |def, glb_path, must_not_exist| {
-                        let updated = state_for_mascot_save_3d
-                            .save_3d_mascot_bundle(def, glb_path, must_not_exist)
-                            .map_err(|e| e.to_string())?;
-                        let _ = app_for_mascot_save_3d
                             .emit(crate::mascot::MASCOTS_UPDATED_EVENT, &updated);
                         Ok(updated)
                     }),
@@ -1261,7 +1251,6 @@ pub fn run() {
             commands::settings::mascots_list,
             commands::settings::mascots_get,
             commands::settings::mascots_save,
-            commands::settings::mascots_read_model_glb,
             commands::settings::mascots_set_active,
             commands::settings::mascots_delete,
             commands::settings::mascots_resolve_delete_request,

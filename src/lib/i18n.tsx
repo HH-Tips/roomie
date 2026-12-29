@@ -223,16 +223,11 @@ export interface Translations {
   };
   mascot: {
     ariaLabel: string;
-    loadingAriaLabel: string;
     interactAriaLabel: string;
     interactTitle: string;
     enlargeTitle: string;
     closePreviewAriaLabel: string;
-    previewHint: string;
-    previewFramingFull: string;
-    previewFramingPortrait: string;
     previewLive: string;
-    resetViewTitle: string;
     status: Record<BitMascotState, string>;
     emotion: Record<BitMascotEmotion, string>;
   };
@@ -496,10 +491,6 @@ export interface Translations {
     mascot: {
       groupTitle: string;
       groupDesc: string;
-      section3dTitle: string;
-      section2dTitle: string;
-      badge3d: string;
-      badge2d: string;
       rescan: string;
       scanning: string;
       hintTitle: string;
@@ -516,7 +507,6 @@ export interface Translations {
       descriptionLabel: string;
       useDefaultOverlaysLabel: string;
       jsonLabel: string;
-      json3dLabel: string;
       save: string;
       saving: string;
       nameRequired: string;
@@ -1048,16 +1038,11 @@ const en: Translations = {
   },
   mascot: {
     ariaLabel: "Mascot {name} ({status})",
-    loadingAriaLabel: "Loading mascot…",
     interactAriaLabel: "Click to greet {name} ({status})",
     interactTitle: "Interact with {name}",
     enlargeTitle: "Open enlarged preview of {name}",
     closePreviewAriaLabel: "Close mascot preview",
-    previewHint: "Drag to rotate 360° · Scroll to zoom · Double-click to reset",
-    previewFramingFull: "Full body",
-    previewFramingPortrait: "Portrait",
     previewLive: "Live",
-    resetViewTitle: "Reset camera view",
     status: {
       idle: "Ready",
       listening: "Listening",
@@ -1343,16 +1328,12 @@ const en: Translations = {
     },
     mascot: {
       groupTitle: "Available mascots",
-      groupDesc: "Select the mascot shown in the drawer header, side panel, and empty state.",
-      section3dTitle: "3D Mascots",
-      section2dTitle: "2D Mascots (Pixel-Art)",
-      badge3d: "3D",
-      badge2d: "2D",
+      groupDesc: "Select the 2D pixel-art mascot shown in the drawer header, side panel, and empty state.",
       rescan: "Rescan",
       scanning: "Scanning…",
-      hintTitle: "Create 2D & 3D mascot bundles with the agent",
+      hintTitle: "Create 2D mascot bundles with the agent",
       hintDesc:
-        "Roomie (3D) and Bit (2D) are both built in. Ask the agent in chat (using the built-in mascot-designer skill) to switch mascots, clone Bit as a 2D variant, or build a brand-new 2D or 3D mascot bundle with animations for every roomie emotion and state.",
+        "Bit is built in as the default 2D pixel-art mascot. Ask the agent in chat (using the built-in mascot-designer skill) to switch mascots, clone Bit as a variant, or build a brand-new 2D pixel-art bundle with animations for every roomie emotion and state.",
       dirLabel: "Custom mascots folder",
       activeBadge: "Active",
       customBadge: "Custom",
@@ -1365,7 +1346,6 @@ const en: Translations = {
       descriptionLabel: "Description",
       useDefaultOverlaysLabel: "Keep default status overlays (thinking, permission, sparkles).",
       jsonLabel: "Pixel-art bundle JSON (gridSize, body, front, eyes, animations)",
-      json3dLabel: "3D bundle manifest JSON (model3d, animations3d)",
       save: "Save",
       saving: "Saving…",
       nameRequired: "Name cannot be empty.",
@@ -1909,16 +1889,11 @@ const it: Translations = {
   },
   mascot: {
     ariaLabel: "Mascotte {name} ({status})",
-    loadingAriaLabel: "Caricamento mascotte…",
     interactAriaLabel: "Clicca per salutare {name} ({status})",
     interactTitle: "Interagisci con {name}",
     enlargeTitle: "Apri anteprima ingrandita di {name}",
     closePreviewAriaLabel: "Chiudi anteprima mascotte",
-    previewHint: "Trascina per ruotare 360° · Rotellina per zoom · Doppio clic per reset",
-    previewFramingFull: "Figura intera",
-    previewFramingPortrait: "Ritratto",
     previewLive: "Live",
-    resetViewTitle: "Ripristina vista camera",
     status: {
       idle: "Pronto",
       listening: "In ascolto",
@@ -2204,16 +2179,12 @@ const it: Translations = {
     },
     mascot: {
       groupTitle: "Mascotte disponibili",
-      groupDesc: "Seleziona la mascotte mostrata nell'header, nel pannello laterale e nello stato vuoto.",
-      section3dTitle: "Mascotte 3D",
-      section2dTitle: "Mascotte 2D (Pixel-Art)",
-      badge3d: "3D",
-      badge2d: "2D",
+      groupDesc: "Seleziona la mascotte 2D pixel-art mostrata nell'header, nel pannello laterale e nello stato vuoto.",
       rescan: "Ricarica",
       scanning: "Scansione…",
-      hintTitle: "Crea bundle mascotte 2D e 3D con l'agente",
+      hintTitle: "Crea bundle mascotte 2D con l'agente",
       hintDesc:
-        "Roomie (3D) e Bit (2D) sono entrambe integrate. Chiedi all'agente in chat (usando la skill built-in mascot-designer) di cambiare mascotte, creare una variante 2D di Bit o realizzare un nuovo bundle 2D o 3D con animazioni per ogni emozione e stato di roomie.",
+        "Bit è la mascotte 2D pixel-art predefinita integrata. Chiedi all'agente in chat (usando la skill built-in mascot-designer) di cambiare mascotte, creare una variante di Bit o realizzare un nuovo bundle 2D con animazioni per ogni emozione e stato di roomie.",
       dirLabel: "Cartella mascotte custom",
       activeBadge: "Attiva",
       customBadge: "Custom",
@@ -2226,7 +2197,6 @@ const it: Translations = {
       descriptionLabel: "Descrizione",
       useDefaultOverlaysLabel: "Mantieni le micro-icone di stato predefinite (thinking, permesso, sparkle).",
       jsonLabel: "JSON bundle pixel-art (gridSize, body, front, eyes, animations)",
-      json3dLabel: "JSON manifest bundle 3D (model3d, animations3d)",
       save: "Salva",
       saving: "Salvataggio…",
       nameRequired: "Il nome non può essere vuoto.",

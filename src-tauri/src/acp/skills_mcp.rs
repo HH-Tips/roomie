@@ -31,9 +31,8 @@ use crate::acp::types::{McpServerConfig, McpServerTransport, BUILTIN_SCREEN_MCP_
 use crate::error::AppResult;
 use crate::mascot::{
     apply_mascot_patch, validate_mascot_id, MascotDeleteRequestPayload, MascotDefinition,
-    MascotsOverview, BIT_MASCOT_ID, CORE_3D_CLIP_KEYS, DEFAULT_GRID_SIZE, DEFAULT_MASCOT_ID,
-    MASCOT_KIND_2D, MASCOT_KIND_3D, MASCOT_SOURCE_BUILTIN, MASCOT_SOURCE_CUSTOM,
-    REQUIRED_MASCOT_ANIMATION_KEYS,
+    MascotsOverview, BIT_MASCOT_ID, DEFAULT_GRID_SIZE, DEFAULT_MASCOT_ID, MASCOT_KIND_2D,
+    MASCOT_SOURCE_BUILTIN, MASCOT_SOURCE_CUSTOM,
 };
 
 pub const MCP_SKILLS_SERVER_FLAG: &str = "--mcp-skills-server";
@@ -149,18 +148,18 @@ Use this skill whenever the user asks you to add, edit, enable/disable, or remov
 
 const BUILTIN_SKILL_MASCOT_DESIGNER_MD: &str = r##"---
 name: mascot-designer
-description: Designs and manages roomie 2D and 3D mascot bundles (appearance + animations for every roomie emotion and state).
+description: Designs and manages roomie 2D pixel-art mascot bundles (appearance + animations for every roomie emotion and state).
 ---
 
 # Mascot Designer (Roomie)
 
 Use this skill whenever the user asks you to view, switch, customize, create a variant of, design from scratch, update, or delete **roomie**'s mascot.
 
-## Core Rule: Every Mascot Is a Complete Bundle (Appearance + Animations)
+## Core Rule: Every Mascot Is a Complete 2D Bundle (Appearance + Animations)
 
-**Never create a static mascot.** Every mascot created in roomie — **both 2D and 3D** — MUST be authored as a complete bundle containing:
+**Never create a static mascot.** Every mascot created in roomie MUST be authored as a complete 2D pixel-art bundle containing:
 
-1. **Appearance** (2D pixel-art layers or 3D glTF 2.0 `.glb` model), **AND**
+1. **Appearance** (2D pixel-art layers on a square grid), **AND**
 2. **Animations for every emotion and state in roomie (all 15 canonical keys)**.
 
 ### Canonical 15 Emotion & State Keys
@@ -184,31 +183,19 @@ Use this skill whenever the user asks you to view, switch, customize, create a v
 - `done` — crisp celebratory non-looping hop on completion
 - `error` — sharp horizontal shake on failure
 
-### Allowed Motion Presets (2D `motion` & 3D `fallbackMotion`)
+### Allowed Motion Presets (`motion`)
 
 `none`, `breathe`, `hop`, `wobble`, `shake`, `float`, `pulse`, `droop`, `tilt`, `nod`, `pop`, `vibrate`
 
-## Mascot Categories: 2D vs 3D
-
-Every mascot returned by `list_mascots` has a `kind` field:
-
-- **3D Mascots (`kind: "3d"`):**
-  - Built-in **`default` / Roomie** is **read-only** (cannot be cloned with `baseId`, edited, or deleted).
-  - Custom 3D bundles are stored in `<mascots_dir>/<id>/` containing `manifest.json` and `model.glb` (max 16 MB).
-  - You can create, update (manifest and/or `.glb`), activate, and delete (with user confirmation modal) custom 3D bundles.
-- **2D Mascots (`kind: "2d"`):**
-  - Built-in **`bit` / Bit** is **read-only**, but **can** be cloned as a variant using `"baseId": "bit"` (inheriting its 15-key animation bundle).
-  - Custom 2D bundles are stored in `<mascots_dir>/<id>.json` and can be created from scratch or from a 2D `baseId`, updated, activated, and deleted (with user confirmation modal).
-
 ## Rules
 
-1. **Never modify or delete built-in mascots (`default` / Roomie 3D and `bit` / Bit 2D):** Both are `source: "builtin"`, `readOnly: true`. Never pass `"baseId": "default"`.
-2. **Inspect first:** Call `list_mascots` (and `get_mascot` when cloning or editing) to avoid ID collisions and check existing `kind`, geometry, and animation clips.
+1. **Never modify or delete the built-in mascot (`default` / Bit, read-only alias `bit`):** It is `source: "builtin"`, `readOnly: true`, and can be cloned as a variant using `"baseId": "default"` (or `"bit"`).
+2. **Inspect first:** Call `list_mascots` (and `get_mascot` when cloning or editing) to avoid ID collisions and check existing geometry and animations.
 3. **Valid slug ID:** Lowercase ASCII letters, digits, `-`, or `_`, starting with a letter or digit (e.g. `cat-bit`, `astro-bot`). Cannot be `default` or `bit`.
-4. **Always supply all 15 animation keys** on every newly created 2D or 3D mascot. `create_mascot` enforces this strictly and rejects incomplete bundles.
-5. **Confirmations:** `delete_mascot` always shows a confirmation modal before removal. If the deleted mascot was active, roomie falls back to `default` (Roomie 3D).
+4. **Always supply all 15 animation keys** on every newly created 2D mascot. `create_mascot` enforces this strictly and rejects incomplete bundles.
+5. **Confirmations:** `delete_mascot` always shows a confirmation modal before removal. If the deleted mascot was active, roomie falls back to `default` (**Bit**).
 
-## Authoring a 2D Bundle (`kind: "2d"`)
+## Authoring a 2D Bundle
 
 Provide safe declarative JSON rectangles (`PixelRect[]`) on a square grid (`gridSize`: 16–32, default `20`):
 - Each rect: `{ "x": number, "y": number, "w": number, "h": number, "fill": string, "opacity"?: number }`
@@ -234,43 +221,20 @@ Provide safe declarative JSON rectangles (`PixelRect[]`) on a square grid (`grid
   - `durationMs`: `120–6000`, `intensity`: `0.2–2.5`, `loop`: boolean.
   - Optional `frames`: `1–8` pixel-art frames (each up to 64 rects) to animate expressions/props, with `frameDurationMs` (`80–2000`). Set `replaceEyes: true` if frames draw custom animated eyes.
 
-## Authoring a 3D Bundle (`kind: "3d"`)
-
-1. **Build a glTF 2.0 `.glb` file** (e.g., via Blender Python `bpy` using Actions / NLA tracks exported with `export_animation_mode='ACTIONS'`, or a programmatic glTF 2.0 builder):
-   - Upright (`Y >= 0`), centered around `X = 0, Z = 0`, facing `+Z`.
-   - Clean PBR materials, reasonable polycount, file size `<= 16 MB`.
-   - Embed named **`AnimationClip`** tracks for **all 15 canonical emotions and states** (`idle`, `blink`, `happy`, `sad`, `cry`, `surprised`, `confused`, `love`, `thinking`, `tool_call`, `listening`, `permission`, `full_auto`, `done`, `error`).
-   - At minimum, roomie **strictly rejects** any 3D bundle missing real GLB clips for `idle` and all 6 chat emotions (`happy`, `sad`, `cry`, `surprised`, `confused`, `love`). Operational keys without a clip fall back to `fallbackMotion`, so author clips for them too for full fidelity.
-2. **Register the bundle via `create_mascot`:**
-   - Pass `"kind": "3d"`, `"glbPath": "/abs/path/to/model.glb"`, `"model3d"` (optional `scale`, `yOffset`, `portraitCamera`, `fullCamera`, `headBone`, `rootBone`), and `"animations3d"` containing **all 15 keys**:
-   ```json
-   {
-     "clip": "happy",
-     "loop": true,
-     "speed": 1.0,
-     "crossfadeSec": 0.25,
-     "fallbackMotion": "hop",
-     "accentColor": "#6ee7b7"
-   }
-   ```
-   - Roomie copies the `.glb` into `<mascots_dir>/<id>/model.glb`, validates its header and clip names, and writes `<mascots_dir>/<id>/manifest.json`.
-   - At runtime, roomie renders the bundle with `THREE.AnimationMixer` (smooth crossfades between clips, periodic `blink` overlay if present, optional `headBone` cursor tracking, and `accentColor` rim tint).
-3. **Update a 3D bundle via `update_mascot`:** pass updated `animations3d` / `model3d` and optionally a new `glbPath` to replace the model file atomically.
-
 ## Available Tools
 
-- **`list_mascots`** (`{}`) — lists all 2D & 3D mascots with `id`, `name`, `description`, `source`, `kind`, `readOnly`, `active`, `gridSize`, `animationCount`, and (for 3D) `embeddedClipsCount`.
-- **`get_mascot`** (`{ "id" }`) — returns the full JSON definition (including `animations` for 2D, or `model3d` + `animations3d` for 3D).
-- **`create_mascot`** (`{ "id", "name", "description?", "kind?", "baseId?", "gridSize?", "body?", "front?", "eyes?", "animations?", "glbPath?", "model3d?", "animations3d?", "useDefaultOverlays?", "activate?" }`) — creates a complete **2D** or **3D** mascot bundle.
-- **`update_mascot`** (`{ "id", "name?", "description?", "gridSize?", "body?", "front?", "eyes?", "animations?", "glbPath?", "model3d?", "animations3d?", "useDefaultOverlays?", "activate?" }`) — updates a custom 2D or 3D mascot bundle live without restarting.
-- **`set_active_mascot`** (`{ "id" }`) — activates any existing 2D or 3D mascot immediately.
-- **`delete_mascot`** (`{ "id" }`) — requests deletion of a custom 2D or 3D mascot (user confirmation modal).
+- **`list_mascots`** (`{}`) — lists all 2D mascots with `id`, `name`, `description`, `source`, `kind`, `readOnly`, `active`, `gridSize`, and `animationCount`.
+- **`get_mascot`** (`{ "id" }`) — returns the full JSON definition (including `body`, `front`, `eyes`, `animations`).
+- **`create_mascot`** (`{ "id", "name", "description?", "baseId?", "gridSize?", "body?", "front?", "eyes?", "animations?", "useDefaultOverlays?", "activate?" }`) — creates a complete 2D mascot bundle.
+- **`update_mascot`** (`{ "id", "name?", "description?", "gridSize?", "body?", "front?", "eyes?", "animations?", "useDefaultOverlays?", "activate?" }`) — updates a custom 2D mascot bundle live without restarting.
+- **`set_active_mascot`** (`{ "id" }`) — activates any existing mascot immediately.
+- **`delete_mascot`** (`{ "id" }`) — requests deletion of a custom 2D mascot (user confirmation modal).
 
 ## Tips
 
 - For 2D pixel art (`20×20`), leave 1–2 px margin around the body, keep crisp dark outlines (`#1e293b` / `#334155`), and use `$accent` / `$accentDark` on at least one detail.
 - Give each emotion a distinct silhouette/motion feel (e.g. `happy: hop`, `sad: droop`, `cry: shake`, `surprised: pop`, `confused: tilt`, `love: float`, `idle: breathe`).
-- After creating or updating a mascot, remind the user they can preview every emotion animation, edit, select, or delete mascots in **Settings → Mascot** (grouped into **3D** and **2D** sections) or click the mascot in chat to open the interactive preview modal.
+- After creating or updating a mascot, remind the user they can preview every emotion animation, edit, select, or delete mascots in **Settings → Mascot** or click the mascot in chat to open the enlarged preview modal.
 "##;
 
 const BUILTIN_SKILLS: &[(&str, &str)] = &[
@@ -453,17 +417,14 @@ type MascotListFn = Arc<dyn Fn() -> Result<MascotsOverview, String> + Send + Syn
 type MascotGetFn = Arc<dyn Fn(&str) -> Result<MascotDefinition, String> + Send + Sync>;
 type MascotSaveFn =
     Arc<dyn Fn(MascotDefinition, bool, bool) -> Result<MascotsOverview, String> + Send + Sync>;
-type MascotSave3DBundleFn =
-    Arc<dyn Fn(MascotDefinition, &Path, bool) -> Result<MascotsOverview, String> + Send + Sync>;
 type MascotByIdFn = Arc<dyn Fn(&str) -> Result<MascotsOverview, String> + Send + Sync>;
 
-/// Hook per leggere e modificare i bundle mascotte (2D e 3D) live senza riavviare `roomie`.
+/// Hook per leggere e modificare i bundle mascotte 2D live senza riavviare `roomie`.
 #[derive(Clone)]
 pub struct MascotHooks {
     pub list: MascotListFn,
     pub get: MascotGetFn,
     pub save: MascotSaveFn,
-    pub save_3d_bundle: MascotSave3DBundleFn,
     pub set_active: MascotByIdFn,
     pub delete: MascotByIdFn,
     pub confirm_delete: MascotDeleteConfirmFn,
@@ -1621,12 +1582,7 @@ impl BridgeState {
                     .map(|m| {
                         let read_only = m.source == MASCOT_SOURCE_BUILTIN;
                         let active = m.id == active_id;
-                        let animation_count = if m.kind == MASCOT_KIND_3D {
-                            m.animations_3d.len()
-                        } else {
-                            m.animations.len()
-                        };
-                        let mut item = json!({
+                        json!({
                             "id": m.id,
                             "name": m.name,
                             "description": m.description,
@@ -1635,17 +1591,8 @@ impl BridgeState {
                             "readOnly": read_only,
                             "active": active,
                             "gridSize": m.grid_size,
-                            "animationCount": animation_count,
-                        });
-                        if m.kind == MASCOT_KIND_3D {
-                            let embedded_count = m
-                                .model_3d
-                                .as_ref()
-                                .map(|c| c.embedded_clips.len())
-                                .unwrap_or(0);
-                            item["embeddedClipsCount"] = json!(embedded_count);
-                        }
-                        item
+                            "animationCount": m.animations.len(),
+                        })
                     })
                     .collect();
                 let encoded = serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".into());
@@ -1684,11 +1631,6 @@ impl BridgeState {
                 let a = args.ok_or_else(|| "Argomenti mancanti per create_mascot.".to_string())?;
                 let raw_id = a.get("id").and_then(Value::as_str).unwrap_or("");
                 let id = validate_mascot_id(raw_id, false)?;
-                let kind = a
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .map(|s| s.trim().to_ascii_lowercase())
-                    .unwrap_or_else(|| MASCOT_KIND_2D.to_string());
                 let base_id = a
                     .get("baseId")
                     .and_then(Value::as_str)
@@ -1696,103 +1638,8 @@ impl BridgeState {
                     .filter(|s| !s.is_empty());
                 let activate = a.get("activate").and_then(Value::as_bool).unwrap_or(false);
 
-                if kind == MASCOT_KIND_3D {
-                    if base_id.is_some() {
-                        return Err(
-                            "Le mascotte 3D non supportano 'baseId': fornisci un file GLB tramite 'glbPath' con tutte le clip richieste e 'animations3d'.".into(),
-                        );
-                    }
-                    let glb_path = a
-                        .get("glbPath")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            "Per creare un bundle mascotte 3D è obbligatorio 'glbPath' (percorso al file .glb con le animazioni embedded).".to_string()
-                        })?;
-                    let glb_p = Path::new(glb_path);
-                    if !glb_p
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| e.eq_ignore_ascii_case("glb"))
-                    {
-                        return Err("Il file 'glbPath' deve avere estensione .glb.".into());
-                    }
-                    if fs::symlink_metadata(glb_p)
-                        .map_err(|e| format!("File GLB non accessibile: {e}"))?
-                        .file_type()
-                        .is_symlink()
-                    {
-                        return Err("Il file 'glbPath' non può essere un symlink.".into());
-                    }
-                    let mut def = MascotDefinition {
-                        id: id.clone(),
-                        name: String::new(),
-                        description: String::new(),
-                        source: MASCOT_SOURCE_CUSTOM.to_string(),
-                        kind: MASCOT_KIND_3D.to_string(),
-                        grid_size: DEFAULT_GRID_SIZE,
-                        body: Vec::new(),
-                        front: Vec::new(),
-                        eyes: Default::default(),
-                        animations: BTreeMap::new(),
-                        model_3d: Some(Default::default()),
-                        animations_3d: BTreeMap::new(),
-                        use_default_overlays: true,
-                    };
-                    apply_mascot_patch(&mut def, a)?;
-                    (hooks.save_3d_bundle)(def.clone(), Path::new(glb_path), true)?;
-                    if activate {
-                        (hooks.set_active)(&def.id)?;
-                    }
-                    let fallback_keys: Vec<&str> = REQUIRED_MASCOT_ANIMATION_KEYS
-                        .iter()
-                        .copied()
-                        .filter(|k| {
-                            !CORE_3D_CLIP_KEYS.contains(k)
-                                && def
-                                    .animations_3d
-                                    .get(*k)
-                                    .and_then(|an| an.clip.as_deref())
-                                    .map(str::trim)
-                                    .map_or(true, str::is_empty)
-                        })
-                        .collect();
-                    let extra = if activate {
-                        " ed è stata attivata immediatamente"
-                    } else {
-                        ""
-                    };
-                    let fallback_note = if fallback_keys.is_empty() {
-                        String::new()
-                    } else {
-                        format!(
-                            " Nota: stati operativi senza clip dedicata (usano fallbackMotion): {}.",
-                            fallback_keys.join(", ")
-                        )
-                    };
-                    return Ok(json!({
-                        "content": [{
-                            "type": "text",
-                            "text": format!(
-                                "Bundle mascotte 3D '{}' ({}) creato{extra}. Disponibile in Impostazioni → Mascotte.{fallback_note}",
-                                def.name, def.id
-                            )
-                        }]
-                    }));
-                }
-
-                if kind != MASCOT_KIND_2D {
-                    return Err(format!("Valore 'kind' non valido ('{kind}'): usa '2d' o '3d'."));
-                }
-
                 let mut def = if let Some(b_id) = base_id {
                     let mut cloned = (hooks.get)(b_id)?;
-                    if cloned.kind == MASCOT_KIND_3D {
-                        return Err(format!(
-                            "La mascotte '{b_id}' è un modello 3D e non può essere clonata come pixel-art 2D. Usa baseId='bit' o un'altra mascotte 2D, oppure ometti baseId per crearla da zero."
-                        ));
-                    }
                     cloned.id = id.clone();
                     cloned.source = MASCOT_SOURCE_CUSTOM.to_string();
                     cloned.kind = MASCOT_KIND_2D.to_string();
@@ -1809,8 +1656,6 @@ impl BridgeState {
                         front: Vec::new(),
                         eyes: Default::default(),
                         animations: BTreeMap::new(),
-                        model_3d: None,
-                        animations_3d: BTreeMap::new(),
                         use_default_overlays: true,
                     }
                 };
@@ -1847,36 +1692,8 @@ impl BridgeState {
                 let mut def = (hooks.get)(&id)?;
                 apply_mascot_patch(&mut def, a)?;
                 let activate = a.get("activate").and_then(Value::as_bool).unwrap_or(false);
-                if def.kind == MASCOT_KIND_3D {
-                    if let Some(glb_path) = a
-                        .get("glbPath")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        let glb_p = Path::new(glb_path);
-                        if !glb_p
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .is_some_and(|e| e.eq_ignore_ascii_case("glb"))
-                        {
-                            return Err("Il file 'glbPath' deve avere estensione .glb.".into());
-                        }
-                        if fs::symlink_metadata(glb_p)
-                            .map_err(|e| format!("File GLB non accessibile: {e}"))?
-                            .file_type()
-                            .is_symlink()
-                        {
-                            return Err("Il file 'glbPath' non può essere un symlink.".into());
-                        }
-                        (hooks.save_3d_bundle)(def.clone(), glb_p, false)?;
-                    } else {
-                        (hooks.save)(def.clone(), false, true)?;
-                    }
-                } else {
-                    let require_full = !def.animations.is_empty();
-                    (hooks.save)(def.clone(), false, require_full)?;
-                }
+                let require_full = !def.animations.is_empty();
+                (hooks.save)(def.clone(), false, require_full)?;
                 if activate {
                     (hooks.set_active)(&def.id)?;
                 }
@@ -1937,15 +1754,11 @@ impl BridgeState {
                 if raw_id.is_empty() {
                     return Err("Campo 'id' mancante.".into());
                 }
-                if raw_id.eq_ignore_ascii_case(DEFAULT_MASCOT_ID) {
+                if raw_id.eq_ignore_ascii_case(DEFAULT_MASCOT_ID)
+                    || raw_id.eq_ignore_ascii_case(BIT_MASCOT_ID)
+                {
                     return Err(
-                        "La mascotte 3D predefinita 'default' (Roomie) non può essere eliminata."
-                            .into(),
-                    );
-                }
-                if raw_id.eq_ignore_ascii_case(BIT_MASCOT_ID) {
-                    return Err(
-                        "La mascotte 2D integrata 'bit' (Bit) non può essere eliminata.".into(),
+                        "La mascotte integrata 'default' (Bit) non può essere eliminata.".into(),
                     );
                 }
                 let id = validate_mascot_id(raw_id, false)?;
@@ -2774,7 +2587,7 @@ where
                     },
                     {
                         "name": TOOL_LIST_MASCOTS,
-                        "description": "Lists all available mascot bundles in roomie (built-in 3D 'default'/Roomie, built-in 2D 'bit'/Bit, and custom 2D/3D bundles) with id, name, description, source, kind ('3d' | '2d'), readOnly, active, gridSize, animationCount, and embeddedClipsCount (for 3D).",
+                        "description": "Lists all available 2D mascot bundles in roomie (built-in 'default'/Bit and custom 2D bundles) with id, name, description, source, kind ('2d'), readOnly, active, gridSize, and animationCount.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {},
@@ -2783,13 +2596,13 @@ where
                     },
                     {
                         "name": TOOL_GET_MASCOT,
-                        "description": "Returns the full JSON bundle definition (kind, body/front/eyes/animations for 2D, or model3d/animations3d for 3D) for a mascot ID.",
+                        "description": "Returns the full JSON bundle definition (kind, body, front, eyes, animations) for a mascot ID.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
                                 "id": {
                                     "type": "string",
-                                    "description": "Mascot id (e.g. 'default', 'bit', or a custom 2D/3D mascot slug)."
+                                    "description": "Mascot id (e.g. 'default', 'bit', or a custom 2D mascot slug)."
                                 }
                             },
                             "required": ["id"],
@@ -2798,7 +2611,7 @@ where
                     },
                     {
                         "name": TOOL_CREATE_MASCOT,
-                        "description": "Creates a new complete custom mascot bundle (appearance + all 15 emotion/state animations) in roomie, either 2D pixel-art or 3D (.glb + manifest). All 15 keys are mandatory: idle, blink, happy, sad, cry, surprised, confused, love, thinking, tool_call, listening, permission, full_auto, done, error.",
+                        "description": "Creates a new complete custom 2D pixel-art mascot bundle (appearance + all 15 emotion/state animations) in roomie. All 15 keys are mandatory: idle, blink, happy, sad, cry, surprised, confused, love, thinking, tool_call, listening, permission, full_auto, done, error.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -2814,52 +2627,35 @@ where
                                     "type": "string",
                                     "description": "Optional short description."
                                 },
-                                "kind": {
-                                    "type": "string",
-                                    "enum": ["2d", "3d"],
-                                    "description": "Mascot bundle type: '2d' (default pixel-art) or '3d' (glTF 2.0 .glb bundle)."
-                                },
                                 "baseId": {
                                     "type": "string",
-                                    "description": "For 2D only: existing 2D mascot id to clone before applying overrides (e.g. 'bit')."
+                                    "description": "Optional existing 2D mascot id to clone before applying overrides (e.g. 'default' or 'bit')."
                                 },
                                 "gridSize": {
                                     "type": "integer",
                                     "minimum": 16,
                                     "maximum": 32,
-                                    "description": "For 2D: square SVG grid size (default 20)."
+                                    "description": "Square SVG grid size (default 20)."
                                 },
                                 "body": {
                                     "type": "array",
-                                    "description": "For 2D: array of PixelRect objects { x, y, w, h, fill, opacity? } for the body layer."
+                                    "description": "Array of PixelRect objects { x, y, w, h, fill, opacity? } for the body layer."
                                 },
                                 "front": {
                                     "type": "array",
-                                    "description": "For 2D: optional PixelRect objects drawn in front of eyes."
+                                    "description": "Optional PixelRect objects drawn in front of eyes."
                                 },
                                 "eyes": {
                                     "type": "object",
-                                    "description": "For 2D: optional map of expression keys to PixelRect arrays."
+                                    "description": "Optional map of expression keys to PixelRect arrays."
                                 },
                                 "animations": {
                                     "type": "object",
-                                    "description": "For 2D: map of all 15 emotion/state keys to { motion, durationMs, intensity, loop, frames?, frameDurationMs?, replaceEyes? }."
-                                },
-                                "glbPath": {
-                                    "type": "string",
-                                    "description": "For 3D: absolute path to a glTF 2.0 .glb file (<= 16 MB) with embedded AnimationClips."
-                                },
-                                "model3d": {
-                                    "type": "object",
-                                    "description": "For 3D: optional config { scale?, yOffset?, portraitCamera?, fullCamera?, headBone?, rootBone? }."
-                                },
-                                "animations3d": {
-                                    "type": "object",
-                                    "description": "For 3D: map of all 15 emotion/state keys to { clip?, loop?, speed?, crossfadeSec?, fallbackMotion?, accentColor? }. Embedded GLB clips are strictly required for idle, happy, sad, cry, surprised, confused, love."
+                                    "description": "Map of all 15 emotion/state keys to { motion, durationMs, intensity, loop, frames?, frameDurationMs?, replaceEyes? }."
                                 },
                                 "useDefaultOverlays": {
                                     "type": "boolean",
-                                    "description": "For 2D: keep default status overlays (default true)."
+                                    "description": "Keep default status overlays (default true)."
                                 },
                                 "activate": {
                                     "type": "boolean",
@@ -2872,7 +2668,7 @@ where
                     },
                     {
                         "name": TOOL_UPDATE_MASCOT,
-                        "description": "Updates an existing custom 2D or 3D mascot bundle (never 'default' or 'bit') and refreshes roomie live without restarting.",
+                        "description": "Updates an existing custom 2D mascot bundle (never 'default' or 'bit') and refreshes roomie live without restarting.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -2884,9 +2680,6 @@ where
                                 "front": { "type": "array" },
                                 "eyes": { "type": "object" },
                                 "animations": { "type": "object" },
-                                "glbPath": { "type": "string" },
-                                "model3d": { "type": "object" },
-                                "animations3d": { "type": "object" },
                                 "useDefaultOverlays": { "type": "boolean" },
                                 "activate": { "type": "boolean" }
                             },
@@ -2896,13 +2689,13 @@ where
                     },
                     {
                         "name": TOOL_SET_ACTIVE_MASCOT,
-                        "description": "Selects the active 2D or 3D mascot in roomie live without restarting.",
+                        "description": "Selects the active 2D mascot in roomie live without restarting.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
                                 "id": {
                                     "type": "string",
-                                    "description": "Existing mascot id ('default', 'bit', or a custom 2D/3D slug)."
+                                    "description": "Existing mascot id ('default', 'bit', or a custom 2D slug)."
                                 }
                             },
                             "required": ["id"],
@@ -2911,7 +2704,7 @@ where
                     },
                     {
                         "name": TOOL_DELETE_MASCOT,
-                        "description": "Requests deletion of a custom 2D or 3D mascot bundle. roomie prompts the user with a confirmation modal before deleting. Refuses 'default' and 'bit'.",
+                        "description": "Requests deletion of a custom 2D mascot bundle. roomie prompts the user with a confirmation modal before deleting. Refuses 'default' and 'bit'.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -3104,8 +2897,7 @@ mod tests {
         assert!(mascot_builtin_body.contains("delete_mascot"));
         assert!(mascot_builtin_body.contains("$accent"));
         assert!(mascot_builtin_body.contains("bundle"));
-        assert!(mascot_builtin_body.contains("glbPath"));
-        for key in REQUIRED_MASCOT_ANIMATION_KEYS {
+        for key in crate::mascot::REQUIRED_MASCOT_ANIMATION_KEYS {
             assert!(
                 mascot_builtin_body.contains(key),
                 "mascot-designer skill should document animation key '{key}'"

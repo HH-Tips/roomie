@@ -46,7 +46,6 @@ export function MascotEditModal({
   onSave,
 }: MascotEditModalProps) {
   const { t } = useI18n();
-  const is3d = mascot.kind === "3d";
   const [name, setName] = useState(mascot.name);
   const [description, setDescription] = useState(mascot.description);
   const [useDefaultOverlays, setUseDefaultOverlays] = useState(
@@ -73,11 +72,8 @@ export function MascotEditModal({
           id: mascot.id,
           name: name.trim() || mascot.name,
           description,
-          kind: mascot.kind,
           gridSize: mascot.gridSize,
           useDefaultOverlays,
-          embeddedClips: mascot.model3d?.embeddedClips,
-          glbHash: mascot.model3d?.glbHash,
         },
         t.settings.mascot.invalidJson,
       ),
@@ -86,9 +82,6 @@ export function MascotEditModal({
       geometryText,
       mascot.gridSize,
       mascot.id,
-      mascot.kind,
-      mascot.model3d?.embeddedClips,
-      mascot.model3d?.glbHash,
       mascot.name,
       name,
       t.settings.mascot.invalidJson,
@@ -223,23 +216,19 @@ export function MascotEditModal({
                   }}
                 />
               </label>
-              {!is3d && (
-                <label className="mascot-checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={useDefaultOverlays}
-                    onChange={(e) => setUseDefaultOverlays(e.target.checked)}
-                  />
-                  <span>{t.settings.mascot.useDefaultOverlaysLabel}</span>
-                </label>
-              )}
+              <label className="mascot-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={useDefaultOverlays}
+                  onChange={(e) => setUseDefaultOverlays(e.target.checked)}
+                />
+                <span>{t.settings.mascot.useDefaultOverlaysLabel}</span>
+              </label>
             </div>
           </div>
 
           <label className="mascot-field">
-            <span className="mono-muted">
-              {is3d ? t.settings.mascot.json3dLabel : t.settings.mascot.jsonLabel}
-            </span>
+            <span className="mono-muted">{t.settings.mascot.jsonLabel}</span>
             <textarea
               className="mascot-json-editor mono"
               spellCheck={false}

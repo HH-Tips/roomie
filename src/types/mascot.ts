@@ -19,18 +19,7 @@ export const MASCOT_ANIMATION_KEYS = [
 
 export type MascotAnimationKey = (typeof MASCOT_ANIMATION_KEYS)[number];
 
-/** Sottoinsieme minimo obbligatorio di clip GLB embedded per bundle 3D custom. */
-export const CORE_3D_CLIP_KEYS: readonly MascotAnimationKey[] = [
-  "idle",
-  "happy",
-  "sad",
-  "cry",
-  "surprised",
-  "confused",
-  "love",
-];
-
-/** Preset di movimento sicuri per animazioni 2D e fallback procedurale 3D. */
+/** Preset di movimento sicuri per animazioni 2D. */
 export const MASCOT_MOTION_PRESETS = [
   "none",
   "breathe",
@@ -90,54 +79,20 @@ export interface Mascot2DAnimation {
   replaceEyes?: boolean;
 }
 
-/** Configurazione camera per inquadratura `portrait` o `full` di una mascotte 3D. */
-export interface Mascot3DCamera {
-  y: number;
-  targetY: number;
-  distance: number;
-  fov: number;
-}
-
-/** Metadati del modello `.glb` e rig di una mascotte 3D. */
-export interface Mascot3DConfig {
-  modelFile: string;
-  scale: number;
-  yOffset: number;
-  portraitCamera?: Mascot3DCamera;
-  fullCamera?: Mascot3DCamera;
-  headBone?: string;
-  rootBone?: string;
-  embeddedClips?: string[];
-  glbHash?: string;
-}
-
-/** Configurazione di animazione per un'emozione/stato di una mascotte 3D. */
-export interface Mascot3DAnimation {
-  clip?: string | null;
-  loop: boolean;
-  speed: number;
-  crossfadeSec: number;
-  fallbackMotion: MascotMotionPreset;
-  accentColor?: string | null;
-}
-
 export type MascotSource = "builtin" | "custom";
-export type MascotKind = "2d" | "3d";
 
-/** Definizione completa di un bundle mascotte (`3d` con `.glb` oppure `2d` pixel-art). */
+/** Definizione completa di un bundle mascotte 2D pixel-art. */
 export interface MascotDefinition {
   id: string;
   name: string;
   description: string;
   source: MascotSource;
-  kind?: MascotKind;
+  kind?: "2d";
   gridSize: number;
   body: PixelRect[];
   front: PixelRect[];
   eyes: MascotEyes;
   animations?: Partial<Record<MascotAnimationKey, Mascot2DAnimation>>;
-  model3d?: Mascot3DConfig;
-  animations3d?: Partial<Record<MascotAnimationKey, Mascot3DAnimation>>;
   useDefaultOverlays: boolean;
 }
 
