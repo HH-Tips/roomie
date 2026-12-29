@@ -7,11 +7,15 @@ import {
   type BitMascotReaction,
   type BitMascotState,
 } from "@/components/BitMascot";
-import { RoomieMascot3D } from "@/components/RoomieMascot3D";
 import { useModalFocusTrap } from "@/hooks/useModalFocusTrap";
 import { useI18n } from "@/lib/i18n";
 import type { MascotDefinition } from "@/types";
 
+const RoomieMascot3D = lazy(() =>
+  import("@/components/RoomieMascot3D").then((m) => ({
+    default: m.RoomieMascot3D,
+  })),
+);
 const CustomMascot3D = lazy(() =>
   import("@/components/CustomMascot3D").then((m) => ({
     default: m.CustomMascot3D,
@@ -128,13 +132,14 @@ export function MascotPreviewModal({
         : null;
 
   const fallback = (
-    <div className="roomie-3d-stage" aria-hidden="true">
-      <img
-        src="/roomie-icon.png"
-        alt=""
-        className="roomie-mascot-fallback"
-        draggable={false}
-      />
+    <div
+      className="roomie-3d-stage"
+      role="status"
+      aria-label={t.mascot.loadingAriaLabel}
+    >
+      <div className="roomie-mascot-loader" aria-hidden="true">
+        <span className="roomie-mascot-spinner" />
+      </div>
     </div>
   );
 
@@ -209,6 +214,8 @@ export function MascotPreviewModal({
                 emotion={effectiveEmotion}
                 animatePreview
                 interactive={false}
+                suspended={false}
+                paused={false}
               />
             </div>
           ) : isCustom3D && mascot ? (

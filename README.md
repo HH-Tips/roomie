@@ -249,10 +249,10 @@ roomie/
 │   │                           # PermissionsSettings, MascotSettings, SettingsPrimitives
 │   ├── hooks/                  # useAcpSessions, useContextMenu, useDrawerLifecycle,
 │   │                           # useModalFocusTrap
-│   ├── lib/                    # attachments, commandArgs, composerList, diff, exportMarkdown,
-│   │                           # history, i18n (en/it), ipc (single Tauri wrapper),
-│   │                           # mascotEmotion, mascotValidation, roomieRigPose, security
-│   │                           # (+ Vitest *.test.ts)
+│   ├── lib/                    # attachments, commandArgs, composerList, diff, drawerSurface,
+│   │                           # exportMarkdown, history, i18n (en/it), ipc (single Tauri wrapper),
+│   │                           # mascot3dQueue, mascotEmotion, mascotValidation, roomieRigPose,
+│   │                           # security (+ Vitest *.test.ts)
 │   ├── styles/                 # Modular CSS (tokens, shell, chat, settings, overlays)
 │   ├── types/                  # TS types mirrored with Rust (drawer, acp, providers, context, mascot)
 │   ├── App.tsx                 # Drawer shell + lazy modals/settings orchestration
@@ -578,10 +578,10 @@ roomie/
 │   │                           # PermissionsSettings, MascotSettings, SettingsPrimitives
 │   ├── hooks/                  # useAcpSessions, useContextMenu, useDrawerLifecycle,
 │   │                           # useModalFocusTrap
-│   ├── lib/                    # attachments, commandArgs, composerList, diff, exportMarkdown,
-│   │                           # history, i18n (en/it), ipc (unico wrapper Tauri),
-│   │                           # mascotEmotion, mascotValidation, roomieRigPose, security
-│   │                           # (+ test Vitest *.test.ts)
+│   ├── lib/                    # attachments, commandArgs, composerList, diff, drawerSurface,
+│   │                           # exportMarkdown, history, i18n (en/it), ipc (unico wrapper Tauri),
+│   │                           # mascot3dQueue, mascotEmotion, mascotValidation, roomieRigPose,
+│   │                           # security (+ test Vitest *.test.ts)
 │   ├── styles/                 # CSS modulare (tokens, shell, chat, settings, overlays)
 │   ├── types/                  # Tipi TS specchiati con Rust (drawer, acp, providers, context, mascot)
 │   ├── App.tsx                 # Shell drawer + orchestrazione lazy modali/impostazioni

@@ -5,6 +5,13 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Changed
+- **Lazy loading della mascotte 3D, deferral dei contenuti e apertura/chiusura fluida del drawer (`src/lib/mascot3dQueue.ts`, `src/lib/drawerSurface.ts`, `src/hooks/useDrawerLifecycle.ts`, `src/components/BitMascot.tsx`, `src/components/RoomieMascot3D.tsx`, `src/components/CustomMascot3D.tsx`, `src/components/MascotPreviewModal.tsx`, `src/components/WorkspaceSidebar.tsx`, `src/App.tsx`, `src/styles/`):**
+  - Introdotta la macchina a stati `DrawerPhase` (`closed`, `opening`, `open`, `closing`) in `useDrawerLifecycle` con `transitionend` su `transform`, focus composer differito al termine dell'apertura (con capture `keydown` per non perdere il primo carattere digitato) e pausa temporanea di animazioni CSS e `:hover` interni durante lo scorrimento.
+  - Le mascotte 3D (`RoomieMascot3D`, `CustomMascot3D`) vengono montate solo ad apertura completata tramite coda seriale `scheduleMascot3DInit` (un contesto WebGL per frame), mostrando una rotellina di caricamento nell'area della mascotte finché il primo frame non è pronto; durante la chiusura il loop `rAF` si mette subito in pausa e a chiusura completata il renderer viene smontato con `forceContextLoss()` mantenendo in cache le promesse GLTF.
+  - Rimossi `powerPreference: "low-power"` e `compileEquirectangularShader()` inutilizzato, introdotti cap FPS (`30 fps` ambient / `60 fps` durante drag `orbitable`) e cap DPR `1.5` per gli avatar piccoli non orbitabili; `RoomieMascot3D` in `MascotPreviewModal` e `OrchestratorConfigModal` sono ora caricati in modo lazy.
+  - I contenuti pesanti (lista messaggi chat, righe cronologia in `WorkspaceSidebar` e `SettingsPanel`) vengono montati solo dopo la prima apertura completata e nascosti con `display: none` + placeholder leggero con rotellina mentre il drawer è chiuso o in apertura (preservando stato locale, bozze e posizione di scroll via `useLayoutEffect`), con `INITIAL_VISIBLE_MESSAGES` ridotto a `20`, `WorkspaceSidebar` memoizzata e callback stabili per `MessageItem`.
+
 ### Fixed
 - **Layout dei form Adapter ACP v1 custom e Snippet in Impostazioni (`src/components/settings/HarnessesSettings.tsx`, `src/components/settings/SnippetsSettings.tsx`):**
   - Sostituite le classi CSS inesistenti (`settings-row is-column`, `settings-grid-2`, `setting-field-stack`, `btn-sm`) con i token reali di `settings.css` / `overlays.css` (`settings-row stacked`, `form-grid-2`, `settings-field-label`, `settings-row-head`, `provider-actions`, `btn-secondary is-compact`), evitando il collasso orizzontale dei campi del form su una sola riga.

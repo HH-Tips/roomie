@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   BookmarkPlus,
   Check,
@@ -52,6 +61,8 @@ interface WorkspaceSidebarProps {
   isCompact: boolean;
   width: number;
   drawerIsOpen: boolean;
+  contentSuspended?: boolean;
+  hasHydrated?: boolean;
   activeHarness: HarnessDescriptor | undefined;
   activeHarnessId: string;
   enabledHarnesses: HarnessDescriptor[];
@@ -101,11 +112,13 @@ interface WorkspaceSidebarProps {
   onClose: () => void;
 }
 
-export function WorkspaceSidebar({
+export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   isOpen,
   isCompact,
   width,
   drawerIsOpen,
+  contentSuspended = false,
+  hasHydrated = true,
   activeHarness,
   activeHarnessId,
   enabledHarnesses,
@@ -932,6 +945,23 @@ export function WorkspaceSidebar({
           </div>
 
           <div className="sidebar-history-list">
+            {contentSuspended && savedItems.length > 0 && (
+              <div
+                className="sidebar-history-placeholder"
+                role="status"
+                aria-label={t.app.loadingChatAriaLabel}
+              >
+                <span className="roomie-panel-spinner" aria-hidden="true" />
+              </div>
+            )}
+            {hasHydrated && (
+              <div
+                className={`sidebar-history-rows${
+                  contentSuspended && savedItems.length > 0
+                    ? " is-deferred-hidden"
+                    : " is-deferred-revealed"
+                }`}
+              >
             {groups.map((group) => {
               const groupItems = pagedFiltered.filter(
                 (item) => classifyHistoryGroup(item) === group,
@@ -1160,6 +1190,8 @@ export function WorkspaceSidebar({
                 )}
               </div>
             )}
+              </div>
+            )}
           </div>
         </div>
         {!isCompact && isOpen && (
@@ -1184,4 +1216,4 @@ export function WorkspaceSidebar({
       </aside>
     </>
   );
-}
+});

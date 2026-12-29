@@ -125,6 +125,8 @@ export interface Translations {
     pttTranscribingLabel: string;
     pttEmptyNotice: string;
     loadingOptions: string;
+    loadingChatAriaLabel: string;
+    loadingSettingsAriaLabel: string;
     selectModel: string;
     stopGenerationAriaLabel: string;
     stopGenerationTitle: string;
@@ -221,6 +223,7 @@ export interface Translations {
   };
   mascot: {
     ariaLabel: string;
+    loadingAriaLabel: string;
     interactAriaLabel: string;
     interactTitle: string;
     enlargeTitle: string;
@@ -346,6 +349,8 @@ export interface Translations {
     modelDefault: string;
     selectHarnessPlaceholder: string;
     loadingOptions: string;
+    loadingChatAriaLabel: string;
+    loadingSettingsAriaLabel: string;
     refreshModelsAriaLabel: string;
     maxIterationsLabel: string;
     saveButton: string;
@@ -940,6 +945,8 @@ const en: Translations = {
     pttTranscribingLabel: "Transcribing…",
     pttEmptyNotice: "No speech detected in the recording.",
     loadingOptions: "Loading options…",
+    loadingChatAriaLabel: "Loading conversation…",
+    loadingSettingsAriaLabel: "Loading settings…",
     selectModel: "Select model",
     stopGenerationAriaLabel: "Stop generation",
     stopGenerationTitle: "Stop generation (session/cancel)",
@@ -1041,6 +1048,7 @@ const en: Translations = {
   },
   mascot: {
     ariaLabel: "Mascot {name} ({status})",
+    loadingAriaLabel: "Loading mascot…",
     interactAriaLabel: "Click to greet {name} ({status})",
     interactTitle: "Interact with {name}",
     enlargeTitle: "Open enlarged preview of {name}",
@@ -1184,6 +1192,8 @@ const en: Translations = {
     modelDefault: "Harness default",
     selectHarnessPlaceholder: "Select harness…",
     loadingOptions: "Loading options…",
+    loadingChatAriaLabel: "Loading conversation…",
+    loadingSettingsAriaLabel: "Loading settings…",
     refreshModelsAriaLabel: "Refresh models",
     maxIterationsLabel: "Max review iterations",
     saveButton: "Save",
@@ -1796,6 +1806,8 @@ const it: Translations = {
     pttTranscribingLabel: "Trascrizione…",
     pttEmptyNotice: "Nessun parlato rilevato nella registrazione.",
     loadingOptions: "Caricamento opzioni…",
+    loadingChatAriaLabel: "Caricamento conversazione…",
+    loadingSettingsAriaLabel: "Caricamento impostazioni…",
     selectModel: "Seleziona modello",
     stopGenerationAriaLabel: "Interrompi generazione",
     stopGenerationTitle: "Interrompi generazione (session/cancel)",
@@ -1897,6 +1909,7 @@ const it: Translations = {
   },
   mascot: {
     ariaLabel: "Mascotte {name} ({status})",
+    loadingAriaLabel: "Caricamento mascotte…",
     interactAriaLabel: "Clicca per salutare {name} ({status})",
     interactTitle: "Interagisci con {name}",
     enlargeTitle: "Apri anteprima ingrandita di {name}",
@@ -2040,6 +2053,8 @@ const it: Translations = {
     modelDefault: "Predefinito harness",
     selectHarnessPlaceholder: "Seleziona harness…",
     loadingOptions: "Caricamento opzioni…",
+    loadingChatAriaLabel: "Caricamento conversazione…",
+    loadingSettingsAriaLabel: "Caricamento impostazioni…",
     refreshModelsAriaLabel: "Aggiorna modelli",
     maxIterationsLabel: "Iterazioni massime di review",
     saveButton: "Salva",

@@ -16,6 +16,7 @@ import {
   dampRoomieRigPose,
   type BoneRestTransform,
 } from "@/lib/roomieRigPose";
+import { scheduleMascot3DInit } from "@/lib/mascot3dQueue";
 
 const MODEL_URL = "/models/roomie.glb";
 
@@ -210,7 +211,6 @@ function buildStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRende
   addSoftbox([0.0, 2.5, -2.5], [0.0, 1.08, 0.0], 2.8, 1.4, 0.75, 0.82, 1.0, 5.0);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
   const target = pmrem.fromScene(envScene, 0.025);
   pmrem.dispose();
 
@@ -608,6 +608,8 @@ export interface RoomieMascot3DProps {
   resetOrbitTick?: number;
   /** Invocato su click pulito (senza trascinamento) quando `orbitable` è attivo. */
   onInteract?: () => void;
+  /** Mette in pausa il loop RAF senza smontare il renderer. */
+  paused?: boolean;
   className?: string;
 }
 
@@ -622,6 +624,7 @@ export function RoomieMascot3D({
   orbitable = false,
   resetOrbitTick = 0,
   onInteract,
+  paused = false,
   className = "",
 }: RoomieMascot3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -640,6 +643,7 @@ export function RoomieMascot3D({
     animatePreview,
     orbitable,
     onInteract,
+    paused,
   });
   propsRef.current = {
     state,
@@ -651,6 +655,7 @@ export function RoomieMascot3D({
     animatePreview,
     orbitable,
     onInteract,
+    paused,
   };
 
   const orbitRef = useRef({
@@ -690,6 +695,7 @@ export function RoomieMascot3D({
     interactive,
     animatePreview,
     orbitable,
+    paused,
   ]);
 
   useEffect(() => {
@@ -698,48 +704,55 @@ export function RoomieMascot3D({
     if (!container || !canvas) return;
 
     let disposed = false;
-    let renderer: THREE.WebGLRenderer | null = null;
-    let pmremTarget: THREE.WebGLRenderTarget | null = null;
-    let resizeObserver: ResizeObserver | null = null;
-    let intersectionObserver: IntersectionObserver | null = null;
-    let rafId: number | null = null;
-    let isVisible = true;
+    let cleanupScene: (() => void) | null = null;
 
-    const disposableGeometries: THREE.BufferGeometry[] = [];
-    const disposableMaterials: THREE.Material[] = [];
-    const disposableTextures: THREE.Texture[] = [];
+    // Kick off GLB fetch/parse immediately while WebGL init waits for its frame slot.
+    const gltfPromise = loadRoomieGltf();
 
-    const trackGeom = <T extends THREE.BufferGeometry>(g: T): T => {
-      disposableGeometries.push(g);
-      return g;
-    };
-    const trackMat = <T extends THREE.Material>(m: T): T => {
-      disposableMaterials.push(m);
-      return m;
-    };
-    const trackTex = <T extends THREE.Texture>(t: T): T => {
-      disposableTextures.push(t);
-      return t;
-    };
+    const cancelInit = scheduleMascot3DInit(() => {
+      if (disposed) return;
 
-    const reducedMotionQuery =
-      typeof window !== "undefined" && typeof window.matchMedia === "function"
-        ? window.matchMedia("(prefers-reduced-motion: reduce)")
-        : null;
+      let renderer: THREE.WebGLRenderer | null = null;
+      let pmremTarget: THREE.WebGLRenderTarget | null = null;
+      let resizeObserver: ResizeObserver | null = null;
+      let intersectionObserver: IntersectionObserver | null = null;
+      let rafId: number | null = null;
+      let isVisible = true;
 
-    try {
-      renderer = new THREE.WebGLRenderer({
-        canvas,
-        alpha: true,
-        antialias: true,
-        powerPreference: "low-power",
-      });
-    } catch {
-      setFallback(true);
-      return;
-    }
+      const disposableGeometries: THREE.BufferGeometry[] = [];
+      const disposableMaterials: THREE.Material[] = [];
+      const disposableTextures: THREE.Texture[] = [];
 
-    const activeRenderer = renderer;
+      const trackGeom = <T extends THREE.BufferGeometry>(g: T): T => {
+        disposableGeometries.push(g);
+        return g;
+      };
+      const trackMat = <T extends THREE.Material>(m: T): T => {
+        disposableMaterials.push(m);
+        return m;
+      };
+      const trackTex = <T extends THREE.Texture>(t: T): T => {
+        disposableTextures.push(t);
+        return t;
+      };
+
+      const reducedMotionQuery =
+        typeof window !== "undefined" && typeof window.matchMedia === "function"
+          ? window.matchMedia("(prefers-reduced-motion: reduce)")
+          : null;
+
+      try {
+        renderer = new THREE.WebGLRenderer({
+          canvas,
+          alpha: true,
+          antialias: true,
+        });
+      } catch {
+        setFallback(true);
+        return;
+      }
+
+      const activeRenderer = renderer;
     activeRenderer.setClearColor(0x000000, 0);
     activeRenderer.outputColorSpace = THREE.SRGBColorSpace;
     activeRenderer.toneMapping = THREE.AgXToneMapping;
@@ -840,7 +853,8 @@ export function RoomieMascot3D({
     const syncSize = () => {
       const w = Math.max(2, container.clientWidth);
       const h = Math.max(2, container.clientHeight);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const maxDpr = propsRef.current.orbitable || w > 160 ? 2 : 1.5;
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       activeRenderer.setPixelRatio(dpr);
       activeRenderer.setSize(w, h, false);
       camera.aspect = w / h;
@@ -1070,7 +1084,7 @@ export function RoomieMascot3D({
     const curVisor = new THREE.Color(0x05070e);
     const tgtColor = new THREE.Color();
 
-    let lastTime = performance.now();
+    let lastRenderTime = performance.now();
     let elapsed = 0;
     let nextBlinkAt = 2.6 + Math.random() * 2.8;
     let blinkProgress = 0;
@@ -1358,6 +1372,7 @@ export function RoomieMascot3D({
       const reduceMotion = Boolean(reducedMotionQuery?.matches);
       return (
         !disposed &&
+        !p.paused &&
         isVisible &&
         !document.hidden &&
         !reduceMotion &&
@@ -1368,18 +1383,28 @@ export function RoomieMascot3D({
     const tick = (now: number) => {
       rafId = null;
       if (!shouldKeepRunning() || !modelRoot) return;
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-      lastTime = now;
-      updateScene(dt);
-      activeRenderer.render(scene, camera);
+      const p = propsRef.current;
+      const minIntervalMs = p.orbitable && orbitRef.current.dragging ? 16 : 33;
+      const elapsedSinceRender = now - lastRenderTime;
+      if (elapsedSinceRender >= minIntervalMs) {
+        const dt = Math.min(0.06, Math.max(0.001, elapsedSinceRender / 1000));
+        lastRenderTime = now;
+        updateScene(dt);
+        activeRenderer.render(scene, camera);
+      }
       rafId = window.requestAnimationFrame(tick);
     };
 
     const startOrRender = () => {
       if (disposed || !modelRoot) return;
+      const p = propsRef.current;
+      if (p.paused || !isVisible || document.hidden) {
+        stopLoop();
+        return;
+      }
       if (shouldKeepRunning()) {
         if (rafId === null) {
-          lastTime = performance.now();
+          lastRenderTime = performance.now();
           rafId = window.requestAnimationFrame(tick);
         }
       } else {
@@ -1417,7 +1442,7 @@ export function RoomieMascot3D({
       resizeObserver.observe(container);
     }
 
-    loadRoomieGltf()
+    gltfPromise
       .then((gltf) => {
         if (disposed) return;
         const cloned = gltf.scene.clone(true);
@@ -1598,26 +1623,37 @@ export function RoomieMascot3D({
         if (!disposed) setFallback(true);
       });
 
+      cleanupScene = () => {
+        triggerRenderRef.current = null;
+        stopLoop();
+        window.removeEventListener("mousemove", handleMouseMove);
+        container.removeEventListener("pointerdown", handlePointerDown);
+        container.removeEventListener("pointermove", handlePointerMove);
+        container.removeEventListener("pointerup", handlePointerUp);
+        container.removeEventListener("pointercancel", handlePointerUp);
+        container.removeEventListener("wheel", handleWheel);
+        container.removeEventListener("dblclick", handleDoubleClick);
+        document.removeEventListener("visibilitychange", handleVisibility);
+        canvas.removeEventListener("webglcontextlost", handleContextLost);
+        resizeObserver?.disconnect();
+        intersectionObserver?.disconnect();
+        for (const g of disposableGeometries) g.dispose();
+        for (const m of disposableMaterials) m.dispose();
+        for (const t of disposableTextures) t.dispose();
+        pmremTarget?.dispose();
+        activeRenderer.dispose();
+        try {
+          activeRenderer.forceContextLoss();
+        } catch {
+          // ignore if context was already lost
+        }
+      };
+    });
+
     return () => {
       disposed = true;
-      triggerRenderRef.current = null;
-      stopLoop();
-      window.removeEventListener("mousemove", handleMouseMove);
-      container.removeEventListener("pointerdown", handlePointerDown);
-      container.removeEventListener("pointermove", handlePointerMove);
-      container.removeEventListener("pointerup", handlePointerUp);
-      container.removeEventListener("pointercancel", handlePointerUp);
-      container.removeEventListener("wheel", handleWheel);
-      container.removeEventListener("dblclick", handleDoubleClick);
-      document.removeEventListener("visibilitychange", handleVisibility);
-      canvas.removeEventListener("webglcontextlost", handleContextLost);
-      resizeObserver?.disconnect();
-      intersectionObserver?.disconnect();
-      for (const g of disposableGeometries) g.dispose();
-      for (const m of disposableMaterials) m.dispose();
-      for (const t of disposableTextures) t.dispose();
-      pmremTarget?.dispose();
-      activeRenderer.dispose();
+      cancelInit();
+      cleanupScene?.();
     };
   }, []);
 
@@ -1629,13 +1665,19 @@ export function RoomieMascot3D({
       className={`roomie-3d-stage${orbitable ? " is-orbitable" : ""}${dragging ? " is-dragging" : ""}${isFullAuto ? " is-full-auto" : ""}${ready && !fallback ? " is-ready" : ""} ${className}`.trim()}
       aria-hidden="true"
     >
-      <img
-        src="/roomie-icon.png"
-        alt=""
-        className={`roomie-mascot-fallback${ready && !fallback ? " is-hidden" : ""}`}
-        draggable={false}
-      />
       {!fallback && (
+        <div className={`roomie-mascot-loader${ready ? " is-hidden" : ""}`}>
+          <span className="roomie-mascot-spinner" />
+        </div>
+      )}
+      {fallback ? (
+        <img
+          src="/roomie-icon.png"
+          alt=""
+          className="roomie-mascot-fallback"
+          draggable={false}
+        />
+      ) : (
         <canvas
           ref={canvasRef}
           className={`roomie-3d-canvas${ready ? " is-ready" : ""}`}

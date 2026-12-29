@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { mergeBackendDrawerState } from "@/hooks/useDrawerLifecycle";
+import {
+  mergeBackendDrawerState,
+  resolveDrawerContentSuspended,
+} from "@/hooks/useDrawerLifecycle";
 import type { DrawerState } from "@/types";
 
 const baseState: DrawerState = {
@@ -42,5 +45,35 @@ describe("mergeBackendDrawerState", () => {
     expect(merged.permissionProfile).toBe("full_auto");
     expect(merged.status).toBe("running");
     expect(merged.pendingApprovals).toBe(2);
+  });
+});
+
+describe("resolveDrawerContentSuspended", () => {
+  it("keeps content suspended on initial closed state and while opening from closed", () => {
+    expect(resolveDrawerContentSuspended(true, "closed", false)).toBe(true);
+    expect(resolveDrawerContentSuspended(true, "opening", false)).toBe(true);
+  });
+
+  it("reveals content once open settles", () => {
+    expect(resolveDrawerContentSuspended(true, "open", false)).toBe(false);
+    expect(resolveDrawerContentSuspended(false, "open", false)).toBe(false);
+  });
+
+  it("keeps content visible during closing and suspends once closed settles", () => {
+    expect(resolveDrawerContentSuspended(false, "closing", false)).toBe(false);
+    expect(resolveDrawerContentSuspended(false, "closed", false)).toBe(true);
+  });
+
+  it("keeps content visible if reopened mid-close", () => {
+    const duringClose = resolveDrawerContentSuspended(false, "closing", false);
+    expect(duringClose).toBe(false);
+    expect(resolveDrawerContentSuspended(duringClose, "opening", false)).toBe(false);
+  });
+
+  it("always keeps content unsuspended in normal window mode", () => {
+    expect(resolveDrawerContentSuspended(true, "closed", true)).toBe(false);
+    expect(resolveDrawerContentSuspended(true, "opening", true)).toBe(false);
+    expect(resolveDrawerContentSuspended(true, "closing", true)).toBe(false);
+    expect(resolveDrawerContentSuspended(false, "open", true)).toBe(false);
   });
 });

@@ -1,10 +1,13 @@
 import {
+  lazy,
+  Suspense,
+  useCallback,
   useEffect,
   useRef,
   useState,
   type CSSProperties,
 } from "react";
-import { lazy, Suspense, useCallback } from "react";
+import { useDrawerSurface } from "@/lib/drawerSurface";
 import { formatMessage, useI18n } from "@/lib/i18n";
 import type {
   DrawerActivityStatus,
@@ -183,6 +186,10 @@ interface BitMascotProps {
   compact?: boolean;
   /** Abilita eye-tracking, blink e reazioni al click (solo per il corpo principale). */
   interactive?: boolean;
+  /** Sospende/smonta il renderer 3D mostrando una rotellina di caricamento. */
+  suspended?: boolean;
+  /** Mette in pausa animazioni e loop RAF senza smontare il renderer. */
+  paused?: boolean;
   className?: string;
 }
 
@@ -195,9 +202,14 @@ export function BitMascot({
   animatePreview = false,
   compact = false,
   interactive = false,
+  suspended,
+  paused,
   className = "",
 }: BitMascotProps) {
   const { t } = useI18n();
+  const surface = useDrawerSurface();
+  const isSuspended = suspended ?? surface.suspended;
+  const isPaused = paused ?? surface.paused;
   const [gaze, setGaze] = useState({ x: 0, y: 0 });
   const [isBlinking, setIsBlinking] = useState(false);
   const [frameIndex, setFrameIndex] = useState(0);
@@ -239,6 +251,8 @@ export function BitMascot({
     if (
       compact ||
       is3DMascot ||
+      isSuspended ||
+      isPaused ||
       (!interactive && !animatePreview) ||
       !activeFrames ||
       activeFrames.length <= 1
@@ -269,11 +283,13 @@ export function BitMascot({
     compact,
     interactive,
     is3DMascot,
+    isPaused,
+    isSuspended,
   ]);
 
   // Eye-tracking on-demand solo per mascotte 2D interactive.
   useEffect(() => {
-    if (!interactive || is3DMascot) {
+    if (!interactive || is3DMascot || isSuspended || isPaused) {
       lastPointerRef.current = null;
       targetGazeRef.current = { x: 0, y: 0 };
       currentGazeRef.current = { x: 0, y: 0 };
@@ -347,11 +363,11 @@ export function BitMascot({
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [interactive, is3DMascot]);
+  }, [interactive, is3DMascot, isPaused, isSuspended]);
 
   // Battito di ciglia naturale (solo per mascotte 2D interactive o animatePreview).
   useEffect(() => {
-    if ((!interactive && !animatePreview) || is3DMascot) {
+    if ((!interactive && !animatePreview) || is3DMascot || isSuspended || isPaused) {
       setIsBlinking(false);
       return;
     }
@@ -378,7 +394,7 @@ export function BitMascot({
       window.clearTimeout(blinkTimer);
       window.clearTimeout(openTimer);
     };
-  }, [animatePreview, interactive, is3DMascot]);
+  }, [animatePreview, interactive, is3DMascot, isPaused, isSuspended]);
 
   const handleInteract = useCallback(() => {
     if (!interactive) return;
@@ -406,7 +422,9 @@ export function BitMascot({
   const py = isThinking ? -1 : gaze.y;
 
   const motionName: MascotMotionPreset =
-    compact || (!interactive && !animatePreview) ? "none" : active2DAnim.motion;
+    compact || isSuspended || isPaused || (!interactive && !animatePreview)
+      ? "none"
+      : active2DAnim.motion;
   const animClass = motionName === "none" ? "" : `bit-mascot-motion-${motionName}`;
   const animStyle: CSSProperties | undefined =
     motionName === "none"
@@ -451,26 +469,18 @@ export function BitMascot({
     ? t.mascot.emotion[effectiveEmotion]
     : t.mascot.status[state];
 
-  const default3dFallback = (
+  const loadingStage = (
     <div
       className={`roomie-3d-stage${isFullAuto ? " is-full-auto" : ""} ${className}`.trim()}
-      aria-hidden={interactive ? true : undefined}
-      aria-label={
-        interactive
-          ? undefined
-          : formatMessage(t.mascot.ariaLabel, {
-              name: labelName,
-              status: statusLabel,
-            })
-      }
-      role={interactive ? undefined : "img"}
+      aria-label={interactive ? t.mascot.loadingAriaLabel : formatMessage(t.mascot.ariaLabel, {
+        name: labelName,
+        status: statusLabel,
+      })}
+      role="status"
     >
-      <img
-        src="/roomie-icon.png"
-        alt=""
-        className="roomie-mascot-fallback"
-        draggable={false}
-      />
+      <div className="roomie-mascot-loader" aria-hidden="true">
+        <span className="roomie-mascot-spinner" />
+      </div>
     </div>
   );
 
@@ -505,8 +515,10 @@ export function BitMascot({
       );
     }
 
-    const mascot3d = (
-      <Suspense fallback={default3dFallback}>
+    const mascot3d = isSuspended ? (
+      loadingStage
+    ) : (
+      <Suspense fallback={loadingStage}>
         <RoomieMascot3D
           state={state}
           harnessId={harnessId}
@@ -514,6 +526,7 @@ export function BitMascot({
           framing={framing}
           interactive={interactive}
           animatePreview={animatePreview}
+          paused={isPaused}
           className={className}
         />
       </Suspense>
@@ -583,8 +596,10 @@ export function BitMascot({
       );
     }
 
-    const custom3dNode = (
-      <Suspense fallback={default3dFallback}>
+    const custom3dNode = isSuspended ? (
+      loadingStage
+    ) : (
+      <Suspense fallback={loadingStage}>
         <CustomMascot3D
           mascot={mascot}
           state={state}
@@ -593,6 +608,7 @@ export function BitMascot({
           framing={framing}
           interactive={interactive}
           animatePreview={animatePreview}
+          paused={isPaused}
           className={className}
         />
       </Suspense>

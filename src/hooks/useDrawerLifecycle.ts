@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -14,6 +15,23 @@ import type { DrawerSettings, DrawerState, PermissionProfile } from "@/types";
 export const MIN_WIDTH_PERCENT = 35;
 export const MAX_WIDTH_PERCENT = 70;
 export const MIN_DRAWER_WIDTH_PX = 640;
+
+export type DrawerPhase = "closed" | "opening" | "open" | "closing";
+
+export const DRAWER_OPEN_SETTLE_FALLBACK_MS = 280;
+export const DRAWER_CLOSE_SETTLE_FALLBACK_MS = 220;
+export const DRAWER_INITIAL_OPEN_SETTLE_MS = 100;
+
+export function resolveDrawerContentSuspended(
+  prevSuspended: boolean,
+  phase: DrawerPhase,
+  isNormalWindow: boolean,
+): boolean {
+  if (isNormalWindow) return false;
+  if (phase === "open") return false;
+  if (phase === "closed") return true;
+  return prevSuspended;
+}
 
 export function clampWidthPercent(value: number): number {
   return Math.min(MAX_WIDTH_PERCENT, Math.max(MIN_WIDTH_PERCENT, Math.round(value)));
@@ -99,9 +117,28 @@ export function useDrawerLifecycle({
   const [resizeSide, setResizeSide] = useState<"left" | "right" | "bottom" | null>(
     null,
   );
+  const [drawerPhase, setDrawerPhase] = useState<DrawerPhase>(() =>
+    drawerState.isNormalWindow
+      ? "open"
+      : drawerState.isOpen
+        ? "opening"
+        : "closed",
+  );
+  const [contentSuspended, setContentSuspended] = useState<boolean>(
+    () => !drawerState.isNormalWindow,
+  );
+  const [hasSettledOpenOnce, setHasSettledOpenOnce] = useState<boolean>(() =>
+    Boolean(drawerState.isNormalWindow),
+  );
   const hoverTimerRef = useRef<number | null>(null);
   const collapseTimerRef = useRef<number | null>(null);
-  const focusTimerRef = useRef<number | null>(null);
+  const phaseTimerRef = useRef<number | null>(null);
+  const prevIsOpenRef = useRef<boolean>(drawerState.isOpen);
+  const isInitialMountRef = useRef<boolean>(true);
+  const hasSettledOpenOnceRef = useRef<boolean>(Boolean(drawerState.isNormalWindow));
+  const pendingFocusComposerRef = useRef<boolean>(false);
+  const drawerPhaseRef = useRef<DrawerPhase>(drawerPhase);
+  drawerPhaseRef.current = drawerPhase;
   const resizeStartRef = useRef<{
     side: "left" | "right" | "bottom";
     startX: number;
@@ -120,17 +157,179 @@ export function useDrawerLifecycle({
       window.clearTimeout(collapseTimerRef.current);
       collapseTimerRef.current = null;
     }
-    if (focusTimerRef.current !== null) {
-      window.clearTimeout(focusTimerRef.current);
-      focusTimerRef.current = null;
-    }
   };
 
   useEffect(() => {
     return () => {
       clearTimers();
+      if (phaseTimerRef.current !== null) {
+        window.clearTimeout(phaseTimerRef.current);
+        phaseTimerRef.current = null;
+      }
     };
   }, []);
+
+  useEffect(() => {
+    const clearPhaseTimer = () => {
+      if (phaseTimerRef.current !== null) {
+        window.clearTimeout(phaseTimerRef.current);
+        phaseTimerRef.current = null;
+      }
+    };
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const settleOpen = () => {
+      clearPhaseTimer();
+      hasSettledOpenOnceRef.current = true;
+      setHasSettledOpenOnce(true);
+      setDrawerPhase("open");
+      setContentSuspended(false);
+    };
+
+    const settleClosed = () => {
+      clearPhaseTimer();
+      setDrawerPhase("closed");
+      setContentSuspended(true);
+    };
+
+    if (drawerState.isNormalWindow) {
+      isInitialMountRef.current = false;
+      prevIsOpenRef.current = true;
+      settleOpen();
+      return;
+    }
+
+    const shellEl = drawerShellRef.current;
+
+    if (isInitialMountRef.current) {
+      isInitialMountRef.current = false;
+      prevIsOpenRef.current = drawerState.isOpen;
+      if (!drawerState.isOpen) {
+        settleClosed();
+        return;
+      }
+      if (!tauriConnected || reducedMotion) {
+        settleOpen();
+        return;
+      }
+      setDrawerPhase("opening");
+      phaseTimerRef.current = window.setTimeout(
+        settleOpen,
+        DRAWER_INITIAL_OPEN_SETTLE_MS,
+      );
+      return clearPhaseTimer;
+    }
+
+    const wasOpen = prevIsOpenRef.current;
+    prevIsOpenRef.current = drawerState.isOpen;
+
+    if (wasOpen === drawerState.isOpen) {
+      return;
+    }
+
+    clearPhaseTimer();
+
+    if (drawerState.isOpen) {
+      pendingFocusComposerRef.current = true;
+      if (reducedMotion) {
+        settleOpen();
+        return;
+      }
+      setDrawerPhase("opening");
+      setContentSuspended((prev) =>
+        resolveDrawerContentSuspended(prev, "opening", false),
+      );
+      const onTransitionEnd = (e: TransitionEvent) => {
+        if (e.target === shellEl && e.propertyName === "transform") {
+          settleOpen();
+        }
+      };
+      shellEl?.addEventListener("transitionend", onTransitionEnd);
+      phaseTimerRef.current = window.setTimeout(
+        settleOpen,
+        DRAWER_OPEN_SETTLE_FALLBACK_MS,
+      );
+      return () => {
+        clearPhaseTimer();
+        shellEl?.removeEventListener("transitionend", onTransitionEnd);
+      };
+    }
+
+    // Closing transition
+    pendingFocusComposerRef.current = false;
+    if (!hasSettledOpenOnceRef.current || reducedMotion) {
+      settleClosed();
+      return;
+    }
+    setDrawerPhase("closing");
+    setContentSuspended((prev) =>
+      resolveDrawerContentSuspended(prev, "closing", false),
+    );
+    const onTransitionEnd = (e: TransitionEvent) => {
+      if (e.target === shellEl && e.propertyName === "transform") {
+        settleClosed();
+      }
+    };
+    shellEl?.addEventListener("transitionend", onTransitionEnd);
+    phaseTimerRef.current = window.setTimeout(
+      settleClosed,
+      DRAWER_CLOSE_SETTLE_FALLBACK_MS,
+    );
+    return () => {
+      clearPhaseTimer();
+      shellEl?.removeEventListener("transitionend", onTransitionEnd);
+    };
+  }, [
+    drawerState.isOpen,
+    drawerState.isNormalWindow,
+    tauriConnected,
+    drawerShellRef,
+  ]);
+
+  const requestComposerFocus = useCallback(() => {
+    if (drawerState.isNormalWindow || drawerPhaseRef.current === "open") {
+      window.requestAnimationFrame(() => {
+        inputRef.current?.focus({ preventScroll: true });
+      });
+      return;
+    }
+    pendingFocusComposerRef.current = true;
+  }, [drawerState.isNormalWindow, inputRef]);
+
+  useEffect(() => {
+    if (drawerPhase === "open") {
+      if (pendingFocusComposerRef.current) {
+        pendingFocusComposerRef.current = false;
+        inputRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (drawerPhase !== "opening") {
+      return;
+    }
+    const onKeyDownCapture = (e: KeyboardEvent) => {
+      if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.querySelector('[data-roomie-modal-open="true"]')) return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        (active instanceof HTMLElement && active.isContentEditable)
+      ) {
+        return;
+      }
+      pendingFocusComposerRef.current = false;
+      inputRef.current?.focus({ preventScroll: true });
+    };
+    window.addEventListener("keydown", onKeyDownCapture, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDownCapture, true);
+    };
+  }, [drawerPhase, inputRef]);
 
   useEffect(() => {
     if (drawerState.isFullscreenSuppressed && hoverTimerRef.current !== null) {
@@ -151,14 +350,11 @@ export function useDrawerLifecycle({
 
   const handleOpen = async () => {
     clearTimers();
+    pendingFocusComposerRef.current = true;
     setDrawerState((prev) => (prev.isOpen ? prev : { ...prev, isOpen: true }));
     if (!tauriConnected) {
       return;
     }
-    focusTimerRef.current = window.setTimeout(() => {
-      focusTimerRef.current = null;
-      inputRef.current?.focus({ preventScroll: true });
-    }, 40);
     try {
       const next = await ipc.setDrawerOpen(true);
       setDrawerState((prev) => mergeBackendDrawerState(prev, next));
@@ -412,9 +608,20 @@ export function useDrawerLifecycle({
     }
   };
 
+  const isDrawerSettledOpen = drawerPhase === "open";
+  const isDrawerAnimating = drawerPhase === "opening" || drawerPhase === "closing";
+  const isDrawerClosed = drawerPhase === "closed";
+
   return {
     isResizing,
     resizeSide,
+    drawerPhase,
+    isDrawerSettledOpen,
+    isDrawerAnimating,
+    isDrawerClosed,
+    contentSuspended,
+    hasSettledOpenOnce,
+    requestComposerFocus,
     clearTimers,
     handleOpen,
     handleCollapse,

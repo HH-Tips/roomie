@@ -11,6 +11,7 @@ import {
   type BitMascotState,
 } from "@/components/BitMascot";
 import { ipc } from "@/lib/ipc";
+import { scheduleMascot3DInit } from "@/lib/mascot3dQueue";
 import type {
   Mascot3DAnimation,
   MascotDefinition,
@@ -165,6 +166,7 @@ export interface CustomMascot3DProps {
   orbitable?: boolean;
   resetOrbitTick?: number;
   onInteract?: () => void;
+  paused?: boolean;
   className?: string;
 }
 
@@ -180,6 +182,7 @@ export function CustomMascot3D({
   orbitable = false,
   resetOrbitTick = 0,
   onInteract,
+  paused = false,
   className = "",
 }: CustomMascot3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -199,6 +202,7 @@ export function CustomMascot3D({
     animatePreview,
     orbitable,
     onInteract,
+    paused,
   });
   propsRef.current = {
     mascot,
@@ -211,6 +215,7 @@ export function CustomMascot3D({
     animatePreview,
     orbitable,
     onInteract,
+    paused,
   };
 
   const orbitRef = useRef({
@@ -251,6 +256,7 @@ export function CustomMascot3D({
     interactive,
     animatePreview,
     orbitable,
+    paused,
   ]);
 
   const glbHash = mascot.model3d?.glbHash;
@@ -261,34 +267,39 @@ export function CustomMascot3D({
     if (!container || !canvas) return;
 
     let disposed = false;
+    let cleanupScene: (() => void) | null = null;
     setReady(false);
     setFallback(false);
 
-    let renderer: THREE.WebGLRenderer | null = null;
-    let pmremTarget: THREE.WebGLRenderTarget | null = null;
-    let resizeObserver: ResizeObserver | null = null;
-    let intersectionObserver: IntersectionObserver | null = null;
-    let rafId: number | null = null;
-    let isVisible = true;
+    const gltfPromise = loadCustomMascotGltf(mascot.id, glbHash);
 
-    const reducedMotionQuery =
-      typeof window !== "undefined" && typeof window.matchMedia === "function"
-        ? window.matchMedia("(prefers-reduced-motion: reduce)")
-        : null;
+    const cancelInit = scheduleMascot3DInit(() => {
+      if (disposed) return;
 
-    try {
-      renderer = new THREE.WebGLRenderer({
-        canvas,
-        alpha: true,
-        antialias: true,
-        powerPreference: "low-power",
-      });
-    } catch {
-      setFallback(true);
-      return;
-    }
+      let renderer: THREE.WebGLRenderer | null = null;
+      let pmremTarget: THREE.WebGLRenderTarget | null = null;
+      let resizeObserver: ResizeObserver | null = null;
+      let intersectionObserver: IntersectionObserver | null = null;
+      let rafId: number | null = null;
+      let isVisible = true;
 
-    const activeRenderer = renderer;
+      const reducedMotionQuery =
+        typeof window !== "undefined" && typeof window.matchMedia === "function"
+          ? window.matchMedia("(prefers-reduced-motion: reduce)")
+          : null;
+
+      try {
+        renderer = new THREE.WebGLRenderer({
+          canvas,
+          alpha: true,
+          antialias: true,
+        });
+      } catch {
+        setFallback(true);
+        return;
+      }
+
+      const activeRenderer = renderer;
     activeRenderer.setClearColor(0x000000, 0);
     activeRenderer.outputColorSpace = THREE.SRGBColorSpace;
     activeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -349,7 +360,8 @@ export function CustomMascot3D({
     const syncSize = () => {
       const w = Math.max(2, container.clientWidth);
       const h = Math.max(2, container.clientHeight);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const maxDpr = propsRef.current.orbitable || w > 160 ? 2 : 1.5;
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       activeRenderer.setPixelRatio(dpr);
       activeRenderer.setSize(w, h, false);
       camera.aspect = w / h;
@@ -477,7 +489,7 @@ export function CustomMascot3D({
     const curAccent = new THREE.Color(getBitHarnessAccent(propsRef.current.harnessId).accent);
     const tgtAccent = new THREE.Color();
 
-    let lastTime = performance.now();
+    let lastRenderTime = performance.now();
     let elapsed = 0;
     let nextBlinkAt = 2.8 + Math.random() * 2.8;
     let lastFraming = propsRef.current.framing;
@@ -638,6 +650,7 @@ export function CustomMascot3D({
       const reduceMotion = Boolean(reducedMotionQuery?.matches);
       return (
         !disposed &&
+        !p.paused &&
         isVisible &&
         !document.hidden &&
         !reduceMotion &&
@@ -648,18 +661,28 @@ export function CustomMascot3D({
     const tick = (now: number) => {
       rafId = null;
       if (!shouldKeepRunning() || !modelLoaded) return;
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-      lastTime = now;
-      updateScene(dt);
-      activeRenderer.render(scene, camera);
+      const p = propsRef.current;
+      const minIntervalMs = p.orbitable && orbitRef.current.dragging ? 16 : 33;
+      const elapsedSinceRender = now - lastRenderTime;
+      if (elapsedSinceRender >= minIntervalMs) {
+        const dt = Math.min(0.06, Math.max(0.001, elapsedSinceRender / 1000));
+        lastRenderTime = now;
+        updateScene(dt);
+        activeRenderer.render(scene, camera);
+      }
       rafId = window.requestAnimationFrame(tick);
     };
 
     const startOrRender = () => {
       if (disposed || !modelLoaded) return;
+      const p = propsRef.current;
+      if (p.paused || !isVisible || document.hidden) {
+        stopLoop();
+        return;
+      }
       if (shouldKeepRunning()) {
         if (rafId === null) {
-          lastTime = performance.now();
+          lastRenderTime = performance.now();
           rafId = window.requestAnimationFrame(tick);
         }
       } else {
@@ -697,7 +720,7 @@ export function CustomMascot3D({
       resizeObserver.observe(container);
     }
 
-    loadCustomMascotGltf(mascot.id, glbHash)
+    gltfPromise
       .then((gltf) => {
         if (disposed) return;
         const cloned = SkeletonUtils.clone(gltf.scene);
@@ -767,28 +790,39 @@ export function CustomMascot3D({
         if (!disposed) setFallback(true);
       });
 
+      cleanupScene = () => {
+        triggerRenderRef.current = null;
+        stopLoop();
+        mixer?.stopAllAction();
+        if (mixer && clonedRoot) {
+          mixer.uncacheRoot(clonedRoot);
+          clonedRoot = null;
+        }
+        window.removeEventListener("mousemove", handleMouseMove);
+        container.removeEventListener("pointerdown", handlePointerDown);
+        container.removeEventListener("pointermove", handlePointerMove);
+        container.removeEventListener("pointerup", handlePointerUp);
+        container.removeEventListener("pointercancel", handlePointerUp);
+        container.removeEventListener("wheel", handleWheel);
+        container.removeEventListener("dblclick", handleDoubleClick);
+        document.removeEventListener("visibilitychange", handleVisibility);
+        canvas.removeEventListener("webglcontextlost", handleContextLost);
+        resizeObserver?.disconnect();
+        intersectionObserver?.disconnect();
+        pmremTarget?.dispose();
+        activeRenderer.dispose();
+        try {
+          activeRenderer.forceContextLoss();
+        } catch {
+          // ignore if context was already lost
+        }
+      };
+    });
+
     return () => {
       disposed = true;
-      triggerRenderRef.current = null;
-      stopLoop();
-      mixer?.stopAllAction();
-      if (mixer && clonedRoot) {
-        mixer.uncacheRoot(clonedRoot);
-        clonedRoot = null;
-      }
-      window.removeEventListener("mousemove", handleMouseMove);
-      container.removeEventListener("pointerdown", handlePointerDown);
-      container.removeEventListener("pointermove", handlePointerMove);
-      container.removeEventListener("pointerup", handlePointerUp);
-      container.removeEventListener("pointercancel", handlePointerUp);
-      container.removeEventListener("wheel", handleWheel);
-      container.removeEventListener("dblclick", handleDoubleClick);
-      document.removeEventListener("visibilitychange", handleVisibility);
-      canvas.removeEventListener("webglcontextlost", handleContextLost);
-      resizeObserver?.disconnect();
-      intersectionObserver?.disconnect();
-      pmremTarget?.dispose();
-      activeRenderer.dispose();
+      cancelInit();
+      cleanupScene?.();
     };
   }, [mascot.id, glbHash]);
 
@@ -798,6 +832,11 @@ export function CustomMascot3D({
       className={`roomie-3d-stage${orbitable ? " is-orbitable" : ""}${dragging ? " is-dragging" : ""}${ready && !fallback ? " is-ready" : ""} ${className}`.trim()}
       aria-hidden="true"
     >
+      {!fallback && (
+        <div className={`roomie-mascot-loader${ready ? " is-hidden" : ""}`}>
+          <span className="roomie-mascot-spinner" />
+        </div>
+      )}
       {fallback ? (
         <div className="roomie-custom-3d-compact" style={{ background: "#475569" }}>
           <span>3D</span>

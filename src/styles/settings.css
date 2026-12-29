@@ -10,6 +10,22 @@
   background: var(--bg-panel);
 }
 
+.settings-deferred-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.settings-deferred-placeholder {
+  flex: 1 1 auto;
+  min-height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-panel);
+}
+
 /* Left Vertical Navigation Rail */
 .settings-sidebar {
   flex-shrink: 0;

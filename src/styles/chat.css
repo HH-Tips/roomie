@@ -121,7 +121,8 @@
   gap: 18px;
 }
 
-.messages-feed:has(.chat-empty-state) {
+.messages-feed:has(.chat-empty-state),
+.messages-feed:has(.chat-deferred-placeholder) {
   justify-content: safe center;
   padding: 12px 18px 10px;
   gap: 0;
@@ -132,6 +133,23 @@
   max-width: 780px;
   margin-left: auto;
   margin-right: auto;
+}
+
+.messages-feed-list {
+  width: 100%;
+  max-width: 780px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.chat-deferred-placeholder {
+  flex: 1 1 auto;
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .feed-load-older-btn {
@@ -362,6 +380,7 @@
   gap: 10px;
   content-visibility: auto;
   contain-intrinsic-size: 80px;
+  contain: layout style;
   animation: msgEnter 160ms var(--ease-state);
 }
 

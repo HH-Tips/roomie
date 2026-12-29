@@ -127,8 +127,8 @@ import {
   suggestMarkdownFilename,
 } from "@/lib/exportMarkdown";
 import { redactSecrets, scanSecretsLocal } from "@/lib/security";
+import { DrawerSurfaceContext } from "@/lib/drawerSurface";
 import type { PaletteItem } from "@/components/CommandPaletteModal";
-import { OrchestratorConfigModal } from "@/components/OrchestratorConfigModal";
 import type {
   AttachedFileItem,
   ChatMessage,
@@ -200,6 +200,11 @@ const MascotDeleteModal = lazy(() =>
 const CommandPaletteModal = lazy(() =>
   import("@/components/CommandPaletteModal").then((m) => ({
     default: m.CommandPaletteModal,
+  })),
+);
+const OrchestratorConfigModal = lazy(() =>
+  import("@/components/OrchestratorConfigModal").then((m) => ({
+    default: m.OrchestratorConfigModal,
   })),
 );
 
@@ -527,6 +532,12 @@ export function App() {
 
   const {
     resizeSide,
+    isDrawerSettledOpen,
+    isDrawerAnimating,
+    isDrawerClosed,
+    contentSuspended,
+    hasSettledOpenOnce,
+    requestComposerFocus,
     handleOpen,
     handleCollapse,
     handleTogglePin,
@@ -640,14 +651,21 @@ export function App() {
     drawerOpenRef,
   });
 
+  const requestComposerFocusRef = useRef(requestComposerFocus);
+  requestComposerFocusRef.current = requestComposerFocus;
+  const drawerSurfaceValue = useMemo(
+    () => ({ suspended: contentSuspended, paused: isDrawerAnimating }),
+    [contentSuspended, isDrawerAnimating],
+  );
+
   useEffect(() => {
-    drawerOpenRef.current = drawerState.isOpen;
-    if (drawerState.isOpen && activeThread.unread) {
+    drawerOpenRef.current = isDrawerSettledOpen;
+    if (isDrawerSettledOpen && activeThread.unread) {
       setHistory((prev) =>
         prev.map((h) => (h.id === activeThread.id && h.unread ? { ...h, unread: false } : h)),
       );
     }
-  }, [drawerState.isOpen, activeThread.id, activeThread.unread]);
+  }, [isDrawerSettledOpen, activeThread.id, activeThread.unread]);
 
   useEffect(() => {
     if (typeof document !== "undefined") {
@@ -913,11 +931,11 @@ export function App() {
 
   useEffect(() => {
     if (!tauriConnected || !historyHydratedRef.current) return;
-    if (drawerState.isOpen || sidebarHistoryView === "temporary") {
+    if (isDrawerSettledOpen || sidebarHistoryView === "temporary") {
       void pruneMissingTempSessions();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tauriConnected, drawerState.isOpen, sidebarHistoryView]);
+  }, [tauriConnected, isDrawerSettledOpen, sidebarHistoryView]);
 
   useEffect(() => {
     if (!tauriConnected) {
@@ -1323,7 +1341,7 @@ export function App() {
       .onFocusComposer(() => {
         if (!mounted) return;
         setActiveTab("chat");
-        window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 40);
+        requestComposerFocusRef.current();
       })
       .then((fn) => {
         if (!mounted) {
@@ -1453,8 +1471,8 @@ export function App() {
   }, [pendingApprovalsCount, history]);
 
   const SCROLL_BOTTOM_THRESHOLD_PX = 48;
-  const INITIAL_VISIBLE_MESSAGES = 40;
-  const VISIBLE_MESSAGES_STEP = 30;
+  const INITIAL_VISIBLE_MESSAGES = 20;
+  const VISIBLE_MESSAGES_STEP = 25;
   const AUTO_EXPAND_TOP_THRESHOLD_PX = 96;
 
   const visibleCount =
@@ -1616,6 +1634,7 @@ export function App() {
     el.scrollHeight - el.scrollTop - el.clientHeight <= SCROLL_BOTTOM_THRESHOLD_PX;
 
   const handleFeedScroll = () => {
+    if (contentSuspended) return;
     const el = feedRef.current;
     if (!el) return;
     const currentTop = el.scrollTop;
@@ -1682,8 +1701,27 @@ export function App() {
     }
   }, [activeThread.id]);
 
+  useLayoutEffect(() => {
+    if (contentSuspended || activeTab !== "chat") return;
+    const el = feedRef.current;
+    if (!el) return;
+    const saved = scrollStateByThreadRef.current[activeThread.id];
+    if (!saved || saved.pinnedToBottom) {
+      el.scrollTop = el.scrollHeight;
+      lastFeedScrollTopRef.current = el.scrollTop;
+      isPinnedToBottomRef.current = true;
+      setShowScrollToBottom(false);
+    } else {
+      el.scrollTop = saved.scrollTop;
+      lastFeedScrollTopRef.current = el.scrollTop;
+      isPinnedToBottomRef.current = false;
+      setShowScrollToBottom(!isFeedNearBottom(el));
+    }
+  }, [contentSuspended, activeTab, activeThread.id]);
+
   const lastMessage = activeThread.messages[activeThread.messages.length - 1];
   useEffect(() => {
+    if (contentSuspended) return;
     const el = feedRef.current;
     if (!el) return;
     if (pendingPrependAdjustRef.current) return;
@@ -1701,6 +1739,7 @@ export function App() {
       }
     }
   }, [
+    contentSuspended,
     activeThread.id,
     activeThread.messages.length,
     lastMessage?.content,
@@ -3150,6 +3189,117 @@ export function App() {
     [],
   );
 
+  const approvePlanRef = useRef(handleApproveOrchestratorPlan);
+  approvePlanRef.current = handleApproveOrchestratorPlan;
+  const rejectPlanRef = useRef(handleRejectOrchestratorPlan);
+  rejectPlanRef.current = handleRejectOrchestratorPlan;
+  const stableApprovePlan = useCallback((messageId: string, planId: string) => {
+    void approvePlanRef.current(messageId, planId);
+  }, []);
+  const stableRejectPlan = useCallback((messageId: string, planId: string) => {
+    void rejectPlanRef.current(messageId, planId);
+  }, []);
+
+  const applyFavoritePresetRef = useRef(applyFavoritePreset);
+  applyFavoritePresetRef.current = applyFavoritePreset;
+  const stableApplyFavorite = useCallback((fav: PinnedFavorite) => {
+    applyFavoritePresetRef.current(fav);
+  }, []);
+  const removeFavoriteRef = useRef(handleRemoveFavorite);
+  removeFavoriteRef.current = handleRemoveFavorite;
+  const stableRemoveFavorite = useCallback((id: string) => {
+    void removeFavoriteRef.current(id);
+  }, []);
+  const selectRecentCwdRef = useRef(handleSelectRecentCwd);
+  selectRecentCwdRef.current = handleSelectRecentCwd;
+  const stableSelectCwd = useCallback((nextCwd: string) => {
+    selectRecentCwdRef.current(nextCwd);
+  }, []);
+  const togglePinCwdRef = useRef(handleTogglePinCwd);
+  togglePinCwdRef.current = handleTogglePinCwd;
+  const stableTogglePinCwd = useCallback((path: string, pinned: boolean) => {
+    void togglePinCwdRef.current(path, pinned);
+  }, []);
+  const removeRecentCwdRef = useRef(handleRemoveRecentCwd);
+  removeRecentCwdRef.current = handleRemoveRecentCwd;
+  const stableRemoveRecentCwd = useCallback((path: string) => {
+    void removeRecentCwdRef.current(path);
+  }, []);
+  const changeCwdRef = useRef(handleChangeCwd);
+  changeCwdRef.current = handleChangeCwd;
+  const stableChangeCwd = useCallback(() => {
+    void changeCwdRef.current();
+  }, []);
+  const stableCopyCwd = useCallback(() => {
+    const targetCwd = activeCwdRef.current || defaultCwdRef.current;
+    if (!targetCwd || !navigator.clipboard?.writeText) return;
+    void navigator.clipboard
+      .writeText(targetCwd)
+      .then(() => {
+        setCwdCopied(true);
+        flashNotice(getTranslations(languageRef.current).app.cwdCopiedNotice);
+        if (cwdCopyTimerRef.current !== null) {
+          window.clearTimeout(cwdCopyTimerRef.current);
+        }
+        cwdCopyTimerRef.current = window.setTimeout(() => {
+          setCwdCopied(false);
+          cwdCopyTimerRef.current = null;
+        }, 1600);
+      })
+      .catch(() => undefined);
+  }, [flashNotice]);
+  const selectHarnessRef = useRef(handleSelectHarness);
+  selectHarnessRef.current = handleSelectHarness;
+  const stableSelectHarness = useCallback((harnessId: string) => {
+    selectHarnessRef.current(harnessId);
+  }, []);
+  const stableOpenOrchestratorConfig = useCallback(() => {
+    setOrchestratorModalOpen(true);
+  }, []);
+  const newChatRef = useRef(handleNewChat);
+  newChatRef.current = handleNewChat;
+  const stableNewChat = useCallback(() => {
+    setSidebarHistoryView("saved");
+    newChatRef.current();
+  }, []);
+  const newTempChatRef = useRef(handleNewTemporaryChat);
+  newTempChatRef.current = handleNewTemporaryChat;
+  const stableNewTempChat = useCallback(() => {
+    setSidebarHistoryView("temporary");
+    void newTempChatRef.current();
+  }, []);
+  const saveTempSessionRef = useRef(handleSaveTemporarySession);
+  saveTempSessionRef.current = handleSaveTemporarySession;
+  const stableSaveTempChat = useCallback((id: string) => {
+    saveTempSessionRef.current(id);
+    setSidebarHistoryView("saved");
+  }, []);
+  const forkSessionRef = useRef(handleForkSession);
+  forkSessionRef.current = handleForkSession;
+  const stableForkChat = useCallback((id: string) => {
+    void forkSessionRef.current(id);
+  }, []);
+  const stableCanForkHarness = useCallback((hid: string) => {
+    return (
+      hid !== ORCHESTRATOR_HARNESS_ID &&
+      Boolean(
+        harnessesRef.current.find((h) => h.id === hid)?.capabilities.session
+          .fork,
+      )
+    );
+  }, []);
+  const exportMarkdownRef = useRef(handleExportThreadMarkdown);
+  exportMarkdownRef.current = handleExportThreadMarkdown;
+  const stableExportChat = useCallback((id: string) => {
+    exportMarkdownRef.current(id);
+  }, []);
+  const stableResetSidebarWidth = useCallback(() => {
+    setSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+  }, []);
+  const stableCloseSidebar = useCallback(() => {
+    setSidebarOpen(false);
+  }, []);
+
   const drawerShellWidth = isNormalWindow
     ? "100%"
     : tauriConnected
@@ -3180,6 +3330,8 @@ export function App() {
         ref={drawerShellRef}
         className={`drawer-shell${isNormalWindow ? " is-window-mode" : ""}${
           !isNormalWindow && !drawerState.isOpen ? " is-collapsed" : ""
+        }${!isNormalWindow && isDrawerAnimating ? " is-transitioning" : ""}${
+          !isNormalWindow && isDrawerClosed ? " is-closed-settled" : ""
         }`}
         aria-hidden={!isNormalWindow && !drawerState.isOpen ? true : undefined}
         inert={!isNormalWindow && !drawerState.isOpen ? true : undefined}
@@ -3187,6 +3339,7 @@ export function App() {
         onMouseEnter={handleDrawerMouseEnter}
         onMouseLeave={handleDrawerMouseLeave}
       >
+        <DrawerSurfaceContext.Provider value={drawerSurfaceValue}>
         <section
           aria-label={t.app.drawerAriaLabel}
           className={`drawer-chassis${isDragging ? " is-dragging" : ""}`}
@@ -3379,7 +3532,9 @@ export function App() {
                 isOpen={sidebarOpen}
                 isCompact={isCompactViewport}
                 width={sidebarWidth}
-                drawerIsOpen={drawerState.isOpen}
+                drawerIsOpen={isDrawerSettledOpen}
+                contentSuspended={contentSuspended}
+                hasHydrated={hasSettledOpenOnce}
                 activeHarness={activeHarness}
                 activeHarnessId={activeThread.harnessId}
                 enabledHarnesses={sidebarHarnesses}
@@ -3399,40 +3554,17 @@ export function App() {
                 gitStatus={gitStatus}
                 recentCwds={recentCwds}
                 favorites={favorites}
-                onApplyFavorite={applyFavoritePreset}
-                onRemoveFavorite={(id) => void handleRemoveFavorite(id)}
-                onSelectCwd={handleSelectRecentCwd}
-                onTogglePinCwd={(path, pinned) => void handleTogglePinCwd(path, pinned)}
-                onRemoveRecentCwd={(path) => void handleRemoveRecentCwd(path)}
-                onCopyCwd={() => {
-                  const targetCwd = activeThread.cwd || settings.defaultCwd;
-                  if (!targetCwd || !navigator.clipboard?.writeText) return;
-                  void navigator.clipboard
-                    .writeText(targetCwd)
-                    .then(() => {
-                      setCwdCopied(true);
-                      flashNotice(t.app.cwdCopiedNotice);
-                      if (cwdCopyTimerRef.current !== null) {
-                        window.clearTimeout(cwdCopyTimerRef.current);
-                      }
-                      cwdCopyTimerRef.current = window.setTimeout(() => {
-                        setCwdCopied(false);
-                        cwdCopyTimerRef.current = null;
-                      }, 1600);
-                    })
-                    .catch(() => undefined);
-                }}
-                onChangeCwd={() => void handleChangeCwd()}
-                onSelectHarness={(harnessId) => handleSelectHarness(harnessId)}
-                onOpenOrchestratorConfig={() => setOrchestratorModalOpen(true)}
-                onNewChat={() => {
-                  setSidebarHistoryView("saved");
-                  handleNewChat();
-                }}
-                onNewTemporaryChat={() => {
-                  setSidebarHistoryView("temporary");
-                  void handleNewTemporaryChat();
-                }}
+                onApplyFavorite={stableApplyFavorite}
+                onRemoveFavorite={stableRemoveFavorite}
+                onSelectCwd={stableSelectCwd}
+                onTogglePinCwd={stableTogglePinCwd}
+                onRemoveRecentCwd={stableRemoveRecentCwd}
+                onCopyCwd={stableCopyCwd}
+                onChangeCwd={stableChangeCwd}
+                onSelectHarness={stableSelectHarness}
+                onOpenOrchestratorConfig={stableOpenOrchestratorConfig}
+                onNewChat={stableNewChat}
+                onNewTemporaryChat={stableNewTempChat}
                 historyView={sidebarHistoryView}
                 onHistoryViewChange={setSidebarHistoryView}
                 onClearTemporaryChats={handleClearTemporarySessions}
@@ -3445,24 +3577,15 @@ export function App() {
                 onSelect={handleSelectSession}
                 onRename={handleRenameSession}
                 onTogglePinChat={handleTogglePinSession}
-                onSaveTemporaryChat={(id) => {
-                  handleSaveTemporarySession(id);
-                  setSidebarHistoryView("saved");
-                }}
-                onForkChat={(id) => void handleForkSession(id)}
-                canForkHarness={(hid) =>
-                  hid !== ORCHESTRATOR_HARNESS_ID &&
-                  Boolean(
-                    harnesses.find((h) => h.id === hid)?.capabilities.session
-                      .fork,
-                  )
-                }
-                onExportChat={handleExportThreadMarkdown}
+                onSaveTemporaryChat={stableSaveTempChat}
+                onForkChat={stableForkChat}
+                canForkHarness={stableCanForkHarness}
+                onExportChat={stableExportChat}
                 onDelete={handleCloseSession}
                 onResizeWidth={setSidebarWidth}
-                onResetWidth={() => setSidebarWidth(SIDEBAR_DEFAULT_WIDTH)}
+                onResetWidth={stableResetSidebarWidth}
                 onResizingChange={setIsResizingSidebar}
-                onClose={() => setSidebarOpen(false)}
+                onClose={stableCloseSidebar}
               />
 
               <div className="chat-main">
@@ -3512,7 +3635,7 @@ export function App() {
                             mascot={activeMascotDef}
                             emotion={activeMascotEmotion}
                             framing="full"
-                            interactive={drawerState.isOpen}
+                            interactive={isDrawerSettledOpen}
                           />
                         </div>
                         {activeThread.temporary && (
@@ -3650,56 +3773,71 @@ export function App() {
                       </div>
                     ) : (
                       <>
-                        {hiddenMessagesCount > 0 && (
-                          <button
-                            type="button"
-                            className="feed-load-older-btn"
-                            onClick={expandOlderMessages}
+                        {contentSuspended && (
+                          <div
+                            className="chat-deferred-placeholder"
+                            role="status"
+                            aria-label={t.app.loadingChatAriaLabel}
                           >
-                            {formatMessage(t.app.showOlderMessages, {
-                              count: Math.min(
-                                VISIBLE_MESSAGES_STEP,
-                                hiddenMessagesCount,
-                              ),
-                              total: hiddenMessagesCount,
-                            })}
-                          </button>
+                            <span className="roomie-panel-spinner" aria-hidden="true" />
+                          </div>
                         )}
-                        {visibleMessages.map((msg, idx) => {
-                          const nextMsg =
-                            activeThread.messages[hiddenMessagesCount + idx + 1];
-                          const sender = msg.timestamp.split(" · ")[0];
-                          const nextSender = nextMsg?.timestamp.split(" · ")[0];
-                          const showMeta =
-                            msg.role !== "assistant" ||
-                            !nextMsg ||
-                            nextMsg.role !== "assistant" ||
-                            sender !== nextSender;
-                          return (
-                            <MessageItem
-                              key={msg.id}
-                              message={msg}
-                              showMeta={showMeta}
-                              cwd={
-                                activeThread.cwd ||
-                                settings.defaultCwd ||
-                                defaultCwdRef.current ||
-                                ""
-                              }
-                              onNotice={flashNotice}
-                              onResolvePermission={stableResolvePermission}
-                              onResolveUserQuestion={stableResolveUserQuestion}
-                              onApprovePlan={(messageId, planId) =>
-                                void handleApproveOrchestratorPlan(messageId, planId)
-                              }
-                              onRejectPlan={(messageId, planId) =>
-                                void handleRejectOrchestratorPlan(messageId, planId)
-                              }
-                              onJumpToMessage={handleJumpToMessage}
-                              onReply={startReplyToMessage}
-                            />
-                          );
-                        })}
+                        {hasSettledOpenOnce && (
+                          <div
+                            className={`messages-feed-list${
+                              contentSuspended
+                                ? " is-deferred-hidden"
+                                : " is-deferred-revealed"
+                            }`}
+                          >
+                            {hiddenMessagesCount > 0 && (
+                              <button
+                                type="button"
+                                className="feed-load-older-btn"
+                                onClick={expandOlderMessages}
+                              >
+                                {formatMessage(t.app.showOlderMessages, {
+                                  count: Math.min(
+                                    VISIBLE_MESSAGES_STEP,
+                                    hiddenMessagesCount,
+                                  ),
+                                  total: hiddenMessagesCount,
+                                })}
+                              </button>
+                            )}
+                            {visibleMessages.map((msg, idx) => {
+                              const nextMsg =
+                                activeThread.messages[hiddenMessagesCount + idx + 1];
+                              const sender = msg.timestamp.split(" · ")[0];
+                              const nextSender = nextMsg?.timestamp.split(" · ")[0];
+                              const showMeta =
+                                msg.role !== "assistant" ||
+                                !nextMsg ||
+                                nextMsg.role !== "assistant" ||
+                                sender !== nextSender;
+                              return (
+                                <MessageItem
+                                  key={msg.id}
+                                  message={msg}
+                                  showMeta={showMeta}
+                                  cwd={
+                                    activeThread.cwd ||
+                                    settings.defaultCwd ||
+                                    defaultCwdRef.current ||
+                                    ""
+                                  }
+                                  onNotice={flashNotice}
+                                  onResolvePermission={stableResolvePermission}
+                                  onResolveUserQuestion={stableResolveUserQuestion}
+                                  onApprovePlan={stableApprovePlan}
+                                  onRejectPlan={stableRejectPlan}
+                                  onJumpToMessage={handleJumpToMessage}
+                                  onReply={startReplyToMessage}
+                                />
+                              );
+                            })}
+                          </div>
+                        )}
                       </>
                     )}
                   </div>
@@ -4620,8 +4758,34 @@ export function App() {
               </div>
             </div>
           ) : (
-            <Suspense fallback={null}>
-            <SettingsPanel
+            <>
+              {contentSuspended && (
+                <div
+                  className="settings-deferred-placeholder"
+                  role="status"
+                  aria-label={t.app.loadingSettingsAriaLabel}
+                >
+                  <span className="roomie-panel-spinner" aria-hidden="true" />
+                </div>
+              )}
+              {hasSettledOpenOnce && (
+                <div
+                  className={`settings-deferred-host${
+                    contentSuspended ? " is-deferred-hidden" : " is-deferred-revealed"
+                  }`}
+                >
+                  <Suspense
+                    fallback={
+                      <div
+                        className="settings-deferred-placeholder"
+                        role="status"
+                        aria-label={t.app.loadingSettingsAriaLabel}
+                      >
+                        <span className="roomie-panel-spinner" aria-hidden="true" />
+                      </div>
+                    }
+                  >
+                    <SettingsPanel
               ref={settingsPanelRef}
               settings={settings}
               sidebarOpen={sidebarOpen}
@@ -4674,7 +4838,10 @@ export function App() {
               onSaveMascot={handleSaveMascot}
               onDeleteMascot={handleDeleteMascot}
             />
-            </Suspense>
+                  </Suspense>
+                </div>
+              )}
+            </>
           )}
 
           {isDragging && (
@@ -4718,6 +4885,7 @@ export function App() {
             </>
           )}
         </section>
+        </DrawerSurfaceContext.Provider>
       </div>
 
       {commandPaletteOpen && (
@@ -4871,13 +5039,15 @@ export function App() {
         </Suspense>
       )}
       {orchestratorModalOpen && (
-        <OrchestratorConfigModal
-          config={orchestratorConfig}
-          harnesses={orderedHarnesses}
-          cwd={activeThread.cwd || settings.defaultCwd || defaultCwdRef.current || ""}
-          onClose={() => setOrchestratorModalOpen(false)}
-          onSave={handleUpdateOrchestratorConfig}
-        />
+        <Suspense fallback={null}>
+          <OrchestratorConfigModal
+            config={orchestratorConfig}
+            harnesses={orderedHarnesses}
+            cwd={activeThread.cwd || settings.defaultCwd || defaultCwdRef.current || ""}
+            onClose={() => setOrchestratorModalOpen(false)}
+            onSave={handleUpdateOrchestratorConfig}
+          />
+        </Suspense>
       )}
       {contextMenu && drawerState.isOpen && !drawerState.isFullscreenSuppressed && (
         <ContextMenu
