@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::acp::adapters::{build_default_registry, resolve_binary, AdapterContext, HarnessAdapter};
@@ -24,6 +24,8 @@ use crate::error::{AppError, AppResult};
 use crate::providers::verify_opencode_bootstrap_ids;
 
 pub type TurnObserver = Arc<dyn Fn(&AcpStreamEvent) + Send + Sync>;
+type ConfigOptionsCache = Arc<Mutex<BTreeMap<(String, String), Vec<ConfigOption>>>>;
+type ProbeConfigUpdates = Arc<(Mutex<BTreeMap<String, Vec<ConfigOption>>>, Condvar)>;
 
 /// Istruzioni compatte sulla formattazione supportata dalla chat di `roomie`,
 /// inviate una sola volta come primo blocco nelle nuove sessioni ACP.
@@ -77,7 +79,8 @@ pub struct AcpManager {
     session_to_chat: Mutex<BTreeMap<String, String>>,
     running_sessions: Arc<Mutex<HashSet<String>>>,
     managed_orchestrator_sessions: Arc<Mutex<HashSet<String>>>,
-    cached_config_options: Mutex<BTreeMap<String, Vec<ConfigOption>>>,
+    cached_config_options: ConfigOptionsCache,
+    probe_config_updates: ProbeConfigUpdates,
     turn_observers: Arc<Mutex<BTreeMap<String, TurnObserver>>>,
     custom_adapters: Mutex<Vec<CustomAdapterConfig>>,
     user_mcp_servers: Mutex<Vec<McpServerConfig>>,
@@ -107,7 +110,8 @@ impl AcpManager {
             session_to_chat: Mutex::new(BTreeMap::new()),
             running_sessions: Arc::new(Mutex::new(HashSet::new())),
             managed_orchestrator_sessions: Arc::new(Mutex::new(HashSet::new())),
-            cached_config_options: Mutex::new(BTreeMap::new()),
+            cached_config_options: Arc::new(Mutex::new(BTreeMap::new())),
+            probe_config_updates: Arc::new((Mutex::new(BTreeMap::new()), Condvar::new())),
             turn_observers: Arc::new(Mutex::new(BTreeMap::new())),
             custom_adapters: Mutex::new(custom_adapters),
             user_mcp_servers: Mutex::new(Vec::new()),
@@ -505,7 +509,7 @@ impl AcpManager {
             activity.remove(harness_id);
         }
         if let Ok(mut cache) = self.cached_config_options.lock() {
-            cache.remove(harness_id);
+            cache.retain(|(hid, _), _| hid != harness_id);
         }
         let removed = self
             .clients
@@ -734,7 +738,50 @@ impl AcpManager {
         let sessions_ref = Arc::clone(&self.sessions);
         let clients_ref = Arc::clone(&self.clients);
         let observers_ref = Arc::clone(&self.turn_observers);
+        let cache_ref = Arc::clone(&self.cached_config_options);
+        let probe_updates_ref = Arc::clone(&self.probe_config_updates);
+        let harness_id_owned = harness_id.to_string();
         let wrapped_sink: EventSink = Arc::new(move |event: AcpStreamEvent| {
+            if let AcpStreamEvent::ConfigOptionsUpdated {
+                ref session_id,
+                ref options,
+            } = event
+            {
+                if !options.is_empty() {
+                    let is_tracked = if let Ok(mut sessions) = sessions_ref.lock() {
+                        if let Some(s) = sessions.get_mut(session_id) {
+                            s.config_options = options.clone();
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    let current_model = options
+                        .iter()
+                        .find(|o| o.category == "model" || o.id == "model")
+                        .map(|o| o.current_value.trim())
+                        .unwrap_or("");
+                    if let Ok(mut cache) = cache_ref.lock() {
+                        cache.insert(
+                            (harness_id_owned.clone(), current_model.to_string()),
+                            options.clone(),
+                        );
+                        if !current_model.is_empty() {
+                            cache
+                                .entry((harness_id_owned.clone(), String::new()))
+                                .or_insert_with(|| options.clone());
+                        }
+                    }
+                    if !is_tracked {
+                        if let Ok(mut pending) = probe_updates_ref.0.lock() {
+                            pending.insert(session_id.clone(), options.clone());
+                            probe_updates_ref.1.notify_all();
+                        }
+                    }
+                }
+            }
             let observer = {
                 let sid = match &event {
                     AcpStreamEvent::SessionTextDelta { session_id, .. }
@@ -896,15 +943,53 @@ impl AcpManager {
         if let Ok(mut cache) = self.cached_config_options.lock() {
             cache.clear();
         }
+        if let Ok(mut pending) = self.probe_config_updates.0.lock() {
+            pending.clear();
+        }
         if let Ok(mut observers) = self.turn_observers.lock() {
             observers.clear();
         }
     }
 
-    fn cache_config_options(&self, harness_id: &str, options: &[ConfigOption]) {
+    fn cache_config_options(&self, harness_id: &str, model_key: &str, options: &[ConfigOption]) {
         if !options.is_empty() {
             if let Ok(mut cache) = self.cached_config_options.lock() {
-                cache.insert(harness_id.to_string(), options.to_vec());
+                cache.insert(
+                    (harness_id.to_string(), model_key.to_string()),
+                    options.to_vec(),
+                );
+                if !model_key.is_empty() {
+                    cache
+                        .entry((harness_id.to_string(), String::new()))
+                        .or_insert_with(|| options.to_vec());
+                }
+            }
+        }
+    }
+
+    fn wait_for_probe_config_update(
+        &self,
+        probe_sid: &str,
+        timeout: Duration,
+    ) -> Option<Vec<ConfigOption>> {
+        let deadline = Instant::now() + timeout;
+        let (lock, cvar) = &*self.probe_config_updates;
+        let mut guard = lock.lock().ok()?;
+        loop {
+            if let Some(opts) = guard.remove(probe_sid) {
+                if !opts.is_empty() {
+                    return Some(opts);
+                }
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let remaining = deadline.saturating_duration_since(now);
+            let (next_guard, wait_res) = cvar.wait_timeout(guard, remaining).ok()?;
+            guard = next_guard;
+            if wait_res.timed_out() {
+                return guard.remove(probe_sid).filter(|opts| !opts.is_empty());
             }
         }
     }
@@ -920,22 +1005,47 @@ impl AcpManager {
         model_id: Option<&str>,
         force_refresh: bool,
     ) -> AppResult<Vec<ConfigOption>> {
+        struct ProbeGuard<'a> {
+            client: Arc<AcpSubprocessClient>,
+            probe_sid: String,
+            probe_updates: &'a (Mutex<BTreeMap<String, Vec<ConfigOption>>>, Condvar),
+        }
+
+        impl Drop for ProbeGuard<'_> {
+            fn drop(&mut self) {
+                let _ = self.client.close_session(&self.probe_sid);
+                if let Ok(mut pending) = self.probe_updates.0.lock() {
+                    pending.remove(&self.probe_sid);
+                }
+            }
+        }
+
         let model_filter = model_id.map(str::trim).filter(|m| !m.is_empty());
-        if !force_refresh && model_filter.is_none() {
+        let model_key = model_filter.unwrap_or("");
+        if force_refresh {
+            if let Ok(mut cache) = self.cached_config_options.lock() {
+                cache.retain(|(hid, _), _| hid != harness_id);
+            }
+        } else {
             if let Ok(cache) = self.cached_config_options.lock() {
-                if let Some(opts) = cache.get(harness_id).filter(|v| !v.is_empty()) {
+                if let Some(opts) = cache
+                    .get(&(harness_id.to_string(), model_key.to_string()))
+                    .filter(|v| !v.is_empty())
+                {
                     return Ok(opts.clone());
                 }
             }
-            if let Ok(sessions) = self.sessions.lock() {
-                if let Some(found) = sessions
-                    .values()
-                    .find(|s| s.harness_id == harness_id && !s.config_options.is_empty())
-                {
-                    let opts = found.config_options.clone();
-                    drop(sessions);
-                    self.cache_config_options(harness_id, &opts);
-                    return Ok(opts);
+            if model_filter.is_none() {
+                if let Ok(sessions) = self.sessions.lock() {
+                    if let Some(found) = sessions
+                        .values()
+                        .find(|s| s.harness_id == harness_id && !s.config_options.is_empty())
+                    {
+                        let opts = found.config_options.clone();
+                        drop(sessions);
+                        self.cache_config_options(harness_id, "", &opts);
+                        return Ok(opts);
+                    }
                 }
             }
         }
@@ -953,10 +1063,27 @@ impl AcpManager {
                     "risposta session/new priva di sessionId per probe '{harness_id}'"
                 ))
             })?;
+        let _probe_guard = ProbeGuard {
+            client: Arc::clone(&client),
+            probe_sid: probe_sid.clone(),
+            probe_updates: &self.probe_config_updates,
+        };
+
         let (mut config_options, uses_legacy_models, uses_legacy_modes) =
             normalize_config_options(&created);
 
+        if config_options.is_empty() {
+            if let Some(async_opts) =
+                self.wait_for_probe_config_update(&probe_sid, Duration::from_millis(400))
+            {
+                config_options = async_opts;
+            }
+        }
+
         if let Some(desired_model) = model_filter {
+            if let Ok(mut pending) = self.probe_config_updates.0.lock() {
+                pending.remove(&probe_sid);
+            }
             if let Some(model_opt) = config_options
                 .iter()
                 .find(|o| o.category == "model" || o.id == "model")
@@ -975,6 +1102,10 @@ impl AcpManager {
                         let (next_opts, _, _) = normalize_config_options(&updated);
                         if !next_opts.is_empty() {
                             config_options = next_opts;
+                        } else if let Some(async_opts) = self
+                            .wait_for_probe_config_update(&probe_sid, Duration::from_millis(250))
+                        {
+                            config_options = async_opts;
                         } else {
                             for opt in &mut config_options {
                                 if opt.id == model_opt.id {
@@ -987,10 +1118,8 @@ impl AcpManager {
             }
         }
 
-        let _ = client.close_session(&probe_sid);
-        if model_filter.is_none() {
-            self.cache_config_options(harness_id, &config_options);
-        }
+        drop(_probe_guard);
+        self.cache_config_options(harness_id, model_key, &config_options);
         Ok(config_options)
     }
 
@@ -1046,7 +1175,7 @@ impl AcpManager {
 
         let (config_options, uses_legacy_models, uses_legacy_modes) =
             normalize_config_options(&created);
-        self.cache_config_options(harness_id, &config_options);
+        self.cache_config_options(harness_id, "", &config_options);
         let available_commands = normalize_available_commands(&created);
         let capabilities = client
             .capabilities
@@ -1197,6 +1326,7 @@ impl AcpManager {
 
         let (config_options, uses_legacy_models, uses_legacy_modes) =
             normalize_config_options(&resumed);
+        self.cache_config_options(harness_id, "", &config_options);
         let available_commands = normalize_available_commands(&resumed);
 
         let now = now_epoch_secs();
@@ -1311,6 +1441,7 @@ impl AcpManager {
 
         let (config_options, uses_legacy_models, uses_legacy_modes) =
             normalize_config_options(&forked);
+        self.cache_config_options(harness_id, "", &config_options);
         let available_commands = normalize_available_commands(&forked);
 
         let now = now_epoch_secs();

@@ -65,6 +65,13 @@ export function useModalFocusTrap(
       if (modalStack[modalStack.length - 1] !== token) return;
 
       if (e.key === "Escape") {
+        if (
+          document.querySelector(
+            'ul[role="listbox"].custom-select-menu[data-roomie-select-open="true"]',
+          )
+        ) {
+          return;
+        }
         if (onEscapeRef.current) {
           e.preventDefault();
           e.stopPropagation();

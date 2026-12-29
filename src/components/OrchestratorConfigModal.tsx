@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RefreshCw, X } from "lucide-react";
+import { Minus, Plus, RefreshCw, X } from "lucide-react";
 import { CustomSelect } from "@/components/CustomSelect";
 import { useModalFocusTrap } from "@/hooks/useModalFocusTrap";
 import { useI18n } from "@/lib/i18n";
@@ -39,12 +39,13 @@ function RoleEditor({ title, role, harnesses, cwd, onChange }: RoleEditorProps) 
 
   const runProbe = useCallback(
     async (harnessId: string, modelId?: string | null, forceRefresh = false) => {
+      const seq = ++probeSeqRef.current;
       if (!harnessId || !isTauriRuntime()) {
         setOptions([]);
         setError(null);
+        setLoading(false);
         return;
       }
-      const seq = ++probeSeqRef.current;
       setLoading(true);
       setError(null);
       try {
@@ -148,7 +149,7 @@ function RoleEditor({ title, role, harnesses, cwd, onChange }: RoleEditorProps) 
         <div className="orch-field">
           <label className="orch-field-label">{t.orchestrator.harnessLabel}</label>
           <CustomSelect
-            className="settings-select"
+            className="text-input"
             ariaLabel={`${title} — ${t.orchestrator.harnessLabel}`}
             value={role.harnessId}
             options={harnessChoices}
@@ -170,16 +171,15 @@ function RoleEditor({ title, role, harnesses, cwd, onChange }: RoleEditorProps) 
             )}
           </label>
           <CustomSelect
-            className="settings-select mono"
+            className="text-input mono"
+            menuClassName="mono"
             ariaLabel={`${title} — ${t.orchestrator.modelLabel}`}
             value={role.modelId}
             options={modelChoices}
             disabled={!role.harnessId || loading}
             onChange={(nextModelId) => {
               onChange({ ...role, modelId: nextModelId, reasoning: null });
-              if (nextModelId) {
-                void runProbe(role.harnessId, nextModelId, false);
-              }
+              void runProbe(role.harnessId, nextModelId || null, false);
             }}
           />
         </div>
@@ -187,7 +187,7 @@ function RoleEditor({ title, role, harnesses, cwd, onChange }: RoleEditorProps) 
         <div className="orch-field">
           <label className="orch-field-label">{t.orchestrator.reasoningLabel}</label>
           <CustomSelect
-            className="settings-select"
+            className="text-input"
             ariaLabel={`${title} — ${t.orchestrator.reasoningLabel}`}
             value={role.reasoning ?? ""}
             options={reasoningChoices}
@@ -207,7 +207,11 @@ function RoleEditor({ title, role, harnesses, cwd, onChange }: RoleEditorProps) 
         </div>
       </div>
 
-      {error && <p className="orch-role-error">{error}</p>}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
     </section>
   );
 }
@@ -302,34 +306,70 @@ export function OrchestratorConfigModal({
             onChange={(next) => setDraft((prev) => ({ ...prev, executor: next }))}
           />
 
-          <div className="orch-meta-row">
-            <label className="orch-field-label" htmlFor="orch-max-iterations">
-              {t.orchestrator.maxIterationsLabel}
-            </label>
-            <input
-              id="orch-max-iterations"
-              type="number"
-              min={1}
-              max={10}
-              className="orch-iterations-input mono"
-              value={draft.maxIterations}
-              onChange={(e) =>
-                setDraft((prev) => ({
-                  ...prev,
-                  maxIterations: Math.max(
-                    1,
-                    Math.min(10, Number.parseInt(e.target.value, 10) || 1),
-                  ),
-                }))
-              }
-            />
+          <div className="orch-meta-card">
+            <div className="orch-meta-row">
+              <label className="orch-field-label" htmlFor="orch-max-iterations">
+                {t.orchestrator.maxIterationsLabel}
+              </label>
+              <div className="orch-stepper">
+                <button
+                  type="button"
+                  className="orch-stepper-btn"
+                  aria-label="-"
+                  disabled={draft.maxIterations <= 1}
+                  onClick={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      maxIterations: Math.max(1, prev.maxIterations - 1),
+                    }))
+                  }
+                >
+                  <Minus size={12} aria-hidden="true" />
+                </button>
+                <input
+                  id="orch-max-iterations"
+                  type="number"
+                  min={1}
+                  max={10}
+                  className="text-input mono orch-iterations-input"
+                  value={draft.maxIterations}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      maxIterations: Math.max(
+                        1,
+                        Math.min(10, Number.parseInt(e.target.value, 10) || 1),
+                      ),
+                    }))
+                  }
+                />
+                <button
+                  type="button"
+                  className="orch-stepper-btn"
+                  aria-label="+"
+                  disabled={draft.maxIterations >= 10}
+                  onClick={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      maxIterations: Math.min(10, prev.maxIterations + 1),
+                    }))
+                  }
+                >
+                  <Plus size={12} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <p className="orch-shared-perm-note">
+              {t.orchestrator.sharedPermissionNote}
+            </p>
           </div>
 
-          <p className="orch-shared-perm-note">
-            {t.orchestrator.sharedPermissionNote}
-          </p>
-
-          {saveError && <p className="orch-role-error">{saveError}</p>}
+          {saveError && (
+            <p className="form-error" role="alert">
+              {saveError}
+            </p>
+          )}
         </div>
 
         <footer className="modal-footer">

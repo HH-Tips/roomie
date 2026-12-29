@@ -1190,13 +1190,45 @@ fn orchestrator_review_iteration_loop_and_max_iterations_cap() {
         .count();
     assert_eq!(exec_runs, 2);
 
-    // Probe harness options cleans up probe session.
-    let (ctx, ids) = ctx_builder("mock_orch").unwrap();
-    let probed = acp
+    // Probe harness options on a fresh (uncached) manager cleans up probe session
+    // and caches both harness-default and per-model selections.
+    let (acp_probe, _, _, ctx_builder_probe) =
+        build_mock_orchestrator_manager(adapters.clone());
+    let (ctx, ids) = ctx_builder_probe("mock_orch").unwrap();
+    let probed_default = acp_probe
+        .probe_harness_config_options("mock_orch", &ctx, &cwd, &ids, None, false)
+        .expect("cold default probe ok");
+    assert!(probed_default.iter().any(|o| o.id == "model"));
+    assert!(probed_default.iter().any(|o| o.id == "thought_level"));
+
+    let probed_exec = acp_probe
+        .probe_harness_config_options("mock_orch", &ctx, &cwd, &ids, Some("mock/exec"), false)
+        .expect("per-model probe ok");
+    let model_opt = probed_exec
+        .iter()
+        .find(|o| o.id == "model")
+        .expect("model option present");
+    assert_eq!(model_opt.current_value, "mock/exec");
+
+    // Subsequent call hits cache for the specific model without needing force_refresh.
+    let cached_exec = acp_probe
+        .probe_harness_config_options("mock_orch", &ctx, &cwd, &ids, Some("mock/exec"), false)
+        .expect("cached per-model probe ok");
+    assert_eq!(
+        cached_exec
+            .iter()
+            .find(|o| o.id == "model")
+            .map(|o| o.current_value.as_str()),
+        Some("mock/exec")
+    );
+
+    // force_refresh clears cached entries and re-probes cleanly.
+    let refreshed = acp_probe
         .probe_harness_config_options("mock_orch", &ctx, &cwd, &ids, None, true)
-        .expect("probe ok");
-    assert!(probed.iter().any(|o| o.id == "model"));
-    assert!(probed.iter().any(|o| o.id == "thought_level"));
+        .expect("force refresh probe ok");
+    assert!(refreshed.iter().any(|o| o.id == "model"));
+    assert!(refreshed.iter().any(|o| o.id == "thought_level"));
+    acp_probe.shutdown_all();
     acp.shutdown_all();
 
     // max_iterations = 1 -> capped at 1 executor run.
