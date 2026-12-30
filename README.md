@@ -2,15 +2,41 @@
 
 **Language:** **English** · [Italiano](#italiano)
 
+Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, where multiple agentic harnesses and custom API models operate on your system via **ACP v1** (Agent Client Protocol).
+
+![roomie main interface in dark theme](docs/screenshots/en/01-chat-overview.png)
+
 ---
 
 <a id="english"></a>
 
 ## English
 
-Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, where multiple agentic harnesses and custom API models operate on your system via **ACP v1** (Agent Client Protocol).
+### Table of contents
 
-![roomie main interface in dark theme](docs/screenshots/en/01-chat-overview.png)
+- [Project status](#en-status)
+- [Overview](#en-overview)
+- [Feature screenshots](#en-screenshots)
+- [Installation](#en-installation)
+  - [Prebuilt packages (recommended)](#en-prebuilt)
+    - [Debian / Ubuntu / Linux Mint / Pop!_OS](#en-install-deb)
+    - [Fedora / RHEL-family](#en-install-rpm-fedora)
+    - [openSUSE](#en-install-rpm-opensuse)
+    - [Arch Linux / CachyOS / EndeavourOS / Manjaro](#en-install-arch)
+    - [Portable Linux (`.tar.gz`)](#en-install-tarball)
+    - [Windows 10/11](#en-install-windows)
+    - [Verify checksums](#en-verify-checksums)
+  - [Build from source](#en-build-source)
+- [Usage](#en-usage)
+- [v1 Harnesses (priority order)](#en-harnesses)
+- [Repository structure](#en-structure)
+- [Development, checks, and tests](#en-dev)
+- [Security and privacy](#en-security)
+- [Runtime paths](#en-paths)
+- [Documentation](#en-docs)
+- [License](#en-license)
+
+<a id="en-status"></a>
 
 > **Project status:**
 > - **Rust / Tauri v2 backend (`src-tauri/`):** compilation and automated test suite verified on Linux. Full-duplex ACP v1 client over stdio with real-time event streaming (`roomie://acp-stream`), cross-harness session persistence and resume, `session/request_permission`, `fs/read_text_file`, `fs/write_text_file`, `configOptions` normalization, `OPENCODE_DB` + `OPENCODE_CONFIG_CONTENT` injection with `{env:VAR_NAME}`, atomic persistence of `config.toml` and SQLite FTS5 history in `roomie.db` (auto-migrating legacy `history.json`), native fullscreen suppression (KWin 6 D-Bus + Hyprland/Sway/X11; Win32 `SHQueryUserNotificationState` implemented for Windows), **system tray** (`ksni` / Windows tray), **global hotkey** (`GlobalShortcuts` portal / X11 / Win32), **autostart on login** (`--autostart`), **pre-prompt PTT STT** (local Whisper CLI or OpenAI-compatible API), OS keyring, basic local TCP discovery, and built-in MCP servers (`roomie-screen`, `roomie-skills`).
@@ -18,19 +44,7 @@ Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, wher
 > - **Pending verification:** end-to-end runtime verification on a Windows host (Windows compilation and NSIS/MSI packaging are verified in GitHub Actions CI; plus optional live desktop testing of Wayland portal shortcuts/tray/audio tools on Linux).
 > - **Top-center anchoring on Linux Wayland:** the OS window is sized up to 70% of the monitor's logical width and centered at the top edge. On Wayland it dynamically loads `libgtk-layer-shell.so.0` if installed; otherwise on KDE Plasma 6 it activates an automatic fallback via a KWin 6 script (`qdbus6`, removed on shutdown).
 
-### Table of contents
-
-- [Overview](#overview)
-- [Feature screenshots](#feature-screenshots)
-- [Installation](#installation)
-- [Usage](#usage)
-- [v1 Harnesses (priority order)](#v1-harnesses-priority-order)
-- [Repository structure](#repository-structure)
-- [Development, checks, and tests](#development-checks-and-tests)
-- [Security and privacy](#security-and-privacy)
-- [Runtime paths](#runtime-paths)
-- [Documentation](#documentation)
-- [License](#license)
+<a id="en-overview"></a>
 
 ### Overview
 
@@ -44,6 +58,8 @@ Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, wher
 - **Built-in MCP & Agent Skills:** local loopback MCP bridges protected by an ephemeral token (`roomie-screen` for opt-in per-chat screen capture excluding `roomie`, `roomie-skills` to list/read/create/update/delete `SKILL.md`, and `roomie-orchestrator` for instant-return plan handoff in cross-harness Orchestrator mode), plus user-defined `stdio` and `http` MCP servers.
 - **Cross-harness Orchestrator mode (opt-in):** enable it under **Settings → Agents** to show an **Orchestrator** pill with a gear button alongside your harnesses. Pair any **Orchestrator** and **Executor** `(harness, model, reasoning effort)` (same or different harness) under the shared global permission profile (`Ask` / `Auto-Edit` / `Full-Auto`), switch between **`Plan`** (approve before executing) and **`Build`** (auto-execute), and let the orchestrator review and iterate automatically (up to `max_iterations`, default `5`).
 - **Rich chat & handoff:** interactive 2D pixel-art mascot **Bit** (with cursor eye-tracking, blinking, and declarative emotion/state animations; custom 2D bundles supported) reacting to agent states and emotions, streaming text/reasoning/tool calls/unified diffs (with copy and Open in IDE on first hunk), retry/compaction status badges, GFM Markdown and sanitized HTML (tables, task lists, GitHub callouts, safe inline colors, code blocks with copy button), interactive `session/request_permission` banner, quote-reply from the context menu, attachments (`+`, drag-and-drop, `Ctrl+V` images, manual screen region capture on Linux and Windows, automatic `cwd` references), pre-submit image capability warning, pre-send secret guard (`[REDACTED]` / send anyway / cancel), prompt queue during active turns, `.gitignore`-aware `@path` autocomplete, dynamic slash commands (`/`) plus custom prompt snippets, favorite presets (`harness + model + reasoning`) and `Ctrl+Shift+P` Command Palette, `session/fork` and Markdown export, advanced sidebar history organization (Pin, Today/Yesterday/Last 7 days/Older, harness/`cwd` filters, unread & disconnected indicators with Reconnect/Resume), recent/pinned `cwd` quick switcher with Git branch/dirty badge, live custom ACP adapter management, optional idle adapter shutdown, `Harness Status` tray submenu, local server auto-discovery UI, configurable monospace font & hover open delay, guided `terminal-auth` login (with auto-reinitialize polling) & reversible OpenCode config fallback, OS notifications (`TaskCompleted`, `TaskFailed`, `AuthRequired`, `PermissionRequested`) with deep-links, persistent permission rules UI, read-only agentic smoke test for remote providers, compact turn telemetry, and clean handoff to terminal/IDE.
+
+<a id="en-screenshots"></a>
 
 ### Feature screenshots
 
@@ -95,27 +111,121 @@ Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, wher
 | ![Settings Skills](docs/screenshots/en/11-settings-skills.png) |
 | Agent Skills list with `Default` badges for the built-in `mcp-manager` and `skill-creator` skills, enable/disable toggles, confirmed deletion, and extra folder management. |
 
+<a id="en-installation"></a>
+
 ### Installation
 
-#### Prebuilt packages (GitHub Releases)
+<a id="en-prebuilt"></a>
 
-Download the latest artifacts from [GitHub Releases](https://github.com/HH-Tips/roomie/releases) (Linux uses your distro's native `webkit2gtk-4.1` and `gtk3` libraries rather than AppImage):
+#### Option A — Prebuilt packages (recommended)
 
-- **Debian / Ubuntu / Linux Mint / Pop!_OS:** install `roomie_*_amd64.deb` (`sudo apt install ./roomie_*_amd64.deb`).
-- **Fedora / openSUSE / RHEL-family:** install `roomie-*.x86_64.rpm` (`sudo dnf install ./roomie-*.x86_64.rpm` or `sudo zypper install ./roomie-*.x86_64.rpm`).
-- **Arch Linux / CachyOS / EndeavourOS:** download the attached `PKGBUILD` into an empty directory and run `makepkg -si`.
-- **Portable Linux (`.tar.gz`):** extract `roomie-*-linux-x86_64.tar.gz` and run `./install.sh` (installs to `~/.local/bin` and `~/.local/share`; remove with `./uninstall.sh`).
-- **Windows 10/11:** run the NSIS `.exe` installer, `.msi` package, or `roomie-*-windows-x64-portable.exe`.
+Download the latest release assets from [GitHub Releases](https://github.com/HH-Tips/roomie/releases). On Linux, all packages link against your distribution's native `webkit2gtk-4.1` and `gtk3` libraries (instead of AppImage) for consistent Wayland/NVIDIA rendering.
 
-#### 1. Common prerequisites
+<a id="en-install-deb"></a>
+
+##### Debian / Ubuntu / Linux Mint / Pop!_OS
+
+```bash
+# Install
+sudo apt install ./roomie_*_amd64.deb
+
+# Uninstall
+sudo apt remove roomie
+```
+
+<a id="en-install-rpm-fedora"></a>
+
+##### Fedora / RHEL-family
+
+```bash
+# Install
+sudo dnf install ./roomie-*.x86_64.rpm
+
+# Uninstall
+sudo dnf remove roomie
+```
+
+<a id="en-install-rpm-opensuse"></a>
+
+##### openSUSE
+
+```bash
+# Install
+sudo zypper install ./roomie-*.x86_64.rpm
+
+# Uninstall
+sudo zypper remove roomie
+```
+
+<a id="en-install-arch"></a>
+
+##### Arch Linux / CachyOS / EndeavourOS / Manjaro
+
+Download the attached **`PKGBUILD`** from the release into an empty folder, then run:
+
+```bash
+# Downloads the release tarball, verifies SHA256, installs dependencies and roomie-bin
+makepkg -si
+
+# Uninstall
+sudo pacman -R roomie-bin
+```
+
+Optional packages:
+- `gtk-layer-shell` — native Wayland top-edge anchoring on wlroots compositors (Hyprland, Sway)
+- `libsecret` — Secret Service keyring backend
+
+<a id="en-install-tarball"></a>
+
+##### Portable Linux (`.tar.gz`, no `sudo` required for install)
+
+1. Ensure the runtime libraries are installed on your system:
+   - **Debian / Ubuntu:** `sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 libdbus-1-3`
+   - **Fedora:** `sudo dnf install webkit2gtk4.1 gtk3 dbus-libs`
+   - **openSUSE:** `sudo zypper install libwebkit2gtk-4_1-0 gtk3 libdbus-1-3`
+   - **Arch / CachyOS:** `sudo pacman -S --needed webkit2gtk-4.1 gtk3 dbus`
+2. Extract and run the installer (places files under `~/.local/bin` and `~/.local/share`):
+   ```bash
+   tar -xzf roomie-*-linux-x86_64.tar.gz
+   cd roomie-*-linux-x86_64
+   ./install.sh
+
+   # Uninstall (preserves ~/.config/roomie and ~/.local/share/roomie)
+   ./uninstall.sh
+   ```
+
+<a id="en-install-windows"></a>
+
+##### Windows 10/11
+
+Download one of the Windows assets from [GitHub Releases](https://github.com/HH-Tips/roomie/releases):
+- **NSIS installer (`roomie_*_x64-setup.exe`)** — standard user/system installer (recommended).
+- **MSI package (`roomie_*_x64_en-US.msi`)** — Windows Installer package.
+- **Portable executable (`roomie-*-windows-x64-portable.exe`)** — run directly without installation.
+
+Requires [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (preinstalled on Windows 11).
+
+<a id="en-verify-checksums"></a>
+
+##### Verify checksums (optional)
+
+```bash
+sha256sum -c --ignore-missing SHA256SUMS.txt
+```
+
+<a id="en-build-source"></a>
+
+#### Option B — Build from source
+
+##### 1. Common prerequisites
 
 - **Node.js** (≥ 18) and `npm`
 - **Rust** (`rustup`, `cargo`, `rustc` ≥ 1.77)
 - **At least one ACP v1 harness** installed on your system (recommended: [OpenCode](https://opencode.ai/), also used as the automatic runtime for custom API models)
 
-#### 2. System dependencies
+##### 2. System dependencies
 
-##### Linux (Wayland / X11)
+###### Linux (Wayland / X11)
 
 Libraries required by Tauri v2, WebKitGTK, and Secret Service keyring:
 
@@ -136,6 +246,14 @@ sudo dnf install -y gcc pkg-config openssl-devel \
   gtk-layer-shell
 ```
 
+**openSUSE:**
+
+```bash
+sudo zypper install -y gcc pkg-config libopenssl-devel \
+  webkit2gtk4.1-devel gtk3-devel libsecret-devel \
+  libayatana-appindicator3-devel gtk-layer-shell-devel
+```
+
 **Arch Linux:**
 
 ```bash
@@ -144,13 +262,13 @@ sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayat
 
 > **Note (Linux Wayland):** On **KDE Plasma 6**, `roomie` uses the automatic KWin 6 script (`qdbus6`) for top-edge anchoring (skipping `gtk-layer-shell` to avoid anchoring conflicts on KWin 6.8.4 with `gtk-layer-shell` 0.10.1). On other Wayland compositors (e.g. Sway, Hyprland), `gtk-layer-shell` (`libgtk-layer-shell0`) enables native `zwlr_layer_shell_v1` top-edge anchoring when installed. Where top-edge anchoring is unavailable (e.g. GNOME/Mutter Wayland or without `gtk-layer-shell`/KWin scripting), `roomie` automatically opens as a **normal system-decorated window** (movable and resizable like any desktop window). On systems that support anchoring, you can also switch between **Anchored drawer** and **Native window** in **Settings → General → Drawer** (`window_mode` in `config.toml`).
 
-##### Windows 10/11
+###### Windows 10/11
 
 - [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (preinstalled on Windows 11)
 - Visual Studio Build Tools with the **"Desktop development with C++"** workload
 - Note: Windows compilation and installer packaging are verified in CI; overlay/capture runtime behavior has not yet been verified end-to-end on a Windows host.
 
-#### 3. Clone and install dependencies
+##### 3. Clone and install dependencies
 
 ```bash
 git clone https://github.com/HH-Tips/roomie.git
@@ -158,7 +276,7 @@ cd roomie
 npm install
 ```
 
-#### 4. Install one or more ACP v1 harnesses
+##### 4. Install one or more ACP v1 harnesses
 
 `roomie` automatically detects binaries in `PATH` and common user directories (e.g. `~/.opencode/bin`, `~/.local/bin`):
 
@@ -167,7 +285,7 @@ npm install
 - **Codex:** `codex-acp` (configurable).
 - **Claude Code:** `claude-agent-acp` (`@agentclientprotocol/claude-agent-acp`).
 
-#### 5. Run in development or build desktop bundle
+##### 5. Run in development or build desktop bundle
 
 ```bash
 # Start in development mode with real Tauri backend
@@ -181,6 +299,8 @@ cargo build --manifest-path src-tauri/Cargo.toml --release --features full
 ```
 
 > **Note:** running only `npm run dev` opens the Vite frontend in a browser without the Tauri backend (required for ACP sessions, persistence, keyring, and MCP). Always use `npm run tauri dev` or the compiled binary.
+
+<a id="en-usage"></a>
 
 ### Usage
 
@@ -230,6 +350,8 @@ cargo build --manifest-path src-tauri/Cargo.toml --release --features full
 
 Click **Open in…** in the chat header to open the working directory in your IDE or safely close the ACP session (`session/close`) and resume it in a terminal. For OpenCode, the resume command automatically includes `OPENCODE_DB="<absolute_path>"`.
 
+<a id="en-harnesses"></a>
+
 ### v1 Harnesses (priority order)
 
 1. **OpenCode** (`opencode acp`) — primary harness and automatic runtime for custom API models (isolated `OPENCODE_DB`)
@@ -239,6 +361,8 @@ Click **Open in…** in the chat header to open the working directory in your ID
 5. **Custom** (generic configurable ACP v1 adapter)
 
 Out of scope for v1: `dsh` (DeepSeek Harness) and migration to ACP v2 until the spec is stable.
+
+<a id="en-structure"></a>
 
 ### Repository structure
 
@@ -302,6 +426,8 @@ roomie/
 └── LICENSE                     # MIT License
 ```
 
+<a id="en-dev"></a>
+
 ### Development, checks, and tests
 
 ```bash
@@ -319,6 +445,8 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo check --manifest-path src-tauri/Cargo.toml --features full
 ```
 
+<a id="en-security"></a>
+
 ### Security and privacy
 
 - **No plaintext secrets:** API keys live only in the OS keyring (Secret Service on Linux, Windows Credential Manager on Windows; service `roomie`) and are never written to `config.toml`, `roomie.db`, logs, or returned to the React frontend.
@@ -327,6 +455,8 @@ cargo check --manifest-path src-tauri/Cargo.toml --features full
 - **`fs/write_text_file` containment:** writes inside the session `cwd` proceed immediately; writes outside `cwd` (including symlink/traversal escapes) require explicit user confirmation (*Allow once*, *Allow always* for that directory, or *Deny*) under `Ask` and `Auto-Edit`, while `Full-Auto` auto-approves them.
 - **Protected MCP bridges:** `roomie-screen` and `roomie-skills` listen only on loopback with an ephemeral token, anti-traversal checks (`canonicalize` + `starts_with`), and a 512 KB cap on skill files read/written via MCP.
 - **ACP v1 trust model:** ACP v1 is a cooperative protocol, not an OS sandbox. `Full-Auto` mode always displays a high-visibility indicator in the open drawer header and coral-orange mascot glow, and on the collapsed handle during active states or on hover.
+
+<a id="en-paths"></a>
 
 ### Runtime paths
 
@@ -343,6 +473,8 @@ cargo check --manifest-path src-tauri/Cargo.toml --features full
 | OS keyring (`service`) | `roomie` (Secret Service) | `roomie` (Windows Credential Manager) |
 | Internal env vars | `ROOMIE_*` prefix | `ROOMIE_*` prefix |
 
+<a id="en-docs"></a>
+
 ### Documentation
 
 - [SPECS.md](SPECS.md) — technical and functional specifications v1.0
@@ -350,6 +482,8 @@ cargo check --manifest-path src-tauri/Cargo.toml --features full
 - [CONTRIBUTING.md](CONTRIBUTING.md) — contributor setup, checks, and PR guidelines
 - [SECURITY.md](SECURITY.md) — vulnerability reporting and security model
 - [CHANGELOG.md](CHANGELOG.md) — project changelog
+
+<a id="en-license"></a>
 
 ### License
 
@@ -361,9 +495,31 @@ Released under the [MIT License](LICENSE).
 
 ## Italiano
 
-Assistente AI residente su desktop esposto come **drawer a scomparsa sul bordo superiore**, dove diversi harness agentici e modelli API custom operano sul sistema tramite **ACP v1** (Agent Client Protocol).
+### Indice
 
-![Interfaccia principale di roomie in tema scuro](docs/screenshots/01-chat-overview.png)
+- [Stato del progetto](#it-status)
+- [Panoramica](#it-overview)
+- [Screenshot delle funzionalità](#it-screenshots)
+- [Installazione](#it-installation)
+  - [Pacchetti precompilati (consigliato)](#it-prebuilt)
+    - [Debian / Ubuntu / Linux Mint / Pop!_OS](#it-install-deb)
+    - [Fedora / famiglia RHEL](#it-install-rpm-fedora)
+    - [openSUSE](#it-install-rpm-opensuse)
+    - [Arch Linux / CachyOS / EndeavourOS / Manjaro](#it-install-arch)
+    - [Linux portabile (`.tar.gz`)](#it-install-tarball)
+    - [Windows 10/11](#it-install-windows)
+    - [Verifica checksum](#it-verify-checksums)
+  - [Compilazione da sorgente](#it-build-source)
+- [Utilizzo](#it-usage)
+- [Harness v1 (ordine di priorità)](#it-harnesses)
+- [Struttura del repository](#it-structure)
+- [Sviluppo, check e test](#it-dev)
+- [Sicurezza e privacy](#it-security)
+- [Percorsi runtime](#it-paths)
+- [Documentazione](#it-docs)
+- [Licenza](#it-license)
+
+<a id="it-status"></a>
 
 > **Stato del progetto:**
 > - **Backend Rust / Tauri v2 (`src-tauri/`):** compilazione e suite di test automatici verificate su Linux. Client ACP v1 full-duplex su stdio con streaming eventi in tempo reale (`roomie://acp-stream`), persistenza e ripresa sessioni cross-harness, gestione `session/request_permission`, `fs/read_text_file`, `fs/write_text_file`, normalizzazione `configOptions`, iniezione `OPENCODE_DB` + `OPENCODE_CONFIG_CONTENT` con `{env:VAR_NAME}`, persistenza atomica di `config.toml` e storico SQLite FTS5 in `roomie.db` (con migrazione automatica di `history.json` legacy), soppressione fullscreen nativa (KWin 6 D-Bus + Hyprland/Sway/X11; Win32 `SHQueryUserNotificationState` implementato per Windows), **system tray** (`ksni` / tray Windows), **shortcut globale** (portal `GlobalShortcuts` / X11 / Win32), **autostart al login** (`--autostart`), **STT push-to-talk pre-prompt** (Whisper CLI locale o API OpenAI-compatibile), keyring OS, discovery TCP locale base e server MCP built-in (`roomie-screen`, `roomie-skills`).
@@ -371,19 +527,7 @@ Assistente AI residente su desktop esposto come **drawer a scomparsa sul bordo s
 > - **Verifica pendente:** verifica runtime end-to-end su un host Windows (compilazione e packaging NSIS/MSI Windows sono verificati in CI GitHub Actions; più eventuale test live su desktop Wayland di portal shortcut/tray/audio su Linux).
 > - **Ancoraggio top-center su Linux Wayland:** la finestra OS viene dimensionata fino al 70% della larghezza logica del monitor e centrata in alto. Su Wayland carica dinamicamente `libgtk-layer-shell.so.0` se installata; altrimenti su KDE Plasma 6 attiva un fallback automatico via script KWin 6 (`qdbus6`, rimosso allo shutdown).
 
-### Indice
-
-- [Panoramica](#panoramica)
-- [Screenshot delle funzionalità](#screenshot-delle-funzionalità)
-- [Installazione](#installazione)
-- [Utilizzo](#utilizzo)
-- [Harness v1 (ordine di priorità)](#harness-v1-ordine-di-priorità)
-- [Struttura del repository](#struttura-del-repository)
-- [Sviluppo, check e test](#sviluppo-check-e-test)
-- [Sicurezza e privacy](#sicurezza-e-privacy)
-- [Percorsi runtime](#percorsi-runtime)
-- [Documentazione](#documentazione)
-- [Licenza](#licenza)
+<a id="it-overview"></a>
 
 ### Panoramica
 
@@ -397,6 +541,8 @@ Assistente AI residente su desktop esposto come **drawer a scomparsa sul bordo s
 - **MCP e Agent Skills integrati:** bridge MCP locali protetti da token effimero (`roomie-screen` per cattura schermo opt-in per singola chat escludendo `roomie`, `roomie-skills` per leggere/creare/aggiornare/eliminare `SKILL.md` e `roomie-orchestrator` per il passaggio istantaneo del piano nella modalità Orchestratore cross-harness), più supporto a server MCP utente `stdio` e `http`.
 - **Modalità Orchestratore cross-harness (opt-in):** attivabile da **Impostazioni → Agenti** per mostrare la pillola **Orchestratore** con icona ingranaggio accanto agli harness disponibili. Abbina un modello **Orchestratore** e un **Esecutore** `(harness, modello, reasoning effort)` (stesso harness o harness diversi) con il profilo permessi globale condiviso (`Ask` / `Auto-Edit` / `Full-Auto`), scegli tra **`Plan`** (approvazione manuale del piano prima dell'esecuzione) e **`Build`** (avvio immediato) e lascia che l'orchestratore verifichi e iteri automaticamente (fino a `max_iterations`, default `5`).
 - **Chat avanzata e handoff:** mascotte 2D pixel-art interattiva **Bit** (eye-tracking sul cursore, blink e animazioni dichiarative per emozioni e stati; bundle custom 2D supportati) reattiva agli stati e alle emozioni dell'agente, streaming di testo/ragionamento/tool call/diff unificati (con copia e Apri nell'IDE sul primo hunk), badge live di retry/compaction, Markdown GFM e HTML sanitizzato (tabelle, task list, callout GitHub, colori inline sicuri, blocchi codice con copia), banner interattivo `session/request_permission`, risposta citata dal menu contestuale, allegati (`+`, drag-and-drop, `Ctrl+V` immagini, cattura manuale area schermo su Linux e Windows, riferimenti automatici in `cwd`), guardia capacità immagini pre-invio, guardiano anti-segreti pre-invio (`[REDACTED]` / invia comunque / annulla), coda prompt durante turno attivo, autocomplete `@path` `.gitignore`-aware, comandi slash dinamici (`/`) più snippet personalizzati, preset preferiti (`harness + modello + reasoning`) e Command Palette `Ctrl+Shift+P`, `session/fork` ed export Markdown, cronologia avanzata in sidebar (Pin, Oggi/Ieri/Ultimi 7 giorni/Più vecchie, filtri harness/`cwd`, indicatori non letti e disconnessione con **Riconnetti / Riprendi**), selettore rapido `cwd` recenti/fissate con badge branch Git/dirty, gestione live adapter ACP custom, spegnimento automatico opzionale adapter inattivi, submenu `Stato harness` nella system tray, UI auto-discovery server locali, font monospace e ritardo apertura hover configurabili, login guidato `terminal-auth` (con polling automatico) e fallback reversibile OpenCode, notifiche OS (`TaskCompleted`, `TaskFailed`, `AuthRequired`, `PermissionRequested`) con deep-link, tab Impostazioni *Permessi* per regole persistenti, smoke test agentico read-only per provider remoti, telemetria compatta di turno e handoff pulito verso terminale/IDE.
+
+<a id="it-screenshots"></a>
 
 ### Screenshot delle funzionalità
 
@@ -448,27 +594,121 @@ Assistente AI residente su desktop esposto come **drawer a scomparsa sul bordo s
 | ![Impostazioni Skills](docs/screenshots/11-settings-skills.png) |
 | Elenco delle Agent Skills con badge `Predefinita` per le skill built-in `mcp-manager` e `skill-creator`, attivazione/disattivazione, eliminazione confermata e gestione cartelle extra. |
 
+<a id="it-installation"></a>
+
 ### Installazione
 
-#### Pacchetti precompilati (GitHub Releases)
+<a id="it-prebuilt"></a>
 
-Scarica l'ultima versione da [GitHub Releases](https://github.com/HH-Tips/roomie/releases) (su Linux i pacchetti usano le librerie `webkit2gtk-4.1` e `gtk3` native della distro al posto di AppImage):
+#### Opzione A — Pacchetti precompilati (consigliato)
 
-- **Debian / Ubuntu / Linux Mint / Pop!_OS:** installa `roomie_*_amd64.deb` (`sudo apt install ./roomie_*_amd64.deb`).
-- **Fedora / openSUSE / famiglia RHEL:** installa `roomie-*.x86_64.rpm` (`sudo dnf install ./roomie-*.x86_64.rpm` oppure `sudo zypper install ./roomie-*.x86_64.rpm`).
-- **Arch Linux / CachyOS / EndeavourOS:** scarica il `PKGBUILD` allegato in una cartella vuota ed esegui `makepkg -si`.
-- **Linux portabile (`.tar.gz`):** estrai `roomie-*-linux-x86_64.tar.gz` ed esegui `./install.sh` (installa in `~/.local/bin` e `~/.local/share`; rimozione con `./uninstall.sh`).
-- **Windows 10/11:** esegui l'installer NSIS `.exe`, il pacchetto `.msi` oppure `roomie-*-windows-x64-portable.exe`.
+Scarica l'ultima release da [GitHub Releases](https://github.com/HH-Tips/roomie/releases). Su Linux tutti i pacchetti si appoggiano alle librerie `webkit2gtk-4.1` e `gtk3` native della distro (invece di AppImage) per un rendering coerente su Wayland e NVIDIA.
 
-#### 1. Prerequisiti comuni
+<a id="it-install-deb"></a>
+
+##### Debian / Ubuntu / Linux Mint / Pop!_OS
+
+```bash
+# Installazione
+sudo apt install ./roomie_*_amd64.deb
+
+# Disinstallazione
+sudo apt remove roomie
+```
+
+<a id="it-install-rpm-fedora"></a>
+
+##### Fedora / famiglia RHEL
+
+```bash
+# Installazione
+sudo dnf install ./roomie-*.x86_64.rpm
+
+# Disinstallazione
+sudo dnf remove roomie
+```
+
+<a id="it-install-rpm-opensuse"></a>
+
+##### openSUSE
+
+```bash
+# Installazione
+sudo zypper install ./roomie-*.x86_64.rpm
+
+# Disinstallazione
+sudo zypper remove roomie
+```
+
+<a id="it-install-arch"></a>
+
+##### Arch Linux / CachyOS / EndeavourOS / Manjaro
+
+Scarica il file **`PKGBUILD`** allegato alla release in una cartella vuota, poi esegui:
+
+```bash
+# Scarica il tarball della release, verifica lo SHA256, installa le dipendenze e roomie-bin
+makepkg -si
+
+# Disinstallazione
+sudo pacman -R roomie-bin
+```
+
+Dipendenze opzionali:
+- `gtk-layer-shell` — ancoraggio nativo Wayland sul bordo superiore per compositor wlroots (Hyprland, Sway)
+- `libsecret` — backend keyring Secret Service
+
+<a id="it-install-tarball"></a>
+
+##### Linux portabile (`.tar.gz`, senza `sudo` per l'installazione)
+
+1. Verifica che le librerie runtime di sistema siano installate:
+   - **Debian / Ubuntu:** `sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 libdbus-1-3`
+   - **Fedora:** `sudo dnf install webkit2gtk4.1 gtk3 dbus-libs`
+   - **openSUSE:** `sudo zypper install libwebkit2gtk-4_1-0 gtk3 libdbus-1-3`
+   - **Arch / CachyOS:** `sudo pacman -S --needed webkit2gtk-4.1 gtk3 dbus`
+2. Estrai ed esegui lo script (installa in `~/.local/bin` e `~/.local/share`):
+   ```bash
+   tar -xzf roomie-*-linux-x86_64.tar.gz
+   cd roomie-*-linux-x86_64
+   ./install.sh
+
+   # Disinstallazione (mantiene ~/.config/roomie e ~/.local/share/roomie)
+   ./uninstall.sh
+   ```
+
+<a id="it-install-windows"></a>
+
+##### Windows 10/11
+
+Scarica uno degli eseguibili Windows da [GitHub Releases](https://github.com/HH-Tips/roomie/releases):
+- **Installer NSIS (`roomie_*_x64-setup.exe`)** — installer standard (consigliato).
+- **Pacchetto MSI (`roomie_*_x64_en-US.msi`)** — installer Windows MSI.
+- **Eseguibile portabile (`roomie-*-windows-x64-portable.exe`)** — eseguibile direttamente senza installazione.
+
+Richiede [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (preinstallato su Windows 11).
+
+<a id="it-verify-checksums"></a>
+
+##### Verifica checksum (opzionale)
+
+```bash
+sha256sum -c --ignore-missing SHA256SUMS.txt
+```
+
+<a id="it-build-source"></a>
+
+#### Opzione B — Compilazione da sorgente
+
+##### 1. Prerequisiti comuni
 
 - **Node.js** (≥ 18) e `npm`
 - **Rust** (`rustup`, `cargo`, `rustc` ≥ 1.77)
 - **Almeno un harness ACP v1** installato sul sistema (consigliato: [OpenCode](https://opencode.ai/), usato anche come runtime automatico per i modelli API custom)
 
-#### 2. Dipendenze di sistema
+##### 2. Dipendenze di sistema
 
-##### Linux (Wayland / X11)
+###### Linux (Wayland / X11)
 
 Librerie richieste da Tauri v2, WebKitGTK e keyring Secret Service:
 
@@ -489,6 +729,14 @@ sudo dnf install -y gcc pkg-config openssl-devel \
   gtk-layer-shell
 ```
 
+**openSUSE:**
+
+```bash
+sudo zypper install -y gcc pkg-config libopenssl-devel \
+  webkit2gtk4.1-devel gtk3-devel libsecret-devel \
+  libayatana-appindicator3-devel gtk-layer-shell-devel
+```
+
 **Arch Linux:**
 
 ```bash
@@ -497,13 +745,13 @@ sudo pacman -S --needed base-devel openssl webkit2gtk-4.1 gtk3 libsecret libayat
 
 > **Nota (Linux Wayland):** Su **KDE Plasma 6**, `roomie` usa lo script KWin 6 (`qdbus6`) per l'ancoraggio al bordo superiore (saltando `gtk-layer-shell` per evitare conflitti di ancoraggio su KWin 6.8.4 con `gtk-layer-shell` 0.10.1). Sugli altri compositor Wayland (es. Sway, Hyprland), `gtk-layer-shell` (`libgtk-layer-shell0`) abilita l'ancoraggio nativo `zwlr_layer_shell_v1` se installata. Dove l'ancoraggio al bordo superiore non è disponibile (es. GNOME/Mutter Wayland o senza `gtk-layer-shell`/scripting KWin), `roomie` si apre automaticamente come **finestra normale con i bordi di sistema** (spostabile e ridimensionabile come una normale finestra). Sui sistemi che supportano l'ancoraggio puoi scegliere tra **Drawer ancorato** e **Finestra nativa** in **Impostazioni → Generale → Drawer** (`window_mode` in `config.toml`).
 
-##### Windows 10/11
+###### Windows 10/11
 
 - [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (preinstallato su Windows 11)
 - Visual Studio Build Tools con il carico di lavoro **"Desktop development with C++"**
 - Nota: compilazione e packaging degli installer Windows sono verificati in CI; il comportamento runtime overlay/capture non è ancora stato verificato end-to-end su un host Windows.
 
-#### 3. Clonazione e installazione dipendenze
+##### 3. Clonazione e installazione dipendenze
 
 ```bash
 git clone https://github.com/HH-Tips/roomie.git
@@ -511,7 +759,7 @@ cd roomie
 npm install
 ```
 
-#### 4. Installazione di uno o più harness ACP v1
+##### 4. Installazione di uno o più harness ACP v1
 
 `roomie` rileva automaticamente i binari nel `PATH` e nelle directory utente più comuni (es. `~/.opencode/bin`, `~/.local/bin`):
 
@@ -520,7 +768,7 @@ npm install
 - **Codex:** `codex-acp` (configurabile).
 - **Claude Code:** `claude-agent-acp` (`@agentclientprotocol/claude-agent-acp`).
 
-#### 5. Avvio in sviluppo o build desktop
+##### 5. Avvio in sviluppo o build desktop
 
 ```bash
 # Avvio in modalità sviluppo con backend Tauri reale
@@ -534,6 +782,8 @@ cargo build --manifest-path src-tauri/Cargo.toml --release --features full
 ```
 
 > **Nota:** avviare solo `npm run dev` apre il frontend Vite nel browser senza il backend Tauri (necessario per sessioni ACP, persistenza, keyring e MCP). Usa sempre `npm run tauri dev` o il binario compilato.
+
+<a id="it-usage"></a>
 
 ### Utilizzo
 
@@ -583,6 +833,8 @@ cargo build --manifest-path src-tauri/Cargo.toml --release --features full
 
 Clicca **Apri in…** nell'intestazione della chat per aprire la cartella di lavoro nel tuo IDE o chiudere in sicurezza la sessione ACP (`session/close`) e continuarla nel terminale. Per OpenCode il comando di resume include automaticamente `OPENCODE_DB="<percorso_assoluto>"`.
 
+<a id="it-harnesses"></a>
+
 ### Harness v1 (ordine di priorità)
 
 1. **OpenCode** (`opencode acp`) — harness primario e runtime sottostante per i modelli API custom (`OPENCODE_DB` isolato)
@@ -592,6 +844,8 @@ Clicca **Apri in…** nell'intestazione della chat per aprire la cartella di lav
 5. **Custom** (adapter ACP v1 generico configurabile)
 
 Fuori scope v1: `dsh` (DeepSeek Harness) e migrazione ad ACP v2 finché la specifica non è stabile.
+
+<a id="it-structure"></a>
 
 ### Struttura del repository
 
@@ -655,6 +909,8 @@ roomie/
 └── LICENSE                     # Licenza MIT
 ```
 
+<a id="it-dev"></a>
+
 ### Sviluppo, check e test
 
 ```bash
@@ -672,6 +928,8 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo check --manifest-path src-tauri/Cargo.toml --features full
 ```
 
+<a id="it-security"></a>
+
 ### Sicurezza e privacy
 
 - **Nessun segreto in chiaro:** le API key vivono solo nel keyring OS (Secret Service su Linux, Windows Credential Manager su Windows; service `roomie`) e non vengono mai salvate in `config.toml`, `roomie.db`, log o restituite al frontend React.
@@ -680,6 +938,8 @@ cargo check --manifest-path src-tauri/Cargo.toml --features full
 - **Contenimento `fs/write_text_file`:** le scritture dentro la `cwd` della sessione vengono eseguite subito; le scritture fuori dalla `cwd` (inclusi symlink o traversal `..`) richiedono conferma esplicita dell'utente (*Consenti una volta*, *Consenti sempre* per quella directory o *Nega*) in modalità `Ask` e `Auto-Edit`, mentre `Full-Auto` le auto-approva.
 - **Bridge MCP protetti:** `roomie-screen` e `roomie-skills` ascoltano solo su loopback con token effimero, validazione anti-traversal (`canonicalize` + `starts_with`) e limite di 512 KB sui file letti/scritti dalle skill.
 - **Modello di fiducia ACP v1:** ACP v1 è un protocollo cooperativo, non una sandbox OS. La modalità `Full-Auto` mostra sempre un indicatore ad alta visibilità nell'header del drawer aperto e bagliore corallo-arancio sulla mascotte, e sull'handle collassato durante gli stati attivi o al passaggio del mouse.
+
+<a id="it-paths"></a>
 
 ### Percorsi runtime
 
@@ -696,6 +956,8 @@ cargo check --manifest-path src-tauri/Cargo.toml --features full
 | Keyring OS (`service`) | `roomie` (Secret Service) | `roomie` (Windows Credential Manager) |
 | Variabili ambiente interne | Prefisso `ROOMIE_*` | Prefisso `ROOMIE_*` |
 
+<a id="it-docs"></a>
+
 ### Documentazione
 
 - [SPECS.md](SPECS.md) — specifiche tecniche e funzionali v1.0
@@ -703,6 +965,8 @@ cargo check --manifest-path src-tauri/Cargo.toml --features full
 - [CONTRIBUTING.md](CONTRIBUTING.md) — setup, controlli e linee guida per le pull request
 - [SECURITY.md](SECURITY.md) — segnalazione vulnerabilità e modello di sicurezza
 - [CHANGELOG.md](CHANGELOG.md) — registro modifiche del progetto
+
+<a id="it-license"></a>
 
 ### Licenza
 
