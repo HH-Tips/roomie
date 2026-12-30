@@ -1,4 +1,4 @@
-# roomie
+# Roomie
 
 **Language:** **English** · [Italiano](#italiano)
 
