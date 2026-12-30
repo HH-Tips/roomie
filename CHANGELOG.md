@@ -5,6 +5,9 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Added
+- **Workflow GitHub Actions per AppImage Linux `x86_64` (`.github/workflows/build-linux.yml`):** aggiunta la build automatica dell'AppImage (`--features full`) su `ubuntu-22.04` con trigger su tag `v*` e `workflow_dispatch`, caricando l'artifact `roomie-linux-x86_64-appimage`.
+
 ## [0.2.4] - 2026-12-30
 
 ### Added
