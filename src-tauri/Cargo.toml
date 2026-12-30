@@ -1,6 +1,6 @@
 [package]
 name = "roomie"
-version = "0.2.4"
+version = "0.2.5"
 description = "Assistente AI residente su desktop esposto come drawer a scomparsa sul bordo superiore"
 license = "MIT"
 repository = "https://github.com/HH-Tips/roomie"

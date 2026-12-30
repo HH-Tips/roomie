@@ -23,7 +23,7 @@ use crate::drawer::AppState;
 use crate::notifications::{maybe_notify_with_action, NotificationEventKind};
 use crate::platform::{
     current_audio_recorder, current_global_hotkey, current_notifications, current_screenshot,
-    GlobalHotkeyBackend, PlatformOverlay,
+    GlobalHotkeyBackend, PlatformOverlay, SingleInstanceAcquisition, SingleInstanceGuard,
 };
 use crate::stt::SttManager;
 
@@ -276,9 +276,33 @@ pub fn toggle_drawer_from_system(
     }
 }
 
+/// Apre (se necessario) e porta in primo piano la finestra principale di `roomie`
+/// su richiesta di sistema (es. avvio di una seconda istanza).
+pub fn activate_drawer_from_system(
+    app: &tauri::AppHandle,
+    state: &Arc<AppState>,
+    overlay: &Arc<dyn PlatformOverlay>,
+    activation_token: Option<&str>,
+) {
+    if let Ok(next_drawer) = state.set_drawer_open(true) {
+        let _ = app.emit(crate::drawer::DRAWER_STATE_EVENT, &next_drawer);
+    }
+    if let Some(window) = get_main_window(app) {
+        let _ = overlay.set_drawer_input_region(&window, true);
+        let _ = overlay.focus_window(&window, activation_token);
+        let _ = app.emit(FOCUS_COMPOSER_EVENT, ());
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let start_collapsed = std::env::args().any(|arg| arg == "--autostart");
+    let single_instance_guard: Arc<dyn SingleInstanceGuard> =
+        match platform::acquire_single_instance(!start_collapsed) {
+            SingleInstanceAcquisition::Primary(guard) => Arc::from(guard),
+            SingleInstanceAcquisition::Secondary => return,
+        };
+    let single_instance_for_setup = Arc::clone(&single_instance_guard);
     let overlay: Arc<dyn PlatformOverlay> = Arc::from(platform::current_overlay());
     let hotkey_backend: Arc<dyn GlobalHotkeyBackend> = Arc::from(current_global_hotkey());
     let stt_manager = Arc::new(SttManager::new(current_audio_recorder()));
@@ -334,6 +358,7 @@ pub fn run() {
                 let _ = window.hide();
             }
         })
+        .manage(single_instance_guard)
         .manage(overlay)
         .manage(hotkey_backend)
         .manage(stt_manager)
@@ -955,6 +980,13 @@ pub fn run() {
                 start_collapsed,
             )?;
 
+            let app_si = app.handle().clone();
+            let state_si = Arc::clone(&state_for_setup);
+            let overlay_si = Arc::clone(&overlay_for_setup);
+            single_instance_for_setup.set_activation_handler(Arc::new(move |token| {
+                activate_drawer_from_system(&app_si, &state_si, &overlay_si, token.as_deref());
+            }));
+
             if let Ok(initial_settings) = state_for_setup.get_settings() {
                 let hk = initial_settings.hotkey.trim();
                 if !hk.is_empty() {
@@ -1390,6 +1422,9 @@ pub fn run() {
             }
             if let Some(overlay) = handle.try_state::<Arc<dyn PlatformOverlay>>() {
                 overlay.cleanup();
+            }
+            if let Some(single_instance) = handle.try_state::<Arc<dyn SingleInstanceGuard>>() {
+                single_instance.shutdown();
             }
         }
     });

@@ -1717,6 +1717,37 @@ impl PlatformOverlay for LinuxOverlay {
         })
     }
 
+    fn focus_window(
+        &self,
+        window: &tauri::WebviewWindow,
+        activation_token: Option<&str>,
+    ) -> AppResult<()> {
+        let win = window.clone();
+        let is_normal = self.is_normal_window();
+        let token = activation_token.map(str::to_string);
+        run_on_gtk_main(window, move || {
+            if let Ok(gtk_win) = win.gtk_window() {
+                if let Some(ref startup_id) = token {
+                    gtk_win.set_startup_id(startup_id);
+                }
+                if !is_normal {
+                    gtk_win.set_accept_focus(true);
+                }
+                let _ = win.unminimize();
+                if is_normal || !win.is_visible().unwrap_or(false) {
+                    let _ = win.show();
+                }
+                gtk_win.present();
+            } else {
+                let _ = win.unminimize();
+                if is_normal || !win.is_visible().unwrap_or(false) {
+                    let _ = win.show();
+                }
+            }
+            let _ = win.set_focus();
+        })
+    }
+
     fn cleanup(&self) {
         let dbus_reg = self
             .fullscreen_dbus_registration
@@ -1754,6 +1785,311 @@ impl PlatformOverlay for LinuxOverlay {
         }
         probe_non_kwin_fullscreen()
     }
+}
+
+/// Implementazione Linux (Wayland / X11) della coda audio, notifiche, keyring e single-instance.
+const SINGLE_INSTANCE_LOCK_FILE: &str = "roomie-single-instance.lock";
+const SINGLE_INSTANCE_SOCK_FILE: &str = "roomie-single-instance.sock";
+
+struct OwnedFd(std::os::unix::io::RawFd);
+
+impl Drop for OwnedFd {
+    fn drop(&mut self) {
+        if self.0 >= 0 {
+            // SAFETY: `self.0` è posseduto esclusivamente da questo wrapper.
+            unsafe {
+                libc::close(self.0);
+            }
+        }
+    }
+}
+
+struct LinuxSingleInstanceInner {
+    wake_write_fd: Option<OwnedFd>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    sock_path: PathBuf,
+    _lock_file: std::fs::File,
+}
+
+struct LinuxSingleInstanceGuard {
+    dispatcher: Arc<crate::platform::SingleInstanceDispatcher>,
+    stopped: Arc<AtomicBool>,
+    inner: Mutex<Option<LinuxSingleInstanceInner>>,
+}
+
+impl crate::platform::SingleInstanceGuard for LinuxSingleInstanceGuard {
+    fn set_activation_handler(&self, handler: crate::platform::SingleInstanceCallback) {
+        self.dispatcher.set_handler(handler);
+    }
+
+    fn shutdown(&self) {
+        self.stopped.store(true, Ordering::Release);
+        let Some(mut inner) = self.inner.lock().ok().and_then(|mut g| g.take()) else {
+            return;
+        };
+        if let Some(wake_fd) = inner.wake_write_fd.take() {
+            let byte: u8 = 1;
+            // SAFETY: `wake_fd.0` è il write-end valido di una self-pipe non bloccante.
+            unsafe {
+                let _ = libc::write(wake_fd.0, (&byte as *const u8).cast::<c_void>(), 1);
+            }
+            drop(wake_fd);
+        }
+        if let Some(handle) = inner.thread.take() {
+            let _ = handle.join();
+        }
+        let _ = std::fs::remove_file(&inner.sock_path);
+        // `inner._lock_file` viene chiuso e sbloccato qui, dopo la rimozione del socket.
+    }
+}
+
+impl Drop for LinuxSingleInstanceGuard {
+    fn drop(&mut self) {
+        crate::platform::SingleInstanceGuard::shutdown(self);
+    }
+}
+
+fn verify_unix_peer_same_uid(stream: &std::os::unix::net::UnixStream) -> bool {
+    use std::os::unix::io::AsRawFd;
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: u32::MAX,
+        gid: u32::MAX,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: `stream` è un socket Unix valido e `cred`/`len` sono inizializzati correttamente.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut cred as *mut libc::ucred).cast::<c_void>(),
+            &mut len,
+        )
+    };
+    if rc != 0 || (len as usize) < std::mem::size_of::<libc::ucred>() {
+        return false;
+    }
+    let euid = unsafe { libc::geteuid() };
+    cred.uid == euid
+}
+
+fn notify_running_linux_instance(sock_path: &Path, activation_token: Option<&str>) {
+    use std::io::Write;
+    let payload = crate::platform::format_single_instance_activate_command(activation_token);
+    for attempt in 0..10 {
+        match std::os::unix::net::UnixStream::connect(sock_path) {
+            Ok(mut stream) => {
+                let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(500)));
+                let _ = stream.write_all(payload.as_bytes());
+                let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                return;
+            }
+            Err(_) => {
+                if attempt + 1 < 10 {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+        }
+    }
+    eprintln!(
+        "roomie: istanza primaria attiva ma impossibile contattare {}",
+        sock_path.display()
+    );
+}
+
+fn acquire_single_instance_in_dir(
+    dir: &Path,
+    activate_existing: bool,
+    activation_token: Option<String>,
+) -> crate::platform::SingleInstanceAcquisition {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::io::AsRawFd;
+
+    if !crate::platform::is_safe_private_dir(dir) {
+        eprintln!(
+            "roomie: directory runtime non sicura per lock single-instance: {}",
+            dir.display()
+        );
+        return crate::platform::SingleInstanceAcquisition::Primary(Box::new(
+            crate::platform::NoopSingleInstanceGuard,
+        ));
+    }
+
+    let lock_path = dir.join(SINGLE_INSTANCE_LOCK_FILE);
+    let sock_path = dir.join(SINGLE_INSTANCE_SOCK_FILE);
+    let lock_file = match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&lock_path)
+    {
+        Ok(f) => f,
+        Err(err) => {
+            eprintln!(
+                "roomie: impossibile aprire lock single-instance {}: {err}",
+                lock_path.display()
+            );
+            return crate::platform::SingleInstanceAcquisition::Primary(Box::new(
+                crate::platform::NoopSingleInstanceGuard,
+            ));
+        }
+    };
+
+    // SAFETY: `lock_file` è un fd valido aperto in questa funzione.
+    let flock_rc = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if flock_rc < 0 {
+        let errno = std::io::Error::last_os_error().raw_os_error();
+        if errno == Some(libc::EWOULDBLOCK) {
+            if activate_existing {
+                notify_running_linux_instance(&sock_path, activation_token.as_deref());
+            }
+            return crate::platform::SingleInstanceAcquisition::Secondary;
+        }
+        eprintln!(
+            "roomie: errore flock single-instance: {}",
+            std::io::Error::last_os_error()
+        );
+        return crate::platform::SingleInstanceAcquisition::Primary(Box::new(
+            crate::platform::NoopSingleInstanceGuard,
+        ));
+    }
+
+    // Siamo l'istanza primaria: tenere `lock_file` aperto serializza la rimozione dello stale socket.
+    let _ = std::fs::remove_file(&sock_path);
+    let listener = match std::os::unix::net::UnixListener::bind(&sock_path) {
+        Ok(l) => l,
+        Err(err) => {
+            eprintln!(
+                "roomie: impossibile creare socket single-instance {}: {err}",
+                sock_path.display()
+            );
+            return crate::platform::SingleInstanceAcquisition::Primary(Box::new(
+                crate::platform::NoopSingleInstanceGuard,
+            ));
+        }
+    };
+    crate::platform::restrict_private_file_permissions(&sock_path);
+    if let Err(err) = listener.set_nonblocking(true) {
+        eprintln!("roomie: impossibile impostare socket non-bloccante: {err}");
+        let _ = std::fs::remove_file(&sock_path);
+        return crate::platform::SingleInstanceAcquisition::Primary(Box::new(
+            crate::platform::NoopSingleInstanceGuard,
+        ));
+    }
+
+    let mut fds = [-1i32; 2];
+    // SAFETY: `fds` è un array valido di 2 `c_int`.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
+        eprintln!(
+            "roomie: impossibile creare pipe wakeup single-instance: {}",
+            std::io::Error::last_os_error()
+        );
+        let _ = std::fs::remove_file(&sock_path);
+        return crate::platform::SingleInstanceAcquisition::Primary(Box::new(
+            crate::platform::NoopSingleInstanceGuard,
+        ));
+    }
+    let wake_read_fd = OwnedFd(fds[0]);
+    let wake_write_fd = OwnedFd(fds[1]);
+
+    let dispatcher = Arc::new(crate::platform::SingleInstanceDispatcher::new());
+    let stopped = Arc::new(AtomicBool::new(false));
+    let dispatcher_thread = Arc::clone(&dispatcher);
+    let stopped_thread = Arc::clone(&stopped);
+
+    let thread = match std::thread::Builder::new()
+        .name("roomie-single-instance".into())
+        .spawn(move || {
+            let _wake_read_guard = wake_read_fd;
+            loop {
+                if stopped_thread.load(Ordering::Acquire) {
+                    break;
+                }
+                let mut pfds = [
+                    libc::pollfd {
+                        fd: listener.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    },
+                    libc::pollfd {
+                        fd: _wake_read_guard.0,
+                        events: libc::POLLIN,
+                        revents: 0,
+                    },
+                ];
+                // SAFETY: `pfds` è un array valido di lunghezza 2.
+                let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, -1) };
+                if rc < 0 {
+                    if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                        continue;
+                    }
+                    break;
+                }
+                if stopped_thread.load(Ordering::Acquire) || pfds[1].revents != 0 {
+                    break;
+                }
+                if (pfds[0].revents & libc::POLLIN) != 0 {
+                    loop {
+                        match listener.accept() {
+                            Ok((stream, _)) => {
+                                if !verify_unix_peer_same_uid(&stream) {
+                                    continue;
+                                }
+                                let _ = stream
+                                    .set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                                let mut buf = Vec::with_capacity(128);
+                                if stream.take(512).read_to_end(&mut buf).is_ok() {
+                                    let raw = String::from_utf8_lossy(&buf);
+                                    if let Some(token) =
+                                        crate::platform::parse_single_instance_command(&raw)
+                                    {
+                                        dispatcher_thread.dispatch(token);
+                                    }
+                                }
+                            }
+                            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
+                            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
+                        }
+                    }
+                }
+            }
+        }) {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("roomie: impossibile avviare thread single-instance: {err}");
+            let _ = std::fs::remove_file(&sock_path);
+            return crate::platform::SingleInstanceAcquisition::Primary(Box::new(
+                crate::platform::NoopSingleInstanceGuard,
+            ));
+        }
+    };
+
+    crate::platform::SingleInstanceAcquisition::Primary(Box::new(LinuxSingleInstanceGuard {
+        dispatcher,
+        stopped,
+        inner: Mutex::new(Some(LinuxSingleInstanceInner {
+            wake_write_fd: Some(wake_write_fd),
+            thread: Some(thread),
+            sock_path,
+            _lock_file: lock_file,
+        })),
+    }))
+}
+
+pub(crate) fn acquire_single_instance(
+    activate_existing: bool,
+) -> crate::platform::SingleInstanceAcquisition {
+    let raw_token = std::env::var("XDG_ACTIVATION_TOKEN")
+        .ok()
+        .or_else(|| std::env::var("DESKTOP_STARTUP_ID").ok());
+    let token = crate::platform::sanitize_activation_token(raw_token.as_deref());
+    acquire_single_instance_in_dir(&private_runtime_dir(), activate_existing, token)
 }
 
 /// Lettura/scrittura clipboard opt-in su Linux (`wl-paste`/`wl-copy`, fallback `xclip`).
@@ -3303,6 +3639,111 @@ mod tests {
         assert!(KWIN_ANCHOR_SCRIPT_JS.contains("roomie [collapsed][yield]"));
         assert!(KWIN_FULLSCREEN_SCRIPT_TEMPLATE.contains("roomie [yield]"));
         assert!(KWIN_FULLSCREEN_SCRIPT_TEMPLATE.contains("roomie [collapsed][yield]"));
+    }
+
+    #[test]
+    fn single_instance_linux_primary_secondary_and_token_forwarding() {
+        use std::os::unix::fs::DirBuilderExt;
+        use std::sync::mpsc;
+        use crate::platform::SingleInstanceAcquisition;
+
+        let dir = std::env::temp_dir().join(format!(
+            "rm-si-{}",
+            &uuid::Uuid::new_v4().simple().to_string()[..12]
+        ));
+        std::fs::DirBuilder::new()
+            .recursive(false)
+            .mode(0o700)
+            .create(&dir)
+            .expect("create private temp dir");
+
+        let guard = match acquire_single_instance_in_dir(&dir, true, None) {
+            SingleInstanceAcquisition::Primary(g) => g,
+            SingleInstanceAcquisition::Secondary => panic!("expected primary"),
+        };
+
+        let (tx, rx) = mpsc::channel();
+        guard.set_activation_handler(Arc::new(move |tok| {
+            let _ = tx.send(tok);
+        }));
+
+        // Seconda istanza con token: deve restituire Secondary e inoltrare il token.
+        assert!(matches!(
+            acquire_single_instance_in_dir(&dir, true, Some("xdg-tok-1".to_string())),
+            SingleInstanceAcquisition::Secondary
+        ));
+        let received = rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("receive activation token");
+        assert_eq!(received, Some("xdg-tok-1".to_string()));
+
+        // Seconda istanza con activate_existing = false: non deve notificare la primaria.
+        assert!(matches!(
+            acquire_single_instance_in_dir(&dir, false, Some("ignored-tok".to_string())),
+            SingleInstanceAcquisition::Secondary
+        ));
+        assert!(rx
+            .recv_timeout(std::time::Duration::from_millis(150))
+            .is_err());
+
+        // Dopo shutdown, una nuova istanza deve acquisire Primary.
+        guard.shutdown();
+        drop(guard);
+
+        let guard2 = match acquire_single_instance_in_dir(&dir, true, None) {
+            SingleInstanceAcquisition::Primary(g) => g,
+            SingleInstanceAcquisition::Secondary => panic!("expected primary after shutdown"),
+        };
+        guard2.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn single_instance_linux_buffers_early_activation_and_replaces_stale_socket() {
+        use std::os::unix::fs::DirBuilderExt;
+        use std::sync::mpsc;
+        use crate::platform::SingleInstanceAcquisition;
+
+        let dir = std::env::temp_dir().join(format!(
+            "rm-si2-{}",
+            &uuid::Uuid::new_v4().simple().to_string()[..12]
+        ));
+        std::fs::DirBuilder::new()
+            .recursive(false)
+            .mode(0o700)
+            .create(&dir)
+            .expect("create private temp dir");
+
+        // Simula socket stale rimasto su disco senza lock attivo.
+        let sock_path = dir.join(SINGLE_INSTANCE_SOCK_FILE);
+        let stale_listener =
+            std::os::unix::net::UnixListener::bind(&sock_path).expect("bind stale socket");
+        drop(stale_listener);
+        assert!(sock_path.exists());
+
+        let guard = match acquire_single_instance_in_dir(&dir, true, None) {
+            SingleInstanceAcquisition::Primary(g) => g,
+            SingleInstanceAcquisition::Secondary => panic!("expected primary over stale socket"),
+        };
+
+        // Attivazione inviata prima di set_activation_handler -> deve essere bufferizzata.
+        assert!(matches!(
+            acquire_single_instance_in_dir(&dir, true, Some("early-xdg".to_string())),
+            SingleInstanceAcquisition::Secondary
+        ));
+        std::thread::sleep(std::time::Duration::from_millis(120));
+
+        let (tx, rx) = mpsc::channel();
+        guard.set_activation_handler(Arc::new(move |tok| {
+            let _ = tx.send(tok);
+        }));
+        let received = rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("receive buffered activation token");
+        assert_eq!(received, Some("early-xdg".to_string()));
+
+        guard.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL, HWND, POINT, RECT};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, GlobalFree, ERROR_ALREADY_EXISTS, HANDLE, HGLOBAL, HWND, POINT,
+    RECT, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -25,17 +28,20 @@ use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, CreateMutexW, GetCurrentProcessId, GetCurrentThreadId, OpenEventW, SetEvent,
+    WaitForMultipleObjects, EVENT_MODIFY_STATE, INFINITE,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
 };
 use windows_sys::Win32::UI::Shell::SHQueryUserNotificationState;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetDesktopWindow, GetForegroundWindow, GetMessageW, GetShellWindow,
-    GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindow, PostThreadMessageW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST,
-    HWND_TOPMOST, MSG, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_HOTKEY,
-    WM_QUIT, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    AllowSetForegroundWindow, GetCursorPos, GetDesktopWindow, GetForegroundWindow, GetMessageW,
+    GetShellWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindow, PostThreadMessageW, SetWindowLongW, SetWindowPos,
+    ASFW_ANY, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, MSG, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, WM_HOTKEY, WM_QUIT, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 use crate::error::{AppError, AppResult};
@@ -626,6 +632,181 @@ impl PlatformOverlay for WindowsOverlay {
         }
         is_foreground_window_borderless_fullscreen()
     }
+
+    fn focus_window(
+        &self,
+        window: &tauri::WebviewWindow,
+        _activation_token: Option<&str>,
+    ) -> AppResult<()> {
+        let win = window.clone();
+        let is_normal = self.is_normal_window();
+        window
+            .run_on_main_thread(move || {
+                let _ = win.unminimize();
+                if is_normal || !win.is_visible().unwrap_or(false) {
+                    let _ = win.show();
+                }
+                let _ = win.set_focus();
+            })
+            .map_err(|e| AppError::Platform(e.to_string()))
+    }
+}
+
+const SINGLE_INSTANCE_MUTEX_NAME: &str = "Local\\app.roomie.desktop.single_instance.mutex";
+const SINGLE_INSTANCE_EVENT_NAME: &str = "Local\\app.roomie.desktop.single_instance.activate";
+
+struct WindowsSingleInstanceInner {
+    mutex_raw: isize,
+    activate_raw: isize,
+    stop_raw: isize,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+struct WindowsSingleInstanceGuard {
+    dispatcher: Arc<crate::platform::SingleInstanceDispatcher>,
+    inner: Mutex<Option<WindowsSingleInstanceInner>>,
+}
+
+impl crate::platform::SingleInstanceGuard for WindowsSingleInstanceGuard {
+    fn set_activation_handler(&self, handler: crate::platform::SingleInstanceCallback) {
+        self.dispatcher.set_handler(handler);
+    }
+
+    fn shutdown(&self) {
+        let Some(mut inner) = self.inner.lock().ok().and_then(|mut g| g.take()) else {
+            return;
+        };
+        // SAFETY: gli handle restano validi finché il thread worker non termina con `join()`.
+        unsafe {
+            SetEvent(inner.stop_raw as HANDLE);
+        }
+        if let Some(handle) = inner.thread.take() {
+            let _ = handle.join();
+        }
+        unsafe {
+            CloseHandle(inner.stop_raw as HANDLE);
+            CloseHandle(inner.activate_raw as HANDLE);
+            CloseHandle(inner.mutex_raw as HANDLE);
+        }
+    }
+}
+
+impl Drop for WindowsSingleInstanceGuard {
+    fn drop(&mut self) {
+        crate::platform::SingleInstanceGuard::shutdown(self);
+    }
+}
+
+pub(crate) fn acquire_single_instance(
+    activate_existing: bool,
+) -> crate::platform::SingleInstanceAcquisition {
+    let wide_mutex = to_wide_null(SINGLE_INSTANCE_MUTEX_NAME);
+    let wide_event = to_wide_null(SINGLE_INSTANCE_EVENT_NAME);
+
+    // SAFETY: `wide_mutex` è null-terminated e `lpMutexAttributes` è null (non ereditabile dai figli).
+    let mutex = unsafe { CreateMutexW(std::ptr::null(), 0, wide_mutex.as_ptr()) };
+    if mutex.is_null() {
+        eprintln!("roomie: impossibile creare mutex single-instance Win32");
+        return crate::platform::SingleInstanceAcquisition::Primary(Box::new(
+            crate::platform::NoopSingleInstanceGuard,
+        ));
+    }
+
+    let last_err = unsafe { GetLastError() };
+    if last_err == ERROR_ALREADY_EXISTS {
+        unsafe {
+            CloseHandle(mutex);
+        }
+        if activate_existing {
+            unsafe {
+                AllowSetForegroundWindow(ASFW_ANY);
+            }
+            for attempt in 0..10 {
+                let ev = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, wide_event.as_ptr()) };
+                if !ev.is_null() {
+                    unsafe {
+                        SetEvent(ev);
+                        CloseHandle(ev);
+                    }
+                    break;
+                }
+                if attempt + 1 < 10 {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+        return crate::platform::SingleInstanceAcquisition::Secondary;
+    }
+
+    // Event auto-reset condiviso per le richieste di attivazione e manual-reset anonimo per lo shutdown.
+    let activate_ev = unsafe { CreateEventW(std::ptr::null(), 0, 0, wide_event.as_ptr()) };
+    if activate_ev.is_null() {
+        eprintln!("roomie: impossibile creare evento attivazione single-instance Win32");
+        unsafe {
+            CloseHandle(mutex);
+        }
+        return crate::platform::SingleInstanceAcquisition::Primary(Box::new(
+            crate::platform::NoopSingleInstanceGuard,
+        ));
+    }
+    let stop_ev = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    if stop_ev.is_null() {
+        eprintln!("roomie: impossibile creare evento stop single-instance Win32");
+        unsafe {
+            CloseHandle(activate_ev);
+            CloseHandle(mutex);
+        }
+        return crate::platform::SingleInstanceAcquisition::Primary(Box::new(
+            crate::platform::NoopSingleInstanceGuard,
+        ));
+    }
+
+    let mutex_raw = mutex as isize;
+    let activate_raw = activate_ev as isize;
+    let stop_raw = stop_ev as isize;
+    let dispatcher = Arc::new(crate::platform::SingleInstanceDispatcher::new());
+    let dispatcher_thread = Arc::clone(&dispatcher);
+
+    let thread = match std::thread::Builder::new()
+        .name("roomie-single-instance".into())
+        .spawn(move || {
+            let handles = [stop_raw as HANDLE, activate_raw as HANDLE];
+            loop {
+                // SAFETY: `handles` contiene handle validi mantenuti vivi finché `join()` non completa.
+                let rc = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+                if rc == WAIT_OBJECT_0 {
+                    break;
+                }
+                if rc == WAIT_OBJECT_0 + 1 {
+                    dispatcher_thread.dispatch(None);
+                    continue;
+                }
+                break;
+            }
+        }) {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("roomie: impossibile avviare thread single-instance Win32: {err}");
+            unsafe {
+                CloseHandle(stop_ev);
+                CloseHandle(activate_ev);
+                CloseHandle(mutex);
+            }
+            return crate::platform::SingleInstanceAcquisition::Primary(Box::new(
+                crate::platform::NoopSingleInstanceGuard,
+            ));
+        }
+    };
+
+    crate::platform::SingleInstanceAcquisition::Primary(Box::new(WindowsSingleInstanceGuard {
+        dispatcher,
+        inner: Mutex::new(Some(WindowsSingleInstanceInner {
+            mutex_raw,
+            activate_raw,
+            stop_raw,
+            thread: Some(thread),
+        })),
+    }))
 }
 
 struct ClipboardGuard;

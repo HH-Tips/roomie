@@ -1261,6 +1261,154 @@ pub trait PlatformOverlay: Send + Sync {
             .hide()
             .map_err(|e| crate::error::AppError::Platform(e.to_string()))
     }
+
+    /// Porta in primo piano la finestra principale (unminimize, show se nascosta, focus OS).
+    fn focus_window(
+        &self,
+        window: &tauri::WebviewWindow,
+        activation_token: Option<&str>,
+    ) -> AppResult<()> {
+        let _ = activation_token;
+        let _ = window.unminimize();
+        if self.is_normal_window() || !window.is_visible().unwrap_or(false) {
+            let _ = self.show_drawer(window);
+        }
+        window
+            .set_focus()
+            .map_err(|e| crate::error::AppError::Platform(e.to_string()))
+    }
+}
+
+/// Callback invocato quando una seconda istanza richiede di attivare quella già in esecuzione.
+pub type SingleInstanceCallback = std::sync::Arc<dyn Fn(Option<String>) + Send + Sync>;
+
+/// Guard RAII dell'istanza primaria di `roomie`.
+pub trait SingleInstanceGuard: Send + Sync {
+    /// Registra l'handler chiamato quando arriva una richiesta di attivazione da un'altra istanza.
+    fn set_activation_handler(&self, handler: SingleInstanceCallback);
+    /// Rilascia esplicitamente listener IPC e lock OS allo shutdown.
+    fn shutdown(&self);
+}
+
+/// Esito del tentativo di acquisizione del lock single-instance.
+pub enum SingleInstanceAcquisition {
+    Primary(Box<dyn SingleInstanceGuard>),
+    Secondary,
+}
+
+pub(crate) struct NoopSingleInstanceGuard;
+
+impl SingleInstanceGuard for NoopSingleInstanceGuard {
+    fn set_activation_handler(&self, _handler: SingleInstanceCallback) {}
+
+    fn shutdown(&self) {}
+}
+
+struct SingleInstanceDispatchState {
+    handler: Option<SingleInstanceCallback>,
+    pending: Option<Option<String>>,
+}
+
+pub(crate) struct SingleInstanceDispatcher {
+    state: std::sync::Mutex<SingleInstanceDispatchState>,
+}
+
+impl SingleInstanceDispatcher {
+    #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+    pub(crate) fn new() -> Self {
+        Self {
+            state: std::sync::Mutex::new(SingleInstanceDispatchState {
+                handler: None,
+                pending: None,
+            }),
+        }
+    }
+
+    #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+    pub(crate) fn dispatch(&self, token: Option<String>) {
+        let handler = match self.state.lock() {
+            Ok(mut guard) => {
+                if let Some(ref cb) = guard.handler {
+                    Some(std::sync::Arc::clone(cb))
+                } else {
+                    guard.pending = Some(token);
+                    return;
+                }
+            }
+            Err(_) => return,
+        };
+        if let Some(cb) = handler {
+            cb(token);
+        }
+    }
+
+    #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+    pub(crate) fn set_handler(&self, handler: SingleInstanceCallback) {
+        let pending = match self.state.lock() {
+            Ok(mut guard) => {
+                guard.handler = Some(std::sync::Arc::clone(&handler));
+                guard.pending.take()
+            }
+            Err(_) => return,
+        };
+        if let Some(token) = pending {
+            handler(token);
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) const SINGLE_INSTANCE_ACTIVATE_CMD: &str = "ACTIVATE";
+
+#[allow(dead_code)]
+pub(crate) fn sanitize_activation_token(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() || trimmed.len() > 256 {
+        return None;
+    }
+    if trimmed.bytes().any(|b| !(0x21..=0x7E).contains(&b)) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+#[allow(dead_code)]
+pub(crate) fn format_single_instance_activate_command(token: Option<&str>) -> String {
+    match sanitize_activation_token(token) {
+        Some(sanitized) => format!("{SINGLE_INSTANCE_ACTIVATE_CMD} {sanitized}\n"),
+        None => format!("{SINGLE_INSTANCE_ACTIVATE_CMD}\n"),
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn parse_single_instance_command(raw: &str) -> Option<Option<String>> {
+    let first_line = raw.lines().next()?.trim();
+    if first_line == SINGLE_INSTANCE_ACTIVATE_CMD {
+        return Some(None);
+    }
+    if let Some(rest) = first_line.strip_prefix("ACTIVATE ") {
+        return Some(sanitize_activation_token(Some(rest)));
+    }
+    None
+}
+
+/// Acquisisce il lock single-instance OS. Se un'istanza primaria è già attiva e
+/// `activate_existing` è `true`, le invia una richiesta di attivazione/focus prima di
+/// restituire `SingleInstanceAcquisition::Secondary`.
+pub fn acquire_single_instance(activate_existing: bool) -> SingleInstanceAcquisition {
+    #[cfg(target_os = "linux")]
+    {
+        linux::acquire_single_instance(activate_existing)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::acquire_single_instance(activate_existing)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = activate_existing;
+        SingleInstanceAcquisition::Primary(Box::new(NoopSingleInstanceGuard))
+    }
 }
 
 /// Lettura opt-in della clipboard (mai invocata automaticamente all'apertura).
@@ -1890,6 +2038,77 @@ mod tests {
         assert_eq!(
             strip_verbatim_local_drive_prefix(r"\\attacker.example\share\file.txt"),
             None
+        );
+    }
+
+    #[test]
+    fn single_instance_token_sanitization_and_wire_protocol() {
+        assert_eq!(
+            sanitize_activation_token(Some("  tok-123_abc:XYZ  ")),
+            Some("tok-123_abc:XYZ".to_string())
+        );
+        assert_eq!(sanitize_activation_token(None), None);
+        assert_eq!(sanitize_activation_token(Some("")), None);
+        assert_eq!(sanitize_activation_token(Some("   ")), None);
+        assert_eq!(sanitize_activation_token(Some("tok\nACTIVATE")), None);
+        assert_eq!(sanitize_activation_token(Some("tok with space")), None);
+        assert_eq!(sanitize_activation_token(Some("tok\x00evil")), None);
+        assert_eq!(sanitize_activation_token(Some(&"a".repeat(257))), None);
+        assert_eq!(
+            sanitize_activation_token(Some(&"a".repeat(256))),
+            Some("a".repeat(256))
+        );
+
+        assert_eq!(
+            format_single_instance_activate_command(None),
+            "ACTIVATE\n"
+        );
+        assert_eq!(
+            format_single_instance_activate_command(Some("token-42")),
+            "ACTIVATE token-42\n"
+        );
+        assert_eq!(
+            format_single_instance_activate_command(Some("bad\ntoken")),
+            "ACTIVATE\n"
+        );
+
+        assert_eq!(parse_single_instance_command("ACTIVATE\n"), Some(None));
+        assert_eq!(
+            parse_single_instance_command("ACTIVATE token-42\n"),
+            Some(Some("token-42".to_string()))
+        );
+        assert_eq!(parse_single_instance_command("ACTIVATE bad token\n"), Some(None));
+        assert_eq!(parse_single_instance_command("OTHER\n"), None);
+        assert_eq!(parse_single_instance_command(""), None);
+    }
+
+    #[test]
+    fn single_instance_dispatcher_buffers_and_dispatches() {
+        use std::sync::{Arc, Mutex};
+
+        let dispatcher = SingleInstanceDispatcher::new();
+        dispatcher.dispatch(Some("early-token".to_string()));
+
+        let seen = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let seen_cb = Arc::clone(&seen);
+        dispatcher.set_handler(Arc::new(move |tok| {
+            seen_cb.lock().expect("lock seen").push(tok);
+        }));
+
+        assert_eq!(
+            *seen.lock().expect("lock seen"),
+            vec![Some("early-token".to_string())]
+        );
+
+        dispatcher.dispatch(Some("live-token".to_string()));
+        dispatcher.dispatch(None);
+        assert_eq!(
+            *seen.lock().expect("lock seen"),
+            vec![
+                Some("early-token".to_string()),
+                Some("live-token".to_string()),
+                None,
+            ]
         );
     }
 }

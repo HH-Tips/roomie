@@ -6,6 +6,10 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 ## [Unreleased]
 
 ### Added
+- **Modalità single-instance con passaggio del focus alla finestra già aperta (`src-tauri/src/platform/mod.rs`, `src-tauri/src/platform/linux.rs`, `src-tauri/src/platform/windows.rs`, `src-tauri/src/lib.rs`):**
+  - Avviare una seconda istanza di `roomie` (incluso l'AppImage) non apre più una finestra duplicata ma apre/porta in primo piano l'istanza già in esecuzione; i lanci secondari con `--autostart` escono silenziosamente senza rubare focus e i server MCP stdio interni (`--mcp-*-server`) restano esclusi dal lock.
+  - Su Linux utilizza `flock` non bloccante (`O_NOFOLLOW | O_CLOEXEC`) e socket Unix privato (`0o600`) in directory runtime privata (`0o700`) con verifica `SO_PEERCRED` dello stesso UID e inoltro del token di attivazione Wayland/X11 (`XDG_ACTIVATION_TOKEN` / `DESKTOP_STARTUP_ID`), indipendente dal percorso di mount temporaneo dell'AppImage.
+  - Su Windows utilizza mutex/event nominati session-local (`Local\app.roomie.desktop.single_instance.*`) e `AllowSetForegroundWindow`. *Nota: la parte Windows in `src-tauri/src/platform/windows.rs` non è stata compilata né testata su un host Windows.*
 - **Workflow GitHub Actions per AppImage Linux `x86_64` (`.github/workflows/build-linux.yml`):** aggiunta la build automatica dell'AppImage (`--features full`) su `ubuntu-22.04` con trigger su tag `v*` e `workflow_dispatch`, caricando l'artifact `roomie-linux-x86_64-appimage`.
 
 ## [0.2.4] - 2026-12-30

@@ -177,6 +177,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --release --features full
 #### Drawer and main controls
 
 - **Open and close:** hover the center of the top edge (or click the thin handle) to drop down the drawer. Press **Pinned open** (`Pin`) to temporarily disable auto-collapse; press `Esc` or the up-arrow button to collapse it.
+- **Single instance:** re-launching `roomie` (including the AppImage) while it is already running focuses the existing instance instead of opening a duplicate window.
 - **Resize:** drag the left/right edges to adjust width between **35%** and **70%** of the screen, and the bottom edge to adjust height.
 - **Permission profiles:** click the header badge to cycle between:
   - **`Ask`** — asks for explicit confirmation on sensitive operations via the *Allow / Always allow / Deny / Always deny* banner.
@@ -517,6 +518,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --release --features full
 #### Drawer e controlli principali
 
 - **Aprire e chiudere:** passa il mouse al centro del bordo superiore (oppure clicca l'handle sottile) per far scendere il drawer. Premi il pulsante **Bloccato aperto** (`Pin`) per disabilitare temporaneamente l'auto-collasso; premi `Esc` o la freccia verso l'alto per collassarlo.
+- **Istanza singola:** riavviare `roomie` (incluso l'AppImage) mentre è già in esecuzione porta in primo piano la finestra esistente invece di aprirne una seconda.
 - **Ridimensionare:** trascina i bordi laterali (sinistro/destro) per regolare la larghezza tra il **35%** e il **70%** dello schermo, e il bordo inferiore per modificare l'altezza.
 - **Profili permessi:** clicca il badge nell'header per passare tra:
   - **`Ask`** — chiede conferma esplicita per ogni operazione sensibile tramite il banner *Consenti / Consenti sempre / Nega / Nega sempre*.
