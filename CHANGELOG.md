@@ -5,6 +5,8 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-30
+
 ### Added
 - **Licenza MIT e documentazione di community (`LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `package.json`, `src-tauri/Cargo.toml`):** aggiunta la licenza MIT con metadati `license`/`repository`/`homepage`/`description`, policy di sicurezza (`SECURITY.md` con segnalazione privata via GitHub Security Advisories e modello di fiducia ACP v1), guida alla contribuzione (`CONTRIBUTING.md`) e relative istruzioni di manutenzione in `AGENTS.md`.
 
@@ -500,3 +502,6 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 - Risolto il bug per cui l'apertura del drawer resettava `isPinned` a `true` ("Bloccato aperto"): stato `previewDrawerState` preservato correttamente in `src/lib/ipc.ts` e default impostato a `isPinned: false` anche in `src-tauri/src/drawer/mod.rs`.
 - Uniformato lo stile dei controlli aggiunti ai token dark/light Stitch: checkbox e range slider personalizzati, badge permessi coerente con l'header (`Full-Auto` sempre ad alta visibilità), chip opt-in solidi e maniglia di ridimensionamento inferiore integrata.
 - Altezza esplicita del drawer (`settings.heightPx`) con `grid-template-rows: minmax(0, 1fr)` nel pannello chat, scrollbar interna nel feed messaggi (`overscroll-behavior: contain`), auto-scroll all'ultimo messaggio, composer sempre ancorato in basso e bordo inferiore trascinabile per ridimensionare il pannello (con salvataggio via IPC).
+
+[Unreleased]: https://github.com/HH-Tips/roomie/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/HH-Tips/roomie/releases/tag/v0.2.4
