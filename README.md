@@ -97,6 +97,16 @@ Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, wher
 
 ### Installation
 
+#### Prebuilt packages (GitHub Releases)
+
+Download the latest artifacts from [GitHub Releases](https://github.com/HH-Tips/roomie/releases) (Linux uses your distro's native `webkit2gtk-4.1` and `gtk3` libraries rather than AppImage):
+
+- **Debian / Ubuntu / Linux Mint / Pop!_OS:** install `roomie_*_amd64.deb` (`sudo apt install ./roomie_*_amd64.deb`).
+- **Fedora / openSUSE / RHEL-family:** install `roomie-*.x86_64.rpm` (`sudo dnf install ./roomie-*.x86_64.rpm` or `sudo zypper install ./roomie-*.x86_64.rpm`).
+- **Arch Linux / CachyOS / EndeavourOS:** download the attached `PKGBUILD` into an empty directory and run `makepkg -si`.
+- **Portable Linux (`.tar.gz`):** extract `roomie-*-linux-x86_64.tar.gz` and run `./install.sh` (installs to `~/.local/bin` and `~/.local/share`; remove with `./uninstall.sh`).
+- **Windows 10/11:** run the NSIS `.exe` installer, `.msi` package, or `roomie-*-windows-x64-portable.exe`.
+
 #### 1. Common prerequisites
 
 - **Node.js** (≥ 18) and `npm`
@@ -177,7 +187,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --release --features full
 #### Drawer and main controls
 
 - **Open and close:** hover the center of the top edge (or click the thin handle) to drop down the drawer. Press **Pinned open** (`Pin`) to temporarily disable auto-collapse; press `Esc` or the up-arrow button to collapse it.
-- **Single instance:** re-launching `roomie` (including the AppImage) while it is already running focuses the existing instance instead of opening a duplicate window.
+- **Single instance:** re-launching `roomie` while it is already running focuses the existing instance instead of opening a duplicate window.
 - **Resize:** drag the left/right edges to adjust width between **35%** and **70%** of the screen, and the bottom edge to adjust height.
 - **Permission profiles:** click the header badge to cycle between:
   - **`Ask`** — asks for explicit confirmation on sensitive operations via the *Allow / Always allow / Deny / Always deny* banner.
@@ -234,7 +244,9 @@ Out of scope for v1: `dsh` (DeepSeek Harness) and migration to ACP v2 until the 
 
 ```text
 roomie/
-├── .github/workflows/          # CI matrix (ci.yml) and Windows installer (build-windows.yml)
+├── .github/workflows/          # CI matrix (ci.yml) and automated multi-OS release (release.yml)
+├── packaging/
+│   └── linux/                  # Portable install/uninstall scripts, .desktop, and Arch PKGBUILD template
 ├── docs/
 │   └── screenshots/            # Italian screenshots used in the Italian README section
 │       └── en/                 # English screenshots used in the English README section
@@ -438,6 +450,16 @@ Assistente AI residente su desktop esposto come **drawer a scomparsa sul bordo s
 
 ### Installazione
 
+#### Pacchetti precompilati (GitHub Releases)
+
+Scarica l'ultima versione da [GitHub Releases](https://github.com/HH-Tips/roomie/releases) (su Linux i pacchetti usano le librerie `webkit2gtk-4.1` e `gtk3` native della distro al posto di AppImage):
+
+- **Debian / Ubuntu / Linux Mint / Pop!_OS:** installa `roomie_*_amd64.deb` (`sudo apt install ./roomie_*_amd64.deb`).
+- **Fedora / openSUSE / famiglia RHEL:** installa `roomie-*.x86_64.rpm` (`sudo dnf install ./roomie-*.x86_64.rpm` oppure `sudo zypper install ./roomie-*.x86_64.rpm`).
+- **Arch Linux / CachyOS / EndeavourOS:** scarica il `PKGBUILD` allegato in una cartella vuota ed esegui `makepkg -si`.
+- **Linux portabile (`.tar.gz`):** estrai `roomie-*-linux-x86_64.tar.gz` ed esegui `./install.sh` (installa in `~/.local/bin` e `~/.local/share`; rimozione con `./uninstall.sh`).
+- **Windows 10/11:** esegui l'installer NSIS `.exe`, il pacchetto `.msi` oppure `roomie-*-windows-x64-portable.exe`.
+
 #### 1. Prerequisiti comuni
 
 - **Node.js** (≥ 18) e `npm`
@@ -518,7 +540,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --release --features full
 #### Drawer e controlli principali
 
 - **Aprire e chiudere:** passa il mouse al centro del bordo superiore (oppure clicca l'handle sottile) per far scendere il drawer. Premi il pulsante **Bloccato aperto** (`Pin`) per disabilitare temporaneamente l'auto-collasso; premi `Esc` o la freccia verso l'alto per collassarlo.
-- **Istanza singola:** riavviare `roomie` (incluso l'AppImage) mentre è già in esecuzione porta in primo piano la finestra esistente invece di aprirne una seconda.
+- **Istanza singola:** riavviare `roomie` mentre è già in esecuzione porta in primo piano la finestra esistente invece di aprirne una seconda.
 - **Ridimensionare:** trascina i bordi laterali (sinistro/destro) per regolare la larghezza tra il **35%** e il **70%** dello schermo, e il bordo inferiore per modificare l'altezza.
 - **Profili permessi:** clicca il badge nell'header per passare tra:
   - **`Ask`** — chiede conferma esplicita per ogni operazione sensibile tramite il banner *Consenti / Consenti sempre / Nega / Nega sempre*.
@@ -575,7 +597,9 @@ Fuori scope v1: `dsh` (DeepSeek Harness) e migrazione ad ACP v2 finché la speci
 
 ```text
 roomie/
-├── .github/workflows/          # Matrix CI (ci.yml) e installer Windows (build-windows.yml)
+├── .github/workflows/          # Matrix CI (ci.yml) e release automatica multi-OS (release.yml)
+├── packaging/
+│   └── linux/                  # Script install/uninstall portabili, .desktop e template PKGBUILD Arch
 ├── docs/
 │   └── screenshots/            # Screenshot italiani usati nella sezione italiana del README
 │       └── en/                 # Screenshot inglesi usati nella sezione inglese del README

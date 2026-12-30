@@ -18,6 +18,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "DeveloperTool",
+    "shortDescription": "Resident desktop AI assistant in a top-edge collapsible drawer",
+    "longDescription": "Resident desktop AI assistant exposed as a top-edge collapsible drawer where ACP v1 agentic harnesses and custom API models operate on your system.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

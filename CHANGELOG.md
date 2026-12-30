@@ -5,12 +5,20 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-30
+
 ### Added
 - **Modalità single-instance con passaggio del focus alla finestra già aperta (`src-tauri/src/platform/mod.rs`, `src-tauri/src/platform/linux.rs`, `src-tauri/src/platform/windows.rs`, `src-tauri/src/lib.rs`):**
-  - Avviare una seconda istanza di `roomie` (incluso l'AppImage) non apre più una finestra duplicata ma apre/porta in primo piano l'istanza già in esecuzione; i lanci secondari con `--autostart` escono silenziosamente senza rubare focus e i server MCP stdio interni (`--mcp-*-server`) restano esclusi dal lock.
-  - Su Linux utilizza `flock` non bloccante (`O_NOFOLLOW | O_CLOEXEC`) e socket Unix privato (`0o600`) in directory runtime privata (`0o700`) con verifica `SO_PEERCRED` dello stesso UID e inoltro del token di attivazione Wayland/X11 (`XDG_ACTIVATION_TOKEN` / `DESKTOP_STARTUP_ID`), indipendente dal percorso di mount temporaneo dell'AppImage.
+  - Avviare una seconda istanza di `roomie` non apre più una finestra duplicata ma apre/porta in primo piano l'istanza già in esecuzione; i lanci secondari con `--autostart` escono silenziosamente senza rubare focus e i server MCP stdio interni (`--mcp-*-server`) restano esclusi dal lock.
+  - Su Linux utilizza `flock` non bloccante (`O_NOFOLLOW | O_CLOEXEC`) e socket Unix privato (`0o600`) in directory runtime privata (`0o700`) con verifica `SO_PEERCRED` dello stesso UID e inoltro del token di attivazione Wayland/X11 (`XDG_ACTIVATION_TOKEN` / `DESKTOP_STARTUP_ID`), indipendente dal percorso di installazione.
   - Su Windows utilizza mutex/event nominati session-local (`Local\app.roomie.desktop.single_instance.*`) e `AllowSetForegroundWindow`. *Nota: la parte Windows in `src-tauri/src/platform/windows.rs` non è stata compilata né testata su un host Windows.*
-- **Workflow GitHub Actions per AppImage Linux `x86_64` (`.github/workflows/build-linux.yml`):** aggiunta la build automatica dell'AppImage (`--features full`) su `ubuntu-22.04` con trigger su tag `v*` e `workflow_dispatch`, caricando l'artifact `roomie-linux-x86_64-appimage`.
+- **Packaging nativo Linux e template Arch/AUR (`packaging/linux/`, `src-tauri/tauri.conf.json`):** aggiunti `roomie.desktop`, `install.sh` / `uninstall.sh` utente (`~/.local/bin`, `~/.local/share/icons/hicolor`, `~/.local/share/applications`) e `PKGBUILD.in` (`roomie-bin`) con metadati di bundle Tauri (`category`, `shortDescription`, `longDescription`).
+
+### Changed
+- **Workflow GitHub Actions unificato di release (`.github/workflows/release.yml`):** sostituiti `build-linux.yml` e `build-windows.yml` con un unico workflow che compila pacchetti nativi Linux (`.deb`, `.rpm`, `.tar.gz` portabile con `install.sh`/`uninstall.sh` e `PKGBUILD` renderizzato) e Windows (`NSIS`, `MSI`, `.exe` portabile), genera `SHA256SUMS.txt` e crea/aggiorna automaticamente la GitHub Release su tag `v*` estraendo le note da `CHANGELOG.md`.
+
+### Removed
+- **Rimosso il target di build AppImage Linux:** sostituito dai pacchetti nativi collegati alle librerie di sistema (`webkit2gtk-4.1`, `gtk3`) per evitare conflitti grafici su Wayland/NVIDIA tra librerie impacchettate da Ubuntu 22.04 e driver/compositor dell'host.
 
 ## [0.2.4] - 2026-12-30
 
@@ -510,5 +518,6 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 - Uniformato lo stile dei controlli aggiunti ai token dark/light Stitch: checkbox e range slider personalizzati, badge permessi coerente con l'header (`Full-Auto` sempre ad alta visibilità), chip opt-in solidi e maniglia di ridimensionamento inferiore integrata.
 - Altezza esplicita del drawer (`settings.heightPx`) con `grid-template-rows: minmax(0, 1fr)` nel pannello chat, scrollbar interna nel feed messaggi (`overscroll-behavior: contain`), auto-scroll all'ultimo messaggio, composer sempre ancorato in basso e bordo inferiore trascinabile per ridimensionare il pannello (con salvataggio via IPC).
 
-[Unreleased]: https://github.com/HH-Tips/roomie/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/HH-Tips/roomie/compare/v0.2.5...HEAD
+[0.2.5]: https://github.com/HH-Tips/roomie/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/HH-Tips/roomie/releases/tag/v0.2.4

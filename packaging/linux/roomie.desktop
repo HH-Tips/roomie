@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=roomie
+GenericName=AI Coding Assistant
+Comment=Resident desktop AI assistant in a top-edge collapsible drawer for ACP v1 harnesses
+Exec=__EXEC__
+Icon=roomie
+Terminal=false
+Categories=Development;Utility;
+Keywords=AI;Assistant;Agent;ACP;OpenCode;Coding;
+StartupWMClass=roomie

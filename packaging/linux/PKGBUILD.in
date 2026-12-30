@@ -1,0 +1,38 @@
+# Maintainer: HH-Tips <https://github.com/HH-Tips/roomie>
+pkgname=roomie-bin
+pkgver=__PKGVER__
+pkgrel=1
+pkgdesc="Resident desktop AI assistant in a top-edge collapsible drawer for ACP v1 harnesses"
+arch=('x86_64')
+url="https://github.com/HH-Tips/roomie"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'dbus')
+optdepends=(
+  'gtk-layer-shell: native Wayland top-edge anchoring on wlroots compositors (Hyprland, Sway)'
+  'libsecret: Secret Service keyring backend'
+)
+provides=('roomie')
+conflicts=('roomie')
+source=("roomie-${pkgver}-linux-x86_64.tar.gz::https://github.com/HH-Tips/roomie/releases/download/v${pkgver}/roomie-${pkgver}-linux-x86_64.tar.gz")
+sha256sums=('__SHA256__')
+
+package() {
+  local src="${srcdir}/roomie-${pkgver}-linux-x86_64"
+
+  install -Dm755 "${src}/bin/roomie" "${pkgdir}/usr/bin/roomie"
+
+  for size in 32x32 128x128 256x256 512x512; do
+    install -Dm644 \
+      "${src}/share/icons/hicolor/${size}/apps/roomie.png" \
+      "${pkgdir}/usr/share/icons/hicolor/${size}/apps/roomie.png"
+  done
+
+  local desktop_template
+  desktop_template="$(cat "${src}/share/applications/roomie.desktop")"
+  install -dm755 "${pkgdir}/usr/share/applications"
+  printf '%s\n' "${desktop_template//__EXEC__//usr/bin/roomie}" \
+    > "${pkgdir}/usr/share/applications/roomie.desktop"
+  chmod 644 "${pkgdir}/usr/share/applications/roomie.desktop"
+
+  install -Dm644 "${src}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

@@ -1,0 +1,210 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libsecret-1-dev \
+            libayatana-appindicator3-dev \
+            libssl-dev \
+            librsvg2-dev \
+            file
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Linux packages (deb, rpm)
+        run: npm run tauri build -- --bundles deb,rpm --features full
+
+      - name: Assemble Linux release assets
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          PKG_NAME="roomie-${VERSION}-linux-x86_64"
+          STAGE_DIR="stage/${PKG_NAME}"
+
+          rm -rf dist-linux stage
+          mkdir -p dist-linux \
+            "${STAGE_DIR}/bin" \
+            "${STAGE_DIR}/share/applications" \
+            "${STAGE_DIR}/share/icons/hicolor/32x32/apps" \
+            "${STAGE_DIR}/share/icons/hicolor/128x128/apps" \
+            "${STAGE_DIR}/share/icons/hicolor/256x256/apps" \
+            "${STAGE_DIR}/share/icons/hicolor/512x512/apps"
+
+          install -m755 src-tauri/target/release/roomie "${STAGE_DIR}/bin/roomie"
+          install -m644 packaging/linux/roomie.desktop "${STAGE_DIR}/share/applications/roomie.desktop"
+          install -m644 src-tauri/icons/32x32.png "${STAGE_DIR}/share/icons/hicolor/32x32/apps/roomie.png"
+          install -m644 src-tauri/icons/128x128.png "${STAGE_DIR}/share/icons/hicolor/128x128/apps/roomie.png"
+          install -m644 src-tauri/icons/128x128@2x.png "${STAGE_DIR}/share/icons/hicolor/256x256/apps/roomie.png"
+          install -m644 src-tauri/icons/icon.png "${STAGE_DIR}/share/icons/hicolor/512x512/apps/roomie.png"
+          install -m755 packaging/linux/install.sh "${STAGE_DIR}/install.sh"
+          install -m755 packaging/linux/uninstall.sh "${STAGE_DIR}/uninstall.sh"
+          install -m644 LICENSE "${STAGE_DIR}/LICENSE"
+          install -m644 README.md "${STAGE_DIR}/README.md"
+
+          tar -C stage -czf "dist-linux/${PKG_NAME}.tar.gz" "${PKG_NAME}"
+
+          TARBALL_SHA256="$(sha256sum "dist-linux/${PKG_NAME}.tar.gz" | awk '{print $1}')"
+          PKGBUILD_TEMPLATE="$(cat packaging/linux/PKGBUILD.in)"
+          PKGBUILD_RENDERED="${PKGBUILD_TEMPLATE//__PKGVER__/${VERSION}}"
+          PKGBUILD_RENDERED="${PKGBUILD_RENDERED//__SHA256__/${TARBALL_SHA256}}"
+          printf '%s\n' "${PKGBUILD_RENDERED}" > dist-linux/PKGBUILD
+
+          cp src-tauri/target/release/bundle/deb/*.deb dist-linux/
+          cp src-tauri/target/release/bundle/rpm/*.rpm dist-linux/
+          ls -lh dist-linux/
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: roomie-linux-x86_64
+          if-no-files-found: error
+          path: dist-linux/*
+
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Windows installers (NSIS & MSI)
+        run: npm run tauri build -- --bundles nsis,msi --features full
+
+      - name: Stage Windows release assets
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          Remove-Item -Recurse -Force dist-windows -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          Copy-Item "src-tauri/target/release/bundle/nsis/*.exe" dist-windows/
+          Copy-Item "src-tauri/target/release/bundle/msi/*.msi" dist-windows/
+          Copy-Item "src-tauri/target/release/roomie.exe" "dist-windows/roomie-$version-windows-x64-portable.exe"
+          Get-ChildItem dist-windows/
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: roomie-windows-x64
+          if-no-files-found: error
+          path: dist-windows/*
+
+  publish-release:
+    needs: [build-linux, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          (cd release-assets && LC_ALL=C sha256sum -- * | sort -k2 > ../SHA256SUMS.txt)
+          mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, re, pathlib
+
+          tag = os.environ["TAG"]
+          version = tag.lstrip("v")
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          header_re = re.compile(rf"^## \[{re.escape(version)}\](?:\s*-\s*.*)?$", re.MULTILINE)
+          m = header_re.search(text)
+          if not m:
+              pathlib.Path("release-notes.md").write_text("", encoding="utf-8")
+          else:
+              rest = text[m.end():]
+              stop_re = re.compile(r"^(?:## \[|\[Unreleased\]:)", re.MULTILINE)
+              s = stop_re.search(rest)
+              body = rest[:s.start()] if s else rest
+              pathlib.Path("release-notes.md").write_text(body.strip() + "\n", encoding="utf-8")
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            ARGS=(release create "$TAG" release-assets/* --title "roomie $TAG")
+            if [[ "$TAG" == *-* ]]; then
+              ARGS+=(--prerelease)
+            fi
+            if [[ -s release-notes.md ]]; then
+              ARGS+=(--notes-file release-notes.md)
+            else
+              ARGS+=(--generate-notes)
+            fi
+            gh "${ARGS[@]}"
+          fi
