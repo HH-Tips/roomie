@@ -30,6 +30,7 @@ Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, wher
 - [Security and privacy](#security-and-privacy)
 - [Runtime paths](#runtime-paths)
 - [Documentation](#documentation)
+- [License](#license)
 
 ### Overview
 
@@ -39,7 +40,7 @@ Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, wher
 - **Multilingual UI:** supports **English (default)** and **Italian**, switchable at runtime under **Settings → General → Appearance → Language** and persisted in `config.toml` (also applied to OS notifications).
 - **Two separate runtime paths on ACP v1:**
   - **Native external harnesses:** keep their own agentic loop, authentication, tools, and selectors (`opencode`, `agy`, `codex`, `claude_code`, `custom`).
-  - **Remote Providers (via OpenCode):** OpenAI-compatible and Anthropic-compatible (`/v1` without `/messages`), persisted in `config.toml` with no plaintext secrets. On save, `/models` is queried automatically, available models are imported with search/toggles in Settings, and `opencode acp` is re-synced immediately. Basic TCP probing for local servers is also included. *(Dedicated local inference engine management is maintained on the `test/local-inference-engines` branch.)*
+  - **Remote Providers (via OpenCode):** OpenAI-compatible and Anthropic-compatible (`/v1` without `/messages`), persisted in `config.toml` with no plaintext secrets. On save, `/models` is queried automatically, available models are imported with search/toggles in Settings, and `opencode acp` is re-synced immediately. Basic TCP probing for local servers is also included.
 - **Built-in MCP & Agent Skills:** local loopback MCP bridges protected by an ephemeral token (`roomie-screen` for opt-in per-chat screen capture excluding `roomie`, `roomie-skills` to list/read/create/update/delete `SKILL.md`, and `roomie-orchestrator` for instant-return plan handoff in cross-harness Orchestrator mode), plus user-defined `stdio` and `http` MCP servers.
 - **Cross-harness Orchestrator mode (opt-in):** enable it under **Settings → Agents** to show an **Orchestrator** pill with a gear button alongside your harnesses. Pair any **Orchestrator** and **Executor** `(harness, model, reasoning effort)` (same or different harness) under the shared global permission profile (`Ask` / `Auto-Edit` / `Full-Auto`), switch between **`Plan`** (approve before executing) and **`Build`** (auto-execute), and let the orchestrator review and iterate automatically (up to `max_iterations`, default `5`).
 - **Rich chat & handoff:** interactive 2D pixel-art mascot **Bit** (with cursor eye-tracking, blinking, and declarative emotion/state animations; custom 2D bundles supported) reacting to agent states and emotions, streaming text/reasoning/tool calls/unified diffs (with copy and Open in IDE on first hunk), retry/compaction status badges, GFM Markdown and sanitized HTML (tables, task lists, GitHub callouts, safe inline colors, code blocks with copy button), interactive `session/request_permission` banner, quote-reply from the context menu, attachments (`+`, drag-and-drop, `Ctrl+V` images, manual screen region capture on Linux and Windows, automatic `cwd` references), pre-submit image capability warning, pre-send secret guard (`[REDACTED]` / send anyway / cancel), prompt queue during active turns, `.gitignore`-aware `@path` autocomplete, dynamic slash commands (`/`) plus custom prompt snippets, favorite presets (`harness + model + reasoning`) and `Ctrl+Shift+P` Command Palette, `session/fork` and Markdown export, advanced sidebar history organization (Pin, Today/Yesterday/Last 7 days/Older, harness/`cwd` filters, unread & disconnected indicators with Reconnect/Resume), recent/pinned `cwd` quick switcher with Git branch/dirty badge, live custom ACP adapter management, optional idle adapter shutdown, `Harness Status` tray submenu, local server auto-discovery UI, configurable monospace font & hover open delay, guided `terminal-auth` login (with auto-reinitialize polling) & reversible OpenCode config fallback, OS notifications (`TaskCompleted`, `TaskFailed`, `AuthRequired`, `PermissionRequested`) with deep-links, persistent permission rules UI, read-only agentic smoke test for remote providers, compact turn telemetry, and clean handoff to terminal/IDE.
@@ -241,7 +242,7 @@ roomie/
 │   │   │                       # CustomSelect, ErrorBoundary, HandoffModal,
 │   │   │                       # MascotDeleteModal, MascotEditModal, MascotPreviewModal,
 │   │   │                       # McpDeleteModal, McpSaveModal, MessageAttachments, MessageItem,
-│   │   │                       # RichMessageContent, SettingsPanel,
+│   │   │                       # OrchestratorConfigModal, RichMessageContent, SettingsPanel,
 │   │   │                       # SkillDeleteModal, TooltipOverlay, UnsavedSettingsModal,
 │   │   │                       # WorkspaceSidebar
 │   │   └── settings/           # GeneralSettings, HarnessesSettings, ProvidersSettings,
@@ -251,17 +252,19 @@ roomie/
 │   │                           # useModalFocusTrap
 │   ├── lib/                    # attachments, commandArgs, composerList, diff, drawerSurface,
 │   │                           # exportMarkdown, history, i18n (en/it), ipc (single Tauri wrapper),
-│   │                           # mascotEmotion, mascotValidation, security (+ Vitest *.test.ts)
+│   │                           # mascotEmotion, mascotValidation, orchestrator, security
+│   │                           # (+ Vitest *.test.ts)
 │   ├── styles/                 # Modular CSS (tokens, shell, chat, settings, overlays)
 │   ├── types/                  # TS types mirrored with Rust (drawer, acp, providers, context, mascot)
 │   ├── App.tsx                 # Drawer shell + lazy modals/settings orchestration
 │   └── styles.css              # Design system stylesheet entry point
 ├── src-tauri/                  # Rust / Tauri v2 backend
-│   ├── icons/                  # icon.png / icon.ico used by tauri::generate_context!()
+│   ├── icons/                  # icon.png / icon.ico / tray.png used by tauri::generate_context!()
 │   ├── src/
 │   │   ├── platform/           # Only place with OS-specific APIs (linux.rs, windows.rs)
 │   │   ├── acp/                # Full-duplex ACP v1 client, AcpManager, adapters/,
-│   │   │                       # mcp_http.rs, screen_mcp.rs, and skills_mcp.rs
+│   │   │                       # mcp_http.rs, orchestrator.rs, orchestrator_mcp.rs,
+│   │   │                       # screen_mcp.rs, skills_mcp.rs, and stream_coalescer.rs
 │   │   ├── mascot/             # Custom 2D mascot bundles, validation, and storage
 │   │   ├── providers/          # Remote provider registry, local TCP discovery, OpenCode injection
 │   │   ├── context/            # cwd validation, @path indexer, secret filter
@@ -279,8 +282,11 @@ roomie/
 │   └── tauri.conf.json
 ├── vitest.config.ts            # Vitest configuration for frontend unit tests
 ├── AGENTS.md                   # Architecture, invariants, and agent guidelines
+├── CONTRIBUTING.md             # Contributor setup, checks, and PR guidelines
+├── SECURITY.md                 # Vulnerability reporting and trust model
 ├── SPECS.md                    # Technical and functional specifications v1.0
-└── CHANGELOG.md                # Change log (Keep a Changelog)
+├── CHANGELOG.md                # Change log (Keep a Changelog)
+└── LICENSE                     # MIT License
 ```
 
 ### Development, checks, and tests
@@ -328,7 +334,13 @@ cargo check --manifest-path src-tauri/Cargo.toml --features full
 
 - [SPECS.md](SPECS.md) — technical and functional specifications v1.0
 - [AGENTS.md](AGENTS.md) — architecture, invariants, and development agent instructions
+- [CONTRIBUTING.md](CONTRIBUTING.md) — contributor setup, checks, and PR guidelines
+- [SECURITY.md](SECURITY.md) — vulnerability reporting and security model
 - [CHANGELOG.md](CHANGELOG.md) — project changelog
+
+### License
+
+Released under the [MIT License](LICENSE).
 
 ---
 
@@ -358,6 +370,7 @@ Assistente AI residente su desktop esposto come **drawer a scomparsa sul bordo s
 - [Sicurezza e privacy](#sicurezza-e-privacy)
 - [Percorsi runtime](#percorsi-runtime)
 - [Documentazione](#documentazione)
+- [Licenza](#licenza)
 
 ### Panoramica
 
@@ -367,7 +380,7 @@ Assistente AI residente su desktop esposto come **drawer a scomparsa sul bordo s
 - **UI multilingua:** supporta **Inglese (predefinito)** e **Italiano**, selezionabili a runtime in **Impostazioni → Generale → Aspetto → Lingua** e salvati in `config.toml` (applicati anche alle notifiche di sistema).
 - **Due rami runtime separati su ACP v1:**
   - **Harness esterni nativi:** mantengono il proprio loop agentico, autenticazione, tool e selettori (`opencode`, `agy`, `codex`, `claude_code`, `custom`).
-  - **Provider Remoti (via OpenCode):** OpenAI-compatibili e Anthropic-compatibili (`/v1` senza `/messages`), persistiti in `config.toml` senza segreti in chiaro. Al salvataggio interrogano automaticamente `/models`, importano i modelli disponibili con filtri/toggle nelle Impostazioni e ri-sincronizzano subito `opencode acp`. È inoltre presente il probe TCP base per server locali. *(La gestione dedicata degli inference engine locali è mantenuta sul branch `test/local-inference-engines`.)*
+  - **Provider Remoti (via OpenCode):** OpenAI-compatibili e Anthropic-compatibili (`/v1` senza `/messages`), persistiti in `config.toml` senza segreti in chiaro. Al salvataggio interrogano automaticamente `/models`, importano i modelli disponibili con filtri/toggle nelle Impostazioni e ri-sincronizzano subito `opencode acp`. È inoltre presente il probe TCP base per server locali.
 - **MCP e Agent Skills integrati:** bridge MCP locali protetti da token effimero (`roomie-screen` per cattura schermo opt-in per singola chat escludendo `roomie`, `roomie-skills` per leggere/creare/aggiornare/eliminare `SKILL.md` e `roomie-orchestrator` per il passaggio istantaneo del piano nella modalità Orchestratore cross-harness), più supporto a server MCP utente `stdio` e `http`.
 - **Modalità Orchestratore cross-harness (opt-in):** attivabile da **Impostazioni → Agenti** per mostrare la pillola **Orchestratore** con icona ingranaggio accanto agli harness disponibili. Abbina un modello **Orchestratore** e un **Esecutore** `(harness, modello, reasoning effort)` (stesso harness o harness diversi) con il profilo permessi globale condiviso (`Ask` / `Auto-Edit` / `Full-Auto`), scegli tra **`Plan`** (approvazione manuale del piano prima dell'esecuzione) e **`Build`** (avvio immediato) e lascia che l'orchestratore verifichi e iteri automaticamente (fino a `max_iterations`, default `5`).
 - **Chat avanzata e handoff:** mascotte 2D pixel-art interattiva **Bit** (eye-tracking sul cursore, blink e animazioni dichiarative per emozioni e stati; bundle custom 2D supportati) reattiva agli stati e alle emozioni dell'agente, streaming di testo/ragionamento/tool call/diff unificati (con copia e Apri nell'IDE sul primo hunk), badge live di retry/compaction, Markdown GFM e HTML sanitizzato (tabelle, task list, callout GitHub, colori inline sicuri, blocchi codice con copia), banner interattivo `session/request_permission`, risposta citata dal menu contestuale, allegati (`+`, drag-and-drop, `Ctrl+V` immagini, cattura manuale area schermo su Linux e Windows, riferimenti automatici in `cwd`), guardia capacità immagini pre-invio, guardiano anti-segreti pre-invio (`[REDACTED]` / invia comunque / annulla), coda prompt durante turno attivo, autocomplete `@path` `.gitignore`-aware, comandi slash dinamici (`/`) più snippet personalizzati, preset preferiti (`harness + modello + reasoning`) e Command Palette `Ctrl+Shift+P`, `session/fork` ed export Markdown, cronologia avanzata in sidebar (Pin, Oggi/Ieri/Ultimi 7 giorni/Più vecchie, filtri harness/`cwd`, indicatori non letti e disconnessione con **Riconnetti / Riprendi**), selettore rapido `cwd` recenti/fissate con badge branch Git/dirty, gestione live adapter ACP custom, spegnimento automatico opzionale adapter inattivi, submenu `Stato harness` nella system tray, UI auto-discovery server locali, font monospace e ritardo apertura hover configurabili, login guidato `terminal-auth` (con polling automatico) e fallback reversibile OpenCode, notifiche OS (`TaskCompleted`, `TaskFailed`, `AuthRequired`, `PermissionRequested`) con deep-link, tab Impostazioni *Permessi* per regole persistenti, smoke test agentico read-only per provider remoti, telemetria compatta di turno e handoff pulito verso terminale/IDE.
@@ -569,7 +582,7 @@ roomie/
 │   │   │                       # CustomSelect, ErrorBoundary, HandoffModal,
 │   │   │                       # MascotDeleteModal, MascotEditModal, MascotPreviewModal,
 │   │   │                       # McpDeleteModal, McpSaveModal, MessageAttachments, MessageItem,
-│   │   │                       # RichMessageContent, SettingsPanel,
+│   │   │                       # OrchestratorConfigModal, RichMessageContent, SettingsPanel,
 │   │   │                       # SkillDeleteModal, TooltipOverlay, UnsavedSettingsModal,
 │   │   │                       # WorkspaceSidebar
 │   │   └── settings/           # GeneralSettings, HarnessesSettings, ProvidersSettings,
@@ -579,17 +592,19 @@ roomie/
 │   │                           # useModalFocusTrap
 │   ├── lib/                    # attachments, commandArgs, composerList, diff, drawerSurface,
 │   │                           # exportMarkdown, history, i18n (en/it), ipc (unico wrapper Tauri),
-│   │                           # mascotEmotion, mascotValidation, security (+ test Vitest *.test.ts)
+│   │                           # mascotEmotion, mascotValidation, orchestrator, security
+│   │                           # (+ test Vitest *.test.ts)
 │   ├── styles/                 # CSS modulare (tokens, shell, chat, settings, overlays)
 │   ├── types/                  # Tipi TS specchiati con Rust (drawer, acp, providers, context, mascot)
 │   ├── App.tsx                 # Shell drawer + orchestrazione lazy modali/impostazioni
 │   └── styles.css              # Entry point del design system CSS
 ├── src-tauri/                  # Backend Rust / Tauri v2
-│   ├── icons/                  # icon.png / icon.ico usate da tauri::generate_context!()
+│   ├── icons/                  # icon.png / icon.ico / tray.png usate da tauri::generate_context!()
 │   ├── src/
 │   │   ├── platform/           # Unico punto con API specifiche OS (linux.rs, windows.rs)
 │   │   ├── acp/                # Client ACP v1 full-duplex, AcpManager, adapters/,
-│   │   │                       # mcp_http.rs, screen_mcp.rs e skills_mcp.rs
+│   │   │                       # mcp_http.rs, orchestrator.rs, orchestrator_mcp.rs,
+│   │   │                       # screen_mcp.rs, skills_mcp.rs e stream_coalescer.rs
 │   │   ├── mascot/             # Bundle mascotte custom 2D: schema, validazione e persistenza
 │   │   ├── providers/          # Registry provider remoti, discovery TCP locale, iniezione OpenCode
 │   │   ├── context/            # Validazione cwd, indexer @path, filtro anti-segreti
@@ -607,8 +622,11 @@ roomie/
 │   └── tauri.conf.json
 ├── vitest.config.ts            # Configurazione Vitest per test unitari frontend
 ├── AGENTS.md                   # Architettura, vincoli e istruzioni operative
+├── CONTRIBUTING.md             # Setup, controlli e linee guida per le PR
+├── SECURITY.md                 # Segnalazione vulnerabilità e modello di fiducia
 ├── SPECS.md                    # Specifiche tecniche e funzionali v1.0
-└── CHANGELOG.md                # Cronologia modifiche (Keep a Changelog)
+├── CHANGELOG.md                # Cronologia modifiche (Keep a Changelog)
+└── LICENSE                     # Licenza MIT
 ```
 
 ### Sviluppo, check e test
@@ -656,4 +674,10 @@ cargo check --manifest-path src-tauri/Cargo.toml --features full
 
 - [SPECS.md](SPECS.md) — specifiche tecniche e funzionali v1.0
 - [AGENTS.md](AGENTS.md) — architettura, vincoli e istruzioni operative per gli agenti di sviluppo
+- [CONTRIBUTING.md](CONTRIBUTING.md) — setup, controlli e linee guida per le pull request
+- [SECURITY.md](SECURITY.md) — segnalazione vulnerabilità e modello di sicurezza
 - [CHANGELOG.md](CHANGELOG.md) — registro modifiche del progetto
+
+### Licenza
+
+Rilasciato sotto [Licenza MIT](LICENSE).

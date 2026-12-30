@@ -2,6 +2,16 @@
   "name": "roomie",
   "private": true,
   "version": "0.2.4",
+  "description": "Resident desktop AI assistant in a top-edge collapsible drawer for ACP v1 harnesses and custom API models.",
+  "license": "MIT",
+  "homepage": "https://github.com/HH-Tips/roomie#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HH-Tips/roomie.git"
+  },
+  "bugs": {
+    "url": "https://github.com/HH-Tips/roomie/issues"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

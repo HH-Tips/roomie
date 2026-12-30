@@ -4,7 +4,7 @@ Istruzioni operative per gli agenti che lavorano sul repository **roomie** (assi
 
 ## 1. Documenti di riferimento e fonte di verità
 
-- Prima di modifiche architetturali, nuove feature o refactor trasversali, consulta **`SPECS.md`**, **`README.md`** e **`CHANGELOG.md`**.
+- Prima di modifiche architetturali, nuove feature o refactor trasversali, consulta **`SPECS.md`**, **`README.md`** e **`CHANGELOG.md`** (oltre a **`SECURITY.md`** e **`CONTRIBUTING.md`** quando le modifiche riguardano confini di sicurezza o flussi di sviluppo/contribuzione).
 - Se in `SPECS.md` compaiono ancora riferimenti al nome provvisorio (`Desktop Agent Drawer`), prevale il nome ufficiale **`roomie`** (binario, directory runtime, service keyring `roomie`, prefisso variabili ambiente `ROOMIE_*`).
 - Fai sempre fede ai file realmente presenti nel repo (`package.json`, `src-tauri/Cargo.toml`, lockfile, `src/`, `src-tauri/`) prima di assumere dipendenze, script o moduli già esistenti.
 
@@ -103,7 +103,7 @@ Regole di testing:
 - **TypeScript / React:** `strict` attivo, evitare `any` non motivati; mantenere i tipi specchiati con i payload Rust in `src/types/`.
 - **Ambito delle modifiche:** fare cambi minimali e mirati al task richiesto; non refattorizzare moduli estranei e non lasciare file orfani o codice dead.
 
-## 9. Aggiornamento obbligatorio di `README.md`, `CHANGELOG.md` e `SPECS.md`
+## 9. Aggiornamento obbligatorio di `README.md`, `CHANGELOG.md`, `SPECS.md`, `SECURITY.md` e `CONTRIBUTING.md`
 
 Ogni modifica sostanziale deve lasciare la documentazione coerente con lo stato reale del codice **nello stesso task/commit**:
 
@@ -123,6 +123,12 @@ Mantienilo secondo **Keep a Changelog** (`Added`, `Changed`, `Deprecated`, `Remo
 
 ### `SPECS.md`
 - Se una modifica altera un requisito, un vincolo di sicurezza, un percorso runtime o un contratto ACP descritto in `SPECS.md`, aggiorna la sezione corrispondente (o segnala chiaramente il disallineamento nel riepilogo finale).
+
+### `SECURITY.md`
+- Aggiornalo ogni volta che cambiano: versioni supportate, canali o procedure di segnalazione vulnerabilità, modello di fiducia ACP/profili permessi, meccanismi di isolamento/contenimento (keyring, `fs/write_text_file`, bridge MCP loopback, validazione URL/path/archivi/STT) o garanzie di privacy.
+
+### `CONTRIBUTING.md`
+- Aggiornalo ogni volta che cambiano: prerequisiti o setup dell'ambiente di sviluppo, script/comandi di build/check/test, confini architetturali principali, flusso di contribuzione/PR o regole di testing.
 
 ### Versionamento (SemVer)
 
@@ -152,6 +158,7 @@ Prima di chiudere l'intervento verifica:
 - [ ] Build/typecheck/test pertinenti eseguiti (o dichiarato chiaramente cosa non è stato possibile eseguire).
 - [ ] `README.md` aggiornato se setup, uso, config o stato feature sono cambiati.
 - [ ] `CHANGELOG.md` aggiornato sotto `[Unreleased]` se la modifica ha impatto rilevante.
+- [ ] `SECURITY.md` e `CONTRIBUTING.md` aggiornati se sono cambiati confini/garanzie di sicurezza, versioni supportate, prerequisiti, comandi o flussi di contribuzione.
 - [ ] Versione incrementata secondo SemVer (se la modifica ha impatto) e allineata in `package.json`, `Cargo.toml`, `tauri.conf.json` e lockfile.
 - [ ] Commit Git creata con un messaggio che rispecchia fedelmente le modifiche effettuate (su **Antigravity Web**, eseguire anche `git push`; in locale solo se richiesto).
 - [ ] Riepilogo finale sintetico con file toccati, controlli eseguiti ed eventuali limiti o verifiche pendenti.

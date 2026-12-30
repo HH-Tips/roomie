@@ -5,9 +5,17 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e [Sem
 
 ## [Unreleased]
 
+### Added
+- **Licenza MIT e documentazione di community (`LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `package.json`, `src-tauri/Cargo.toml`):** aggiunta la licenza MIT con metadati `license`/`repository`/`homepage`/`description`, policy di sicurezza (`SECURITY.md` con segnalazione privata via GitHub Security Advisories e modello di fiducia ACP v1), guida alla contribuzione (`CONTRIBUTING.md`) e relative istruzioni di manutenzione in `AGENTS.md`.
+
 ### Changed
+- **Workflow GitHub Actions aggiornati a `@v7` (`.github/workflows/ci.yml`, `.github/workflows/build-windows.yml`):** aggiornati `actions/checkout`, `actions/setup-node` e `actions/upload-artifact` da `@v4` a `@v7` per eliminare il deprecation warning su Node.js 20 → 24.
+- **Documentazione allineata alla pubblicazione (`README.md`, `AGENTS.md`):** rimosso il riferimento obsoleto al branch `test/local-inference-engines`, aggiunte le sezioni Licenza/License, i link a `SECURITY.md` e `CONTRIBUTING.md` e aggiornati gli alberi del repository EN/IT (inclusi `OrchestratorConfigModal`, `orchestrator.rs`, `orchestrator_mcp.rs` e `stream_coalescer.rs`).
 - **Icona dedicata per il system tray (`src-tauri/icons/tray.png`, `src-tauri/src/lib.rs`):**
   - Sostituita nel system tray l'icona principale dell'app con una nuova silhouette monocromatica bianca ad alto contrasto (`128×128` RGBA, sfondo trasparente, margini ritagliati), caricata con priorità su `TrayIconBuilder` e fallback all'icona finestra esistente. Le icone dell'app e del bundle restano invariate.
+
+### Removed
+- **Rimosso `TODO.md`:** eliminato il backlog interno di sviluppo dalla root del repository prima della pubblicazione.
 
 ### Fixed
 - **Glitch grafici e trasparenza corrotta su WebKitGTK 2.54 / Wayland (`src-tauri/src/platform/linux.rs`, `src-tauri/src/platform/mod.rs`, `src-tauri/src/main.rs`, `src/styles/shell.css`):**
