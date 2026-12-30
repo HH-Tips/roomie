@@ -115,7 +115,8 @@ Aggiornalo ogni volta che cambi:
 - scorciatoie, UX del drawer o limiti noti (es. note Wayland/Windows o compatibility check OpenCode).
 
 ### `CHANGELOG.md`
-Mantienilo secondo **Keep a Changelog** (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`) e **SemVer**:
+Mantienilo **in inglese** secondo **Keep a Changelog** (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`) e **SemVer**:
+- Scrivi sempre tutte le voci e le intestazioni di `CHANGELOG.md` in **inglese**, anche quando la conversazione con l'utente avviene in italiano.
 - Aggiungi le voci sotto **`## [Unreleased]`** per ogni modifica rilevante di comportamento, feature, config, fix, sicurezza o dipendenza chiave.
 - Scrivi voci sintetiche, fattuali e orientate all'impatto per utente o sviluppatore (evita dump di dettagli interni banali o ref di variabili rinominate).
 - Non spostare `[Unreleased]` in una sezione versionata (`## [x.y.z] - YYYY-MM-DD`) a meno che il task riguardi esplicitamente la preparazione di una release.
@@ -157,7 +158,7 @@ Prima di chiudere l'intervento verifica:
 - [ ] Nessun segreto in chiaro in codice, config, test o log.
 - [ ] Build/typecheck/test pertinenti eseguiti (o dichiarato chiaramente cosa non è stato possibile eseguire).
 - [ ] `README.md` aggiornato se setup, uso, config o stato feature sono cambiati.
-- [ ] `CHANGELOG.md` aggiornato sotto `[Unreleased]` se la modifica ha impatto rilevante.
+- [ ] `CHANGELOG.md` aggiornato (in inglese) sotto `[Unreleased]` se la modifica ha impatto rilevante.
 - [ ] `SECURITY.md` e `CONTRIBUTING.md` aggiornati se sono cambiati confini/garanzie di sicurezza, versioni supportate, prerequisiti, comandi o flussi di contribuzione.
 - [ ] Versione incrementata secondo SemVer (se la modifica ha impatto) e allineata in `package.json`, `Cargo.toml`, `tauri.conf.json` e lockfile.
 - [ ] Commit Git creata con un messaggio che rispecchia fedelmente le modifiche effettuate (su **Antigravity Web**, eseguire anche `git push`; in locale solo se richiesto).
