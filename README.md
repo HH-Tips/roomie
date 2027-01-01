@@ -65,29 +65,34 @@ Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, wher
 
 #### Animated demos
 
-| Workspace sidebar & permission profiles | Two-pane Settings & theme switching |
+| Workspace sidebar, permissions & palette | Two-pane Settings & theme switching |
 | --- | --- |
 | ![Workspace sidebar and permissions demo](docs/screenshots/demo-chat-sidebar.gif) | ![Two-pane Settings demo](docs/screenshots/demo-settings.gif) |
-| Toggle the unified sidebar (`Ctrl+B`), cycle `Ask` → `Auto-Edit` → `Full-Auto`, switch conversations, and filter history inline. | Navigate the vertical Settings rail across all sections and switch live from Dark to Light theme with explicit **Apply**. |
+| Toggle the unified sidebar (`Ctrl+B`), cycle `Ask` → `Auto-Edit` → `Full-Auto`, open the `cwd` switcher, launch the Command Palette (`Ctrl+Shift+P`), and filter history inline. | Navigate all 8 Settings sections along the vertical rail and switch live from Dark to Light theme with explicit **Apply**. |
 
-| Compact responsive drawer & top-edge handle |
-| --- |
-| ![Compact drawer overlay and collapse demo](docs/screenshots/demo-compact-drawer.gif) |
-| On narrow widths the sidebar opens as a slide-over overlay with scrim and collapses cleanly back to the top-edge handle. |
+| Cross-harness Orchestrator mode | Compact responsive drawer & top-edge handle |
+| --- | --- |
+| ![Cross-harness Orchestrator mode demo](docs/screenshots/demo-orchestrator.gif) | ![Compact drawer overlay and collapse demo](docs/screenshots/demo-compact-drawer.gif) |
+| Switch to the **Orchestrator** pill, review a pending execution plan, configure the Orchestrator/Executor pair via the gear modal, and approve handoff to **Build**. | On narrow widths the sidebar opens as a slide-over overlay with scrim and collapses cleanly back to the top-edge handle. |
 
 #### Main chat, light theme, and permission banner
 
 | Dark theme — Overview | Light theme — `Auto-Edit` profile |
 | --- | --- |
 | ![Main chat dark theme](docs/screenshots/en/01-chat-overview.png) | ![Main chat light theme](docs/screenshots/en/02-chat-light-theme.png) |
-| Open drawer with unified top bar, `WorkspaceSidebar`, `Bit` mascot, `[!TIP]` callout, GFM table, task list, code block with copy button, and model/reasoning selectors. | Same flow in light theme (*Soft Alabaster*) with the `Auto-Edit` profile. |
+| Open drawer with unified top bar, `WorkspaceSidebar` (Git branch badge, `Temp` chats, harness filters, `PINNED`/`TODAY`/`YESTERDAY`), `Bit` mascot, `[!TIP]` callout, GFM table, task list, code block with copy button, compact turn telemetry, and model/reasoning selectors. | Same flow in light theme (*Soft Alabaster*) with the `Auto-Edit` profile. |
 
 | Permission request banner & quote reply | Unified sidebar & search |
 | --- | --- |
 | ![Permission request banner](docs/screenshots/en/03-permission-banner.png) | ![Unified workspace sidebar with search](docs/screenshots/en/04-history-drawer.png) |
-| Interactive `session/request_permission` prompt (*Allow*, *Always allow*, *Deny*, *Always deny*), quoted reply to an earlier message, and `Needs approval` state on the `Bit` mascot. | Collapsible left sidebar with compact `Bit` status card, 2-column harness switcher, clickable `cwd`, inline FTS5 search (`Ctrl+K`), and `Today`/`Yesterday` history grouping. |
+| Interactive `session/request_permission` prompt (*Allow*, *Always allow*, *Deny*, *Always deny*), quoted reply to an earlier message, and `Needs approval` state on the `Bit` mascot. | Collapsible left sidebar with compact `Bit` status card, 2-column harness switcher with **Orchestrator** pill, clickable `cwd` quick switcher, inline FTS5 search (`Ctrl+K`), and `History`/`Temporary` tabs. |
 
-#### Handoff & collapsed handle
+#### Orchestrator mode, Command Palette, handoff & collapsed handle
+
+| Orchestrator mode (`Plan` proposal card) | Command Palette (`Ctrl+Shift+P`) |
+| --- | --- |
+| ![Cross-harness Orchestrator Plan mode](docs/screenshots/en/12-orchestrator-mode.png) | ![Command Palette modal](docs/screenshots/en/13-command-palette.png) |
+| Cross-harness planning card showing the target Executor, numbered steps, verification command, and interactive **Approve & Build** / **Reject** controls. | Quick keyboard launcher across actions, chats, temporary chats, folders, snippets, and skills. |
 
 | Handoff modal (`Open in…`) | Collapsed handle (`Full-Auto`) |
 | --- | --- |
@@ -96,20 +101,25 @@ Resident desktop AI assistant exposed as a **top-edge collapsible drawer**, wher
 
 #### Settings
 
-| General | Agents (ACP v1 Harnesses) |
+| General | Agents (ACP v1 Harnesses & Orchestrator) |
 | --- | --- |
 | ![Settings General](docs/screenshots/en/07-settings-general.png) | ![Settings Agents](docs/screenshots/en/08-settings-harnesses.png) |
-| Theme (`Dark` / `Light` / `System`), language (`English` / `Italiano`), open on hover, auto-collapse, collapse delay, width, system notifications, default `cwd`, and terminal/IDE commands. | Connection state, isolated `OPENCODE_DB` path, per-harness enable/disable toggle, and **Test connection** button. |
+| Theme (`Dark` / `Light` / `System`), language (`English` / `Italiano`), monospace font, window mode, hover delay, auto-collapse, notifications, and dictation. | Cross-harness **Orchestrator** toggle and configuration card, harness priority order, isolated `OPENCODE_DB` path, per-harness enable/disable toggle, and **Test connection**. |
 
 | API Models — Remote Providers | MCP (Roomie MCP & User MCP) |
 | --- | --- |
 | ![Settings Remote Providers](docs/screenshots/en/09-settings-providers.png) | ![Settings MCP](docs/screenshots/en/10-settings-mcp.png) |
-| OpenAI/Anthropic-compatible provider list with `Key saved` badge, expandable model list with search, context/vision badges, enable/disable toggles, and `/models` refresh. | Built-in servers (`roomie-screen`, `roomie-skills`) and user MCP server configuration (`stdio` and `http`) persisted in `config.toml`. |
+| OpenAI/Anthropic-compatible providers with `Key saved`, **Test agentic**, local server discovery, expandable model list with search, context/vision badges, and toggles. | Built-in servers (`roomie-screen`, `roomie-skills`) and user MCP server configuration (`stdio` and `http`) persisted in `config.toml`. |
 
-| Skills (`SKILL.md`) |
-| --- |
-| ![Settings Skills](docs/screenshots/en/11-settings-skills.png) |
-| Agent Skills list with `Default` badges for the built-in `mcp-manager` and `skill-creator` skills, enable/disable toggles, confirmed deletion, and extra folder management. |
+| Skills (`SKILL.md`) | Snippets (custom `/` commands) |
+| --- | --- |
+| ![Settings Skills](docs/screenshots/en/11-settings-skills.png) | ![Settings Snippets](docs/screenshots/en/14-settings-snippets.png) |
+| Agent Skills list with `Default` badges for built-in `skill-creator`, `mcp-manager`, and `mascot-designer`, enable/disable toggles, confirmed deletion, and extra folder management. | Reusable prompt templates invoked via custom `/` commands or displayed as quick-start cards on new chats. |
+
+| Permissions (advisory rules) | Mascot (2D pixel-art bundles) |
+| --- | --- |
+| ![Settings Permissions](docs/screenshots/en/15-settings-permissions.png) | ![Settings Mascot](docs/screenshots/en/16-settings-mascot.png) |
+| Persistent *Allow always* / *Deny always* rules (including external write directory allowlists) with per-rule revoke and cooperative ACP v1 advisory notice. | Built-in **Bit** (`Default`) and custom 2D pixel-art mascot bundles (e.g. **Byte**) with live preview pills across all 14 emotions/states. |
 
 <a id="en-installation"></a>
 
@@ -548,29 +558,34 @@ Released under the [MIT License](LICENSE).
 
 #### Demo animate
 
-| Barra laterale unificata e profili permessi | Impostazioni a due pannelli e cambio tema |
+| Barra laterale, permessi e Command Palette | Impostazioni a due pannelli e cambio tema |
 | --- | --- |
 | ![Demo barra laterale e permessi](docs/screenshots/demo-chat-sidebar.gif) | ![Demo impostazioni a due pannelli](docs/screenshots/demo-settings.gif) |
-| Mostra/nascondi la sidebar unificata (`Ctrl+B`), cicla `Ask` → `Auto-Edit` → `Full-Auto`, cambia conversazione e filtra la cronologia inline. | Naviga la rail verticale delle Impostazioni e passa live dal tema Scuro al tema Chiaro con conferma **Applica**. |
+| Mostra/nascondi la sidebar unificata (`Ctrl+B`), cicla `Ask` → `Auto-Edit` → `Full-Auto`, apri lo switcher `cwd`, lancia la Command Palette (`Ctrl+Shift+P`) e filtra la cronologia inline. | Naviga tutte le 8 sezioni delle Impostazioni nella rail verticale e passa live dal tema Scuro al tema Chiaro con conferma **Applica**. |
 
-| Drawer compatto responsive e handle sul bordo superiore |
-| --- |
-| ![Demo drawer compatto e collasso](docs/screenshots/demo-compact-drawer.gif) |
-| Sui viewport stretti la sidebar si apre come overlay slide-over con scrim e il drawer si richiude nell'handle sottile sul bordo superiore. |
+| Modalità Orchestratore cross-harness | Drawer compatto responsive e handle sul bordo superiore |
+| --- | --- |
+| ![Demo modalità Orchestratore cross-harness](docs/screenshots/demo-orchestrator.gif) | ![Demo drawer compatto e collasso](docs/screenshots/demo-compact-drawer.gif) |
+| Passa alla pillola **Orchestratore**, revisiona un piano di esecuzione in sospeso, configura la coppia Orchestratore/Esecutore dalla modale e approva il passaggio a **Build**. | Sui viewport stretti la sidebar si apre come overlay slide-over con scrim e si richiude nell'handle sottile sul bordo superiore. |
 
 #### Chat principale, tema chiaro e stato permessi
 
 | Tema scuro — Panoramica | Tema chiaro — Profilo `Auto-Edit` |
 | --- | --- |
 | ![Chat principale tema scuro](docs/screenshots/01-chat-overview.png) | ![Chat principale tema chiaro](docs/screenshots/02-chat-light-theme.png) |
-| Drawer aperto con top bar unificata, `WorkspaceSidebar`, mascotte `Bit`, callout `[!TIP]`, tabella GFM, task list, blocco codice con copia e selettori modello/reasoning. | Stesso flusso in tema chiaro (*Soft Alabaster*) con profilo `Auto-Edit`. |
+| Drawer aperto con top bar unificata, `WorkspaceSidebar` (badge branch Git, chat `Temp`, filtri harness, gruppi `FISSATE`/`OGGI`/`IERI`), mascotte `Bit`, callout `[!TIP]`, tabella GFM, task list, blocco codice con copia, telemetria compatta di turno e selettori modello/reasoning. | Stesso flusso in tema chiaro (*Soft Alabaster*) con profilo `Auto-Edit`. |
 
 | Banner richiesta permessi e risposta citata | Barra laterale unificata e ricerca |
 | --- | --- |
 | ![Banner richiesta permessi](docs/screenshots/03-permission-banner.png) | ![Barra laterale unificata con ricerca](docs/screenshots/04-history-drawer.png) |
-| Richiesta interattiva `session/request_permission` (*Consenti*, *Consenti sempre*, *Nega*, *Nega sempre*), citazione di un messaggio precedente e stato `Chiede permesso` sulla mascotte `Bit`. | Barra laterale sinistra richiudibile con card mascotte `Bit`, switcher harness a 2 colonne, `cwd` cliccabile, ricerca inline FTS5 (`Ctrl+K`) e raggruppamento `Oggi`/`Ieri`. |
+| Richiesta interattiva `session/request_permission` (*Consenti*, *Consenti sempre*, *Nega*, *Nega sempre*), citazione di un messaggio precedente e stato `Chiede permesso` sulla mascotte `Bit`. | Barra laterale sinistra richiudibile con card mascotte `Bit`, switcher harness a 2 colonne con pillola **Orchestratore**, switcher rapido `cwd`, ricerca inline FTS5 (`Ctrl+K`) e tab `Cronologia`/`Temporanee`. |
 
-#### Handoff e handle collassato
+#### Modalità Orchestratore, Command Palette, handoff e handle collassato
+
+| Modalità Orchestratore (card `Piano`) | Command Palette (`Ctrl+Shift+P`) |
+| --- | --- |
+| ![Modalità Orchestratore cross-harness](docs/screenshots/12-orchestrator-mode.png) | ![Modale Command Palette](docs/screenshots/13-command-palette.png) |
+| Card di pianificazione cross-harness con Esecutore target, passaggi numerati, comando di verifica e pulsanti interattivi **Approva e avvia Build** / **Rifiuta**. | Launcher rapido da tastiera tra azioni, chat, chat temporanee, cartelle, snippet e skill. |
 
 | Modale handoff (`Apri in…`) | Handle collassato (`Full-Auto`) |
 | --- | --- |
@@ -579,20 +594,25 @@ Released under the [MIT License](LICENSE).
 
 #### Impostazioni
 
-| Generale | Agenti (Harness ACP v1) |
+| Generale | Agenti (Harness ACP v1 e Orchestratore) |
 | --- | --- |
 | ![Impostazioni Generale](docs/screenshots/07-settings-general.png) | ![Impostazioni Agenti](docs/screenshots/08-settings-harnesses.png) |
-| Tema (`Scuro` / `Chiaro` / `Sistema`), lingua (`English` / `Italiano`), apertura hover, auto-collasso, ritardo di collasso, larghezza orizzontale, notifiche di sistema, `cwd` di default e comandi terminale/IDE. | Stato connessione, percorso `OPENCODE_DB` isolato, abilitazione/disabilitazione per singolo harness e pulsante **Verifica connessione**. |
+| Tema (`Scuro` / `Chiaro` / `Sistema`), lingua (`English` / `Italiano`), font monospace, modalità finestra, ritardo hover, auto-collasso, notifiche e dettatura. | Toggle e card di configurazione dell'**Orchestratore** cross-harness, ordine di priorità harness, percorso `OPENCODE_DB` isolato, toggle per singolo harness e **Verifica connessione**. |
 
 | Modelli API — Provider Remoti | MCP (Roomie MCP & User MCP) |
 | --- | --- |
 | ![Impostazioni Provider Remoti](docs/screenshots/09-settings-providers.png) | ![Impostazioni MCP](docs/screenshots/10-settings-mcp.png) |
-| Elenco provider OpenAI/Anthropic-compatibili con badge `Key salvata`, lista modelli espandibile con ricerca, limiti contesto/vision, toggle abilita/disabilita e aggiornamento da `/models`. | Server built-in (`roomie-screen`, `roomie-skills`) e configurazione dei server MCP utente (`stdio` e `http`) persistiti in `config.toml`. |
+| Provider OpenAI/Anthropic-compatibili con `Key salvata`, **Test agentico**, discovery server locali, lista modelli espandibile con ricerca, badge contesto/vision e toggle. | Server built-in (`roomie-screen`, `roomie-skills`) e configurazione dei server MCP utente (`stdio` e `http`) persistiti in `config.toml`. |
 
-| Skills (`SKILL.md`) |
-| --- |
-| ![Impostazioni Skills](docs/screenshots/11-settings-skills.png) |
-| Elenco delle Agent Skills con badge `Predefinita` per le skill built-in `mcp-manager` e `skill-creator`, attivazione/disattivazione, eliminazione confermata e gestione cartelle extra. |
+| Skills (`SKILL.md`) | Snippet (comandi `/` personalizzati) |
+| --- | --- |
+| ![Impostazioni Skills](docs/screenshots/11-settings-skills.png) | ![Impostazioni Snippet](docs/screenshots/14-settings-snippets.png) |
+| Elenco delle Agent Skills con badge `Predefinita` per le skill built-in `skill-creator`, `mcp-manager` e `mascot-designer`, toggle abilita/disabilita, eliminazione confermata e cartelle extra. | Template di prompt riutilizzabili richiamabili con comandi `/` personalizzati o mostrati come card rapide nelle nuove chat. |
+
+| Permessi (regole advisory) | Mascotte (bundle 2D pixel-art) |
+| --- | --- |
+| ![Impostazioni Permessi](docs/screenshots/15-settings-permissions.png) | ![Impostazioni Mascotte](docs/screenshots/16-settings-mascot.png) |
+| Regole persistenti *Consenti sempre* / *Nega sempre* (incluse allowlist per scritture esterne) con revoca singola e avviso sul modello cooperativo ACP v1. | Mascotte integrata **Bit** (`Predefinita`) e bundle mascotte 2D pixel-art custom (es. **Byte**) con pulsanti di anteprima live per tutte le 14 emozioni/stati. |
 
 <a id="it-installation"></a>
 

@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+- **Refreshed documentation screenshots and animated demos (`README.md`, `docs/screenshots/`):**
+  - Re-captured all English and Italian screenshots (`01`–`11`) and the three existing animated demo GIFs (`demo-chat-sidebar.gif`, `demo-settings.gif`, `demo-compact-drawer.gif`) from the current UI with updated dark backdrop handling and full-height framing.
+  - Added new localized EN/IT screenshots covering cross-harness Orchestrator mode (`12-orchestrator-mode.png`), Command Palette (`13-command-palette.png`), Snippets (`14-settings-snippets.png`), Permissions (`15-settings-permissions.png`), and Mascot gallery (`16-settings-mascot.png`), plus `demo-orchestrator.gif`.
+
 ## [0.2.5] - 2026-12-30
 
 ### Added
